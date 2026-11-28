@@ -106,6 +106,31 @@ CANCEL_PAGES = {
     "patreon": "https://www.patreon.com/settings/memberships", "siriusxm": "https://care.siriusxm.com/",
     "peloton": "https://members.onepeloton.com/preferences/subscriptions",
 }
+# Services that do the same job: two active ones in a group are flagged "same kind as ..." (pick one?).
+SAME_KIND = {
+    "video streaming": ("netflix", "hulu", "disney", "hbo", "max.com", "peacock", "paramount", "prime video",
+                        "apple tv", "starz", "showtime", "mgm", "crunchyroll", "fubo", "sling", "youtube tv", "philo",
+                        "britbox", "acorn", "mubi", "discovery+", "espn"),
+    "music": ("spotify", "apple music", "youtube music", "amazon music", "pandora", "tidal", "deezer", "siriusxm"),
+    "cloud storage": ("icloud", "google one", "google storage", "dropbox", "onedrive", "box.com", "pcloud"),
+    "AI assistant": ("openai", "chatgpt", "anthropic", "claude.ai", "perplexity", "copilot", "midjourney"),
+    "VPN": ("nordvpn", "expressvpn", "surfshark", "protonvpn", "private internet access", "cyberghost"),
+    "password manager": ("1password", "lastpass", "dashlane", "bitwarden", "keeper"),
+    "news": ("nytimes", "new york times", "wsj", "washington post", "economist", "bloomberg", "the atlantic",
+             "new yorker", "financial times"),
+    "food delivery membership": ("dashpass", "doordash", "uber one", "grubhub+", "instacart+"),
+    "fitness app": ("peloton", "strava", "fitbod", "noom", "myfitnesspal", "apple fitness", "beachbody", "classpass"),
+    "meditation": ("headspace", "calm", "ten percent"),
+    "audiobooks": ("audible", "kindle unlimited", "everand", "scribd", "libro.fm"),
+}
+
+
+def same_kind(key: str, merchant: str) -> str:
+    """The group of services this one belongs to ("video streaming"), or ""."""
+    text = f"{key} {merchant}".lower()
+    return next((group for group, names in SAME_KIND.items() if any(n in text for n in names)), "")
+
+
 CARD_ISSUERS = ("american express", "amex", "chase", "citi", "capital one", "discover", "bank of america",
                 "wells fargo", "barclays", "synchrony", "apple card", "goldman", "us bank", "u.s. bank", "usaa",
                 "navy federal", "pnc", "td bank", "credit one", "bilt", "hsbc", "hdfc", "icici", "sbi card",
@@ -249,6 +274,10 @@ class Finance:
         for r in rows:
             for card in json.loads(r["cards"]):
                 by_key.setdefault(r["key"], []).append(card)
+        kinds: dict[str, list[str]] = {}  # active services that do the same job, by group
+        for r in rows:
+            if r["active"] and r["status"] not in ("cancel", "cancelled") and (g := same_kind(r["key"], r["merchant"])):
+                kinds.setdefault(g, []).append(r["merchant"])
         out, totals = [], {}
         for r in rows:
             yearly = round(r["amount"] * PER_YEAR[r["cadence"]], 2)
@@ -265,6 +294,10 @@ class Finance:
                 flags.append(f"renews {r['next_charge']}")
             if r["status"] == "cancel" and r["active"]:
                 flags.append("cancel pending: watching for another charge")
+            g = same_kind(r["key"], r["merchant"])
+            others = [m for m in kinds.get(g, []) if m != r["merchant"]]
+            if others and r["status"] not in ("cancel", "cancelled"):
+                flags.append(f"same kind as {', '.join(others[:3])} ({g})")
             if r["active"] and r["status"] != "cancelled":
                 t = totals.setdefault(r["currency"], {"monthly": 0.0, "yearly": 0.0, "count": 0})
                 t["yearly"] += yearly

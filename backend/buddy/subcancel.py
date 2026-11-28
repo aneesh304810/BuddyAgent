@@ -14,12 +14,18 @@ cancelling and then checks it really stopped.
                           number and the account's email, never a card number, password or SSN, and never agrees
                           to a fee. Many services will only cancel for the account holder: then it says so and
                           you get the number to call.
-                 guided   services that cancel only inside your signed-in account: the cancel page opens on the
-                          phone and Buddy walks you through it; you tap the last button. Buddy never signs in
-                          to your accounts and never holds their passwords.
-  4. Check     the confirmation email is saved as proof (cancelling.py); the call's outcome is kept; then the
-               charges are watched: if the next one doesn't come, it's reported as stopped; if a charge does
-               come after the cancellation, Buddy says so and offers the dispute letter for the card issuer.
+                 guided   services that cancel only inside your signed-in account (Netflix, Hulu, Spotify, Google
+                          Play...): after the same one yes, the cancel page opens on the phone and the phone taps
+                          through it (canceltap.py): offers to stay are declined, and it stops and hands the phone
+                          over at a sign-in, a code or a CAPTCHA. Buddy never signs in to your accounts and never
+                          holds their passwords; without the phone's form helper it walks you through instead.
+  4. Check     the confirmation email is saved as proof (cancelling.py); the call's outcome is kept; a page that
+               says it's cancelled is kept with the end of the paid period when it gives one ("cancelled, active
+               until 12 Dec"); then the charges are watched: if the next one doesn't come, it's reported as
+               stopped and counted as money saved; if a charge does come after the cancellation, Buddy says so and
+               offers the dispute letter for the card issuer.
+  5. Savings   potential: what the cancellations still waiting to be proven would save a year; saved: the charges
+               that didn't come after a cancellation, counted only once each was due and didn't come.
 
 The phone number or email address to cancel with comes from the service's own official help page (looked up at
 the time), never from memory. Everything here stays in the encrypted database.
@@ -47,6 +53,8 @@ CREATE TABLE IF NOT EXISTS fin_cancel_jobs (
     route TEXT NOT NULL,                 -- email | phone | guided
     target TEXT NOT NULL DEFAULT '',     -- the address written to, or the number called
     status TEXT NOT NULL DEFAULT 'waiting',  -- waiting | confirmed | stopped | still_charging | failed
+    active_until TEXT NOT NULL DEFAULT '',   -- YYYY-MM-DD: the paid period's end, when the service said so
+    missed_due TEXT NOT NULL DEFAULT '',     -- YYYY-MM-DD: the first charge that didn't come (stopped)
     started TEXT NOT NULL,               -- YYYY-MM-DD
     call_id INTEGER,
     note TEXT NOT NULL DEFAULT '',       -- what happened, in words
@@ -55,6 +63,8 @@ CREATE TABLE IF NOT EXISTS fin_cancel_jobs (
 );
 """
 ROUTES = ("email", "phone", "guided")
+PER_YEAR = {"weekly": 52, "monthly": 12, "quarterly": 4, "yearly": 1}
+CYCLE_DAYS = {"weekly": 7, "monthly": 30.4, "quarterly": 91, "yearly": 365}
 OPEN = ("waiting", "confirmed")
 REVIEW_KEY = "subcancel:review_month"
 ADDRESS = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
@@ -64,6 +74,10 @@ NUDGE_DAYS, GRACE_DAYS = 7, 2
 def _ready(memory: Memory) -> None:
     from . import cancelling  # noqa: PLC0415  the proofs table is read here
     memory.db.executescript(cancelling.SCHEMA_SQL + SCHEMA_SQL)
+    have = {r[1] for r in memory.db.execute("PRAGMA table_info(fin_cancel_jobs)")}
+    for col in ("active_until", "missed_due"):  # databases from before these were kept
+        if col not in have:
+            memory.db.execute(f"ALTER TABLE fin_cancel_jobs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")  # nosec B608
 
 
 def _fin(memory: Memory):
@@ -86,7 +100,8 @@ def review(memory: Memory) -> dict:
     for s in found["subscriptions"]:
         if not s["active"] and s["status"] != "cancel":
             continue
-        look = [f for f in s["flags"] if f.startswith(("new", "price up", "charged on more", "cancel pending"))]
+        look = [f for f in s["flags"] if f.startswith(("new", "price up", "charged on more", "cancel pending",
+                                                         "same kind"))]
         job = jobs.get(s["id"])
         rows.append({**s, "monthly_cost": round(s["yearly_cost"] / 12, 2), "look_at": look,
                      "cancelling": ({"route": job["route"], "status": job["status"], "started": job["started"],
@@ -241,7 +256,8 @@ def running(memory: Memory, sub_id: int) -> dict | None:
     return dict(row) if row else None
 
 
-async def start(memory: Memory, thrift, args: dict, open_links=None, env=None, smtp=None, draft=None) -> str:
+async def start(memory: Memory, thrift, args: dict, open_links=None, env=None, smtp=None, draft=None,
+                phone_request=None, sleep=None) -> str:
     """Begin one cancellation: pick the route, ask the owner, and on their yes do it."""
     import asyncio  # noqa: PLC0415
 
@@ -261,6 +277,10 @@ async def start(memory: Memory, thrift, args: dict, open_links=None, env=None, s
         return (f"I already asked to cancel {sub['merchant']} by {already['route']} on {already['started']} and am "
                 "waiting for it to be confirmed. Say so if you want another route tried now (again: true).")
 
+    if route == "guided" and phone_request is not None and thrift is not None and open_links is not None and \
+            fin.cancel_page(sub["id"])["url"]:
+        return _tap_route(memory, thrift, sub, price, fin.cancel_page(sub["id"])["url"], open_links, phone_request,
+                          sleep)
     if route == "guided":
         from .cancelling import Cancelling  # noqa: PLC0415
         guide = Cancelling(memory).guide(sub["id"])
@@ -341,6 +361,41 @@ async def start(memory: Memory, thrift, args: dict, open_links=None, env=None, s
         "isn't recorded. If they'll only cancel for you in person, I'll say so.", ring)
 
 
+def _tap_route(memory: Memory, thrift, sub: dict, price: str, url: str, open_links, phone_request, sleep) -> str:
+    """The guided route with the phone tapping: one yes, then the cancel page opens on the phone and the phone taps
+    through it (canceltap.py). A Google Play subscription opens in the Play Store app; any other page in the
+    browser (not the service's own app, which the form helper can't read)."""
+    from . import canceltap  # noqa: PLC0415
+    fin = _fin(memory)
+    merchant = sub["merchant"]
+    play = "play.google.com" in url
+
+    async def open_page() -> None:
+        await open_links([{"app": "" if play else "browser:" + url, "url": url, "label": f"Cancel {merchant}"}])
+
+    async def go() -> str:
+        got = await canceltap.drive(phone_request, merchant, open_page,
+                                    **({"sleep": sleep} if sleep is not None else {}))
+        fin.decide(sub["id"], "cancel")
+        tapped = "; ".join(got["taps"])
+        if got["result"] == "done":
+            job = _job(memory, sub, "guided", url, f"cancelled on the phone (tapped: {tapped})"[:500])
+            _set(memory, job, status="confirmed", active_until=got["until"])
+            ends = f", active until {got['until']}" if got["until"] else ""
+            return (f"Done: {merchant} is cancelled{ends}. Its page now says (the service's words): “{got['page']}”. "
+                    f"I tapped: {tapped}. I'll keep their confirmation email when it comes and check the next charge "
+                    "doesn't.")
+        _job(memory, sub, "guided", url, f"stopped on the phone: {got['say']}"[:500])
+        return (f"Not cancelled yet: {got['say']}. " + (f"I tapped: {tapped}. " if tapped else "")
+                + f"The cancel page is open on the phone if you'd rather finish it yourself; I'll watch for "
+                  f"{merchant}'s confirmation email and check the charges stop either way.")
+    renews = f" It renews {sub['next_charge']}: cancelling stops that, and you usually keep it until then." \
+        if sub.get("next_charge") else ""
+    return thrift.ask_action(
+        f"Cancel {merchant} ({price})?{renews} I'll open its cancel page on your phone and tap through it myself: "
+        "offers to stay are turned down, and I stop and hand it to you at any sign-in, code or CAPTCHA.", go)
+
+
 # --- 4: checking it stopped ---------------------------------------------------------------------------------
 def _charges_after(memory: Memory, merchant: str, day: str) -> list[dict]:
     from .finance import merchant_key  # noqa: PLC0415
@@ -387,12 +442,16 @@ def check(memory: Memory, today: date | None = None) -> list[str]:
                        "issuer, or cancel again another way?")
             continue
         due = date.fromisoformat(sub["next_charge"]) if sub else None
+        if j.get("active_until"):  # the service said when the paid period ends: the next charge was that day
+            due = date.fromisoformat(j["active_until"])
         if due and due <= started:  # the charge was already overdue when it was cancelled: give it a full month
             due = started + timedelta(days=35)
         if due and due + timedelta(days=5) < today:
-            _set(memory, j["id"], status="stopped", note="the next charge didn't come")
+            _set(memory, j["id"], status="stopped", note="the next charge didn't come", missed_due=due.isoformat())
+            saved = f" That's {_money(sub['amount'], sub['currency'])} not charged" if sub else ""
             out.append(f"{j['merchant']} is cancelled for good: its next charge was due {due.isoformat()} and "
-                       "didn't come.")
+                       f"didn't come.{saved}" + (f", {_money(sub['amount'] * PER_YEAR.get(sub['cadence'], 12), sub['currency'])}"
+                                                  " a year." if sub else ""))
             continue
         if j["status"] == "waiting" and "nudge" not in told and (today - started).days >= NUDGE_DAYS:
             _set(memory, j["id"], told=told + " nudge")
@@ -401,14 +460,47 @@ def check(memory: Memory, today: date | None = None) -> list[str]:
     return out
 
 
-def status(memory: Memory) -> dict:
+def savings(memory: Memory, today: date | None = None) -> dict:
+    """Potential: a year of each subscription whose cancellation isn't proven yet (asked, or cancelled and not yet
+    past its next charge). Saved: the charges that didn't come after a cancellation, each counted once it was due
+    (the first missed charge, then one a period since). By currency."""
     _ready(memory)
-    rows = [dict(r) for r in memory.db.execute("SELECT id, merchant, route, target, status, started, note FROM "
-                                               "fin_cancel_jobs ORDER BY id DESC LIMIT 30")]
-    return {"cancellations": rows,
-            "meaning": {"waiting": "asked, not confirmed yet", "confirmed": "confirmed in writing; watching the charges",
-                        "stopped": "the next charge didn't come: done", "still_charging": "charged after cancelling",
-                        "failed": "the call or email didn't get through"}}
+    _fin(memory)  # its tables, on a database that has none yet
+    today = today or local_now().date()
+    out: dict[str, dict] = {}
+    for r in memory.db.execute(
+            "SELECT j.status, j.missed_due, s.amount, s.currency, s.cadence FROM fin_cancel_jobs j JOIN fin_subscriptions s "
+            "ON s.id = j.subscription_id WHERE j.status IN ('waiting', 'confirmed', 'stopped') AND j.id IN "
+            "(SELECT MAX(id) FROM fin_cancel_jobs GROUP BY subscription_id)"):
+        t = out.setdefault(r["currency"], {"potential_yearly": 0.0, "saved": 0.0, "missed_charges": 0,
+                                           "yearly_from_stopped": 0.0})
+        yearly = r["amount"] * PER_YEAR.get(r["cadence"], 12)
+        if r["status"] != "stopped":
+            t["potential_yearly"] += yearly
+            continue
+        t["yearly_from_stopped"] += yearly
+        if r["missed_due"]:
+            days = CYCLE_DAYS.get(r["cadence"], 30.4)
+            n = 1 + int((today - date.fromisoformat(r["missed_due"])).days // days)
+            t["missed_charges"] += max(n, 1)
+            t["saved"] += max(n, 1) * r["amount"]
+    return {c: {k: round(v, 2) if isinstance(v, float) else v for k, v in t.items()} for c, t in out.items()}
+
+
+def status(memory: Memory, today: date | None = None) -> dict:
+    _ready(memory)
+    rows = [dict(r) for r in memory.db.execute(
+        "SELECT id, merchant, route, target, status, started, active_until, note FROM fin_cancel_jobs "
+        "ORDER BY id DESC LIMIT 30")]
+    return {"cancellations": rows, "savings": savings(memory, today),
+            "meaning": {"waiting": "asked, not confirmed yet",
+                        "confirmed": "cancelled (in writing or on its page), active until active_until when given; "
+                                     "watching that the next charge doesn't come",
+                        "stopped": "the next charge didn't come: done, and counted as saved",
+                        "still_charging": "charged after cancelling", "failed": "the call or email didn't get through"},
+            "savings_meaning": "potential_yearly: a year of the cancellations not proven yet; saved: charges that "
+                               "were due after a cancellation and didn't come (missed_charges of them); "
+                               "yearly_from_stopped: a year of the ones that stopped"}
 
 
 TOOL = {
@@ -421,11 +513,14 @@ TOOL = {
         "would stay for, else offers are turned down; from_account = which of the owner's email accounts sends): "
         "cancels ONE subscription after the owner's yes (the tool asks; never say it's done before it is). Before "
         "start, find the service's official cancellation address or phone number on its own help page with a web "
-        "search; never guess one. Prefer email when the service accepts it, phone when it requires a call, guided "
-        "when it can only be cancelled inside the signed-in account (the page opens and the owner taps the last "
-        "button). To cancel several, call start once per subscription. status: cancellations in progress and how "
-        "each ended. check: look now for confirmations and charges after cancelling. Buddy never signs in to the "
-        "owner's accounts and never gives card numbers or passwords.",
+        "search; never guess one. Use guided for services cancelled inside the signed-in account (Netflix, Hulu, "
+        "Spotify, Disney+, YouTube, Google Play and the like): after the owner's yes the cancel page opens on their "
+        "phone and the phone taps through it, turning down offers to stay, and stops at any sign-in, code or "
+        "CAPTCHA (then the owner finishes it). Use email when the service accepts it, phone when it requires a call. "
+        "To cancel several, call start once per subscription. status: cancellations in progress, how each ended, "
+        "and savings (potential vs saved: only charges that didn't come count as saved). check: look now for "
+        "confirmations and charges after cancelling. Buddy never signs in to the owner's accounts and never gives "
+        "card numbers or passwords.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["review", "start", "status", "check"]},
         "what": {"type": "string", "description": "the subscription: its name or id"},
@@ -437,11 +532,11 @@ TOOL = {
 }
 
 
-async def run_tool(memory: Memory, args: dict, thrift=None, open_links=None) -> str:
+async def run_tool(memory: Memory, args: dict, thrift=None, open_links=None, phone_request=None) -> str:
     import asyncio  # noqa: PLC0415
     action = args.get("action")
     if action == "start":
-        return await start(memory, thrift, args, open_links)
+        return await start(memory, thrift, args, open_links, phone_request=phone_request)
     if action == "status":
         return json.dumps(status(memory), ensure_ascii=False)
     if action == "check":

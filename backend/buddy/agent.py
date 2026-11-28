@@ -1103,7 +1103,7 @@ class Conversation:
             return await lifemail.run_tool(self.memory, args)
         if name == "cancel_subscription":  # review, then one yes per cancellation: email, phone call or guided
             from . import subcancel  # noqa: PLC0415
-            return await subcancel.run_tool(self.memory, args, self.thrift, self.open_links)
+            return await subcancel.run_tool(self.memory, args, self.thrift, self.open_links, self.phone_request)
         if name == "email_organizer":  # marketing and notices out of the inbox, after a preview and a yes
             from . import mailorganizer  # noqa: PLC0415
             return await mailorganizer.run_tool(self.memory, args, self.thrift)

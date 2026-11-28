@@ -422,16 +422,33 @@ decide each differently), and uses it whenever you ask about a purchase.
   worst fall from a peak, what is at risk now, and the average result per trade in units of the amount risked.
 - **The subscription cancel service.** Once a month Buddy lists every subscription it found in your card and
   bank charges with the monthly and yearly cost and what changed (new, price went up, charged on two cards,
-  marked to cancel but still charging); "what am I paying for?" shows it any time. Buddy can't see whether you
+  marked to cancel but still charging, and **two that do the same job**: "same kind as Hulu (video streaming)",
+  for streaming, music, cloud storage, AI assistants, VPNs, password managers, news, food delivery memberships,
+  fitness apps, meditation and audiobooks); "what am I paying for?" shows it any time. Buddy can't see whether you
   use a service, so you choose. "Cancel Hulu" then cancels it after your yes, asked for each one on its own,
   by the route that service takes: an email sent from your own address (you see the exact words first), a
   phone call by Buddy's call agent (it says it is your assistant, turns down offers to stay unless you set one
   you'd take, asks for a confirmation number and the end date, shares only your name, callback number and the
   account's email, and never a card number or password), or, for services that cancel only inside your
-  signed-in account, the cancel page opened on the phone with Buddy walking you through it while you tap the
-  last button. Buddy never signs in to your accounts. Afterwards it saves the confirmation email as proof,
-  tells you when the next charge fails to come, and if a charge does come after the cancellation it says so
-  and offers the dispute letter. Honest limits: many services only cancel for the account holder, so a call
+  signed-in account (Netflix, Hulu, Spotify, Disney+, YouTube, Google Play and the like), **the phone does it**
+  (`canceltap.py`, the form helper): after the same one yes ("Cancel Hulu ($17.99 monthly)? It renews 12 Dec...
+  I'll open its cancel page on your phone and tap through it myself"), the cancel page opens in the browser
+  (Google Play's in the Play Store app) and the phone taps through it: Cancel, past every offer to stay (always
+  turned down), a survey ("Prefer not to say", Continue), to Finish. Buddy's own code reads each screen and
+  picks the button; no AI model chooses what to tap. It only taps buttons that read like cancelling, declining
+  or continuing, never Pay, Buy, Upgrade, Accept or Claim an offer, Keep, Pause, Switch plan, Delete, Remove or
+  Sign in (checked on the server and again on the phone, which also checks the service's name is on the screen),
+  and it stops and hands the phone to you at a sign-in, a password box, a code, a CAPTCHA, a screen it doesn't
+  recognise, or after 12 taps: "Not cancelled yet: Hulu asked you to sign in... the cancel page is open". It
+  needs the form helper on (Settings → Fill forms in the browser); without it Buddy walks you through as
+  before. Buddy never signs in to your accounts. Many services' terms forbid automated use of their sites:
+  this taps only in your own signed-in account, on your own phone, after you said yes.
+  Afterwards it saves the confirmation email as proof, keeps the end of the paid period when the page or email
+  says it ("cancelled, active until 12 Dec"), tells you when the next charge fails to come, and if a charge
+  does come after the cancellation it says so and offers the dispute letter. The Money page's **Cancelling**
+  card shows each one (asked, cancelled and active until, stopped, charged after cancelling) and the money:
+  **saved so far** counts only charges that were due after a cancellation and didn't come; **waiting to be
+  proven** is a year of the ones not yet past their next charge. Honest limits: many services only cancel for the account holder, so a call
   can end with "you need to call them yourself" (you get the number and hours); the email route needs your
   email account set up for sending, and many cloud servers (DigitalOcean included) block the mail-sending
   ports: then Buddy saves the email in your Drafts folder for you to tap Send, and says so; phone calls need the Calls setup (CALLS.md).

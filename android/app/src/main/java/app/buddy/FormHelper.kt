@@ -19,7 +19,10 @@ import org.json.JSONObject
 
 /**
  * Reads and fills forms in the browser when the user asks Buddy to ("help me fill this form"), and reads
- * (never fills or taps) the credit apps in READ_ONLY_APPS when asked ("read my credit").
+ * (never fills or taps) the credit apps in READ_ONLY_APPS when asked ("read my credit"). After the owner's yes to
+ * cancel a subscription, it taps through that service's cancel pages (cancelTap, in the browser or the Play Store):
+ * only buttons that read like cancelling, declining an offer or continuing, never Pay, Buy, Upgrade, Accept, Keep,
+ * Pause, Delete, Sign in and the like, and only while the service's name is on the screen.
  * Turned on by the user in Android's Accessibility settings; Android only gives it Chrome's and
  * Samsung Internet's screens (res/xml/form_helper.xml). It does nothing on its own: it reads the
  * screen only when the server asks, and types or taps only the answers the user said yes to. It
@@ -52,6 +55,7 @@ class FormHelper : AccessibilityService() {
                 main.postDelayed({ read(id, scrolled) }, 900)  // let the page settle first
             }
             "fill" -> fill(id, fills ?: JSONArray())
+            "cancel_tap" -> cancelTap(id, fills ?: JSONArray())
         }
     }
 
@@ -59,7 +63,7 @@ class FormHelper : AccessibilityService() {
         val root = rootInActiveWindow
         val app = root?.packageName?.toString().orEmpty()
         val reply = JSONObject().put("type", "form_screen").put("id", id)
-        if (root == null || (app !in BROWSERS && app !in READ_ONLY_APPS)) {
+        if (root == null || (app !in BROWSERS && app !in READ_ONLY_APPS && app !in CANCEL_APPS)) {
             PhoneBridge.send(reply.put("error", "not_browser").put("app", app))
             return
         }
@@ -160,6 +164,45 @@ class FormHelper : AccessibilityService() {
         step(0)
     }
 
+    /**
+     * One tap on a subscription's cancel page, which the server picked after the owner's yes to cancel it
+     * (canceltap.py). Checked again here: the browser or the Play Store in front, the service's name on the screen,
+     * and a button that reads like cancelling, declining or continuing, never paying, accepting or signing in.
+     */
+    private fun cancelTap(id: String, fills: JSONArray) {
+        val f = fills.optJSONObject(0)
+        val key = f?.optString("field").orEmpty()
+        val names = f?.optString("merchant").orEmpty().split('|').map { it.trim().lowercase() }.filter { it.length >= 3 }
+        val root = rootInActiveWindow
+        val app = root?.packageName?.toString().orEmpty()
+        val node = fields[key]?.also { it.refresh() }
+        val text = node?.let { label(it) }.orEmpty()
+        val screen = root?.let { screenText(it) }.orEmpty().lowercase()
+        val named = names.any { it in screen }
+        val why = when {
+            app !in BROWSERS && app !in CANCEL_APPS -> "not the browser or the Play Store"
+            node == null -> "not on screen any more"
+            node.isPassword || node.isEditable -> "a text or password field"
+            names.isEmpty() || !named -> "the service isn't on the screen"
+            CANCEL_NEVER.containsMatchIn(text) -> "not a cancel button"
+            !CANCEL_OK.containsMatchIn(text) && !(app in CANCEL_APPS && names.any { it in text.lowercase() }) ->
+                "not a cancel button"
+            !tap(node) -> "couldn't tap it"
+            else -> null
+        }
+        val reply = JSONObject().put("type", "form_result").put("id", id)
+        if (why == null) reply.put("done", JSONArray().put(key)).put("skipped", JSONArray())
+        else reply.put("done", JSONArray()).put("skipped", JSONArray().put(JSONObject().put("field", key).put("why", why)))
+        PhoneBridge.send(reply)
+    }
+
+    private fun screenText(node: AccessibilityNodeInfo, depth: Int = 0, out: StringBuilder = StringBuilder()): String {
+        if (depth > 60 || out.length > 20_000) return out.toString()
+        (node.text ?: node.contentDescription)?.let { out.append(it).append('\n') }
+        for (i in 0 until node.childCount) node.getChild(i)?.let { screenText(it, depth + 1, out) }
+        return out.toString()
+    }
+
     private fun label(node: AccessibilityNodeInfo): String =
         (node.text ?: node.contentDescription)?.toString()?.ifEmpty { null } ?: childText(node)
 
@@ -226,6 +269,13 @@ class FormHelper : AccessibilityService() {
         // typed into or tapped. The user signs in to them themselves; Buddy never sees a password.
         val READ_ONLY_APPS = setOf("com.creditkarma.mobile", "com.experian.android", "com.chase.sig.android",
             "com.americanexpress.android.acctsvcs.us", "com.konylabs.capitalone")
+        // Cancelling a subscription after the owner's yes: the Play Store's own subscription pages, besides the browsers
+        val CANCEL_APPS = setOf("com.android.vending")
+        private val CANCEL_OK = Regex("""\b(cancel\w*|no,? thanks?|no thank you|decline|skip|continue|next|not interested|""" +
+            """end (my )?(membership|subscription)|turn off auto-?renew\w*|prefer not|rather not)\b""", RegexOption.IGNORE_CASE)
+        private val CANCEL_NEVER = Regex("""\b(pay|buy|purchase|upgrade|downgrade|subscribe|resubscribe|restart|rejoin|""" +
+            """reactivate|keep|stay|accept|claim|redeem|switch|pause|delete|remove|sign in|sign up|log in|login|password|""" +
+            """add|start|watch|go back|undo)\b""", RegexOption.IGNORE_CASE)
         private val NEVER_TAP = Regex("""\b(submit|send|pay|purchase|buy|place order|checkout|check out|confirm|transfer|""" +
             """delete|remove|sign in|log in|login|sign up|register|accept all|agree and|book now|order)\b""",
             RegexOption.IGNORE_CASE)

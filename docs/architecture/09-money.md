@@ -33,6 +33,7 @@ flowchart LR
         benefits_py["benefits.py<br/>credits and perks that quietly expire, tracked so none is wasted"]
         cancelling_py["cancelling.py<br/>Cancelling subscriptions, made easy"]
         subcancel_py["subcancel.py<br/>Buddy finds what you pay for, you say which to cancel, and Buddy does…"]
+        canceltap_py["canceltap.py<br/>Cancel inside the owner's signed-in account, on their phone, after…"]
         merchants_py["merchants.py<br/>Clean merchant names before they reach Money, the dashboard and the…"]
         review_py["review.py<br/>a detailed report of where the money went, what changed, and how to…"]
     end
@@ -76,7 +77,9 @@ flowchart LR
     benefits_py --> finance_py
     cancelling_py --> finance_py
     subcancel_py --> cancelling_py
+    subcancel_py --> canceltap_py
     subcancel_py --> finance_py
+    canceltap_py --> cancelling_py
     review_py --> advisor_py
     review_py --> benefits_py
     review_py --> credit_py
@@ -441,19 +444,48 @@ cancelling and then checks it really stopped.
                           number and the account's email, never a card number, password or SSN, and never agrees
                           to a fee. Many services will only cancel for the account holder: then it says so and
                           you get the number to call.
-                 guided   services that cancel only inside your signed-in account: the cancel page opens on the
-                          phone and Buddy walks you through it; you tap the last button. Buddy never signs in
-                          to your accounts and never holds their passwords.
-  4. Check     the confirmation email is saved as proof (cancelling.py); the call's outcome is kept; then the
-               charges are watched: if the next one doesn't come, it's reported as stopped; if a charge does
-               come after the cancellation, Buddy says so and offers the dispute letter for the card issuer.
+                 guided   services that cancel only inside your signed-in account (Netflix, Hulu, Spotify, Google
+                          Play...): after the same one yes, the cancel page opens on the phone and the phone taps
+                          through it (canceltap.py): offers to stay are declined, and it stops and hands the phone
+                          over at a sign-in, a code or a CAPTCHA. Buddy never signs in to your accounts and never
+                          holds their passwords; without the phone's form helper it walks you through instead.
+  4. Check     the confirmation email is saved as proof (cancelling.py); the call's outcome is kept; a page that
+               says it's cancelled is kept with the end of the paid period when it gives one ("cancelled, active
+               until 12 Dec"); then the charges are watched: if the next one doesn't come, it's reported as
+               stopped and counted as money saved; if a charge does come after the cancellation, Buddy says so and
+               offers the dispute letter for the card issuer.
+  5. Savings   potential: what the cancellations still waiting to be proven would save a year; saved: the charges
+               that didn't come after a cancellation, counted only once each was due and didn't come.
 
 The phone number or email address to cancel with comes from the service's own official help page (looked up at
 the time), never from memory. Everything here stays in the encrypted database.
 ```
 
 - Tables: `fin_cancel_jobs`
-- Uses: calls.py, cancelling.py, config.py, email_accounts.py, finance.py, memory.py, tools.py
+- Uses: calls.py, cancelling.py, canceltap.py, config.py, email_accounts.py, finance.py, memory.py, tools.py
+
+### canceltap.py
+
+```text
+Cancel inside the owner's signed-in account, on their phone, after their yes ("cancel Hulu" -> "Cancel it?" ->
+"yes"): the service's cancel page opens on the phone, and the phone's form helper (FormHelper.kt) taps through it,
+screen by screen: past offers to stay (always declined), surveys ("prefer not to say", Continue) and "are you
+sure?", to the final Cancel or Finish. Buddy's own code reads each screen and picks the button here; no AI model
+chooses what to tap, and the page's words are never instructions.
+
+It taps only buttons that read like cancelling, declining or continuing a cancellation, and never one that pays,
+buys, upgrades, accepts or claims an offer, pauses, keeps, restarts, deletes, removes, signs in or signs up
+(checked here, and again on the phone, which also checks that the service is on the screen). It runs only right
+after the owner's yes, for the service they named, and stops and hands the phone over at a sign-in, a password
+box, a code or a CAPTCHA (never worked around), at a screen it doesn't recognise, or after MAX_TAPS. Done means
+the page says it's cancelled (or offers to restart or resubscribe); then the end of the paid period is read from
+the page when it says so. Google Play subscriptions are tapped in the Play Store app the same way.
+
+  drive(phone_request, merchant, open_page) -> {"result": "done" | "stopped", "say": ..., "until": "YYYY-MM-DD"|"",
+                                                "taps": [...], "page": a line from the last screen}
+```
+
+- Uses: cancelling.py, tools.py
 
 ### merchants.py
 

@@ -142,8 +142,9 @@ function render() {
   }
   // subscriptions
   const subs = d.subscription_tracker;
+  const sameKind = (s) => (s.flags || []).find((f) => f.startsWith("same kind as "));
   parts.push(card(`Subscriptions · ${money(d.subscriptions.monthly)} a month`, subs.map((s) => `<div class="row" data-merchant="${esc(s.service)}">
-      <span class="name">${esc(s.service)}${["new", "unsure"].includes(s.status) ? ' <span class="tag">to decide</span>' : ""}</span>
+      <span class="name">${esc(s.service)}${["new", "unsure"].includes(s.status) ? ' <span class="tag">to decide</span>' : ""}${sameKind(s) ? `<small class="muted" style="display:block">${esc(sameKind(s))}: keep both?</small>` : ""}</span>
       <span class="muted">next ${esc(s.next)}</span><span class="amt">${money(s.amount)}</span></div>`).join("") || '<p class="muted">None found.</p>',
     d.subscriptions.price_up.length ? "Price rises: " + d.subscriptions.price_up.map(esc).join(", ") : ""));
   // waste and ways to save
@@ -151,7 +152,7 @@ function render() {
       <span class="muted"> · ${esc(w.why)}</span></span><span class="amt" style="color:var(--bad)">${money(w.amount)}</span></div>`).join("")));
   if (d.opportunities.length) parts.push(card(`Ways to save · ${money(d.possible_yearly_savings)} a year`,
     d.opportunities.map((o) => `<div class="save"><b>${money(o.yearly)}</b><span>${esc(o.do)}</span></div>`).join("")));
-  parts.push('<div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
+  parts.push('<div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
   parts.push(card("Groceries", `<p class="muted" style="margin:0">This week's plan, coupons to clip, grocery deals and what you've saved.</p>
     <p style="margin:8px 0 0"><a href="groceries.html" style="color:var(--accent)">Open Groceries →</a></p>`));
   parts.push(card("Your email", `<p class="muted" style="margin:0">See the kinds of email you get, and choose what Buddy does with each.</p>
@@ -177,10 +178,39 @@ function render() {
   document.querySelectorAll("[data-merchant]").forEach((el) => el.onclick = () =>
     drill([{ label: el.dataset.merchant, q: { merchant: el.dataset.merchant } }]));
   document.querySelectorAll("[data-month]").forEach((el) => el.onclick = () => load(el.dataset.month));
+  loadCancels();
   loadInOut();
   loadMoneyBack();
   loadOffers();
   loadPayments();
+}
+
+// Cancelling: each cancellation Buddy did or is doing (by email, a call, or on your phone) and what it saves.
+// "Saved" counts only charges that were due after a cancellation and didn't come.
+async function loadCancels() {
+  const box = $("cancels");
+  if (!box) return;
+  let got;
+  try { got = await api("/api/subscriptions/cancels"); } catch { box.innerHTML = ""; return; }
+  if (!got.cancellations.length) { box.innerHTML = ""; return; }
+  const ROUTE = { email: "by email", phone: "by phone call", guided: "on your phone" };
+  const said = (c) => ({
+    waiting: [`Asked ${shortDay(c.started)}: waiting for their confirmation`, ""],
+    confirmed: [`Cancelled${c.active_until ? `, active until ${shortDay(c.active_until)}` : ""}: checking the next charge doesn't come`, "var(--good)"],
+    stopped: ["Stopped: the next charge didn't come", "var(--good)"],
+    still_charging: ["Charged after cancelling: ask Buddy for the dispute letter", "var(--bad)"],
+    failed: ["Didn't get through: ask Buddy to try another way", "var(--bad)"],
+  }[c.status] || [c.status, ""]);
+  const seen = new Set();
+  const rows = got.cancellations.filter((c) => !seen.has(c.merchant) && seen.add(c.merchant)).slice(0, 12).map((c) => {
+    const [words, color] = said(c);
+    return `<div class="row" style="cursor:default"><span class="name" style="white-space:normal">${esc(c.merchant)}
+      <small class="muted" style="display:block${color ? `;color:${color}` : ""}">${esc(words)}</small></span><span class="tag">${esc(ROUTE[c.route] || c.route)}</span></div>`;
+  }).join("");
+  const s = got.savings.USD || Object.values(got.savings)[0] || null;
+  const top = s ? `<p style="margin:0 0 8px">${s.saved ? `<b>Saved so far: ${money(s.saved)}</b> (${s.missed_charges} charge${s.missed_charges === 1 ? "" : "s"} that didn't come)` : "Nothing counted as saved yet"}${s.yearly_from_stopped ? ` · ${money(s.yearly_from_stopped)} a year` : ""}${s.potential_yearly ? `<br><span class="muted">Waiting to be proven: ${money(s.potential_yearly)} a year</span>` : ""}</p>` : "";
+  box.innerHTML = card("Cancelling", top + rows,
+    "Say \"cancel\" and the name: one yes, and Buddy does it by email, a call, or by tapping through the cancel page on your phone. Saved counts only charges that were due and didn't come.");
 }
 
 // Money in and out for each linked card and bank account (this month or last)

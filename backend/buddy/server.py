@@ -1395,6 +1395,13 @@ def api_finance_decide(sub_id: int, status: str) -> dict:
     return {"ok": True, "status": sub["status"]}
 
 
+@app.get("/api/subscriptions/cancels", dependencies=[Depends(require_admin)])
+async def api_subscription_cancels() -> dict:
+    """Cancellations in progress and how each ended, and what they save (potential vs saved)."""
+    from . import subcancel  # noqa: PLC0415
+    return await asyncio.to_thread(subcancel.status, memory)
+
+
 @app.get("/api/finance/subscriptions/{sub_id}/cancel", dependencies=[Depends(require_admin)])
 def api_finance_cancel_page(sub_id: int) -> dict:
     try:

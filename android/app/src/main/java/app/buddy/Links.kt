@@ -55,7 +55,18 @@ object Links {
 
     fun launch(context: Context, link: RideLink) {
         context.getSystemService(NotificationManager::class.java).cancel(NOTE_ID)
-        for (target in listOf(link.app, link.url).filter { it.isNotEmpty() }) {
+        if (link.app.startsWith("browser:")) {  // a page the form helper reads: in the browser, not the service's app
+            val url = Uri.parse(link.app.removePrefix("browser:"))
+            for (pkg in FormHelper.BROWSERS) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, url).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return
+                } catch (e: ActivityNotFoundException) {
+                    continue
+                }
+            }
+        }
+        for (target in listOf(link.app, link.url).filter { it.isNotEmpty() && !it.startsWith("browser:") }) {
             try {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return

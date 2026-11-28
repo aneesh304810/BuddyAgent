@@ -68,18 +68,18 @@ def test_review_lists_costs_and_what_changed():
     _sub(mem)
     money = Money(mem)
     for i, (m, amount) in enumerate(((7, 10.0), (8, 10.0), (9, 10.0), (10, 14.0))):
-        money.add_transaction(amount, "USD", "Netflix", "subscriptions", f"2026-{m:02d}-03", card="1004",
+        money.add_transaction(amount, "USD", "Spotify", "subscriptions", f"2026-{m:02d}-03", card="1004",
                               source=f"n:{i}")
     finance.Finance(mem).find_subscriptions(date(2026, 10, 20))
     got = subcancel.review(mem)
     first = got["subscriptions"][0]
-    assert first["merchant"] == "Netflix" and any("price up" in f for f in first["look_at"])  # worth a look: first
+    assert first["merchant"] == "Spotify" and any("price up" in f for f in first["look_at"])  # worth a look: first
     assert first["monthly_cost"] == 14.0 and got["totals"]["USD"]["count"] == 2
     assert "can't see whether you use" in got["note"]
     text = subcancel.review_message(mem)
     spoken, shown = text.split(" || ")
     assert "2 subscriptions" in spoken and "1 worth a look" in spoken
-    assert "Netflix: $14.00 monthly (price up from 10.00)" in shown and "Hulu: $17.99 monthly, $215.88 a year" in shown
+    assert "Spotify: $14.00 monthly (price up from 10.00)" in shown and "Hulu: $17.99 monthly, $215.88 a year" in shown
     assert subcancel.review_message(Memory(":memory:")) == ""
 
 
@@ -263,7 +263,8 @@ def test_check_confirms_from_the_proof_then_reports_it_stopped():
     assert subcancel.check(mem, date(2026, 10, 22)) == []  # the proof was announced when its email arrived
     assert subcancel.status(mem)["cancellations"][0]["status"] == "confirmed"
     told = subcancel.check(mem, date(2026, 11, 8))
-    assert told == ["Hulu is cancelled for good: its next charge was due 2026-10-31 and didn't come."]
+    assert told == ["Hulu is cancelled for good: its next charge was due 2026-10-31 and didn't come. That's $17.99 "
+                    "not charged, $215.88 a year."]
     assert subcancel.status(mem)["cancellations"][0]["status"] == "stopped"
 
 

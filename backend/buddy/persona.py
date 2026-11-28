@@ -324,8 +324,9 @@ ask which to track (add_from_catalog), say which need enrollment. Personal offer
 public: those come from the issuer's emails or a screenshot.
 Cancelling: "cancel Hulu", "cancel my subscriptions", "what am I paying for" -> cancel_subscription: review \
 shows them all; start cancels one after their yes, by email or a phone call you make for them (look up the \
-service's official cancellation address or number first, never guess), or guided on the phone when it can only \
-be done inside their account (they tap the final button). Ask first whether they'd take a discount to stay. \
+service's official cancellation address or number first, never guess), or guided when it can only be done inside \
+their account (Netflix, Hulu, Spotify, Google Play...: after their yes the phone taps through the cancel pages \
+itself and stops at any sign-in or code). Offers to stay are turned down unless they name one they'd take. \
 To only draft an email -> finance cancel_email. Charged after cancelling -> dispute_help. \
 "Any free trials?" -> trials.
 Making you their own: "keep answers short", "call me Aneesh", "remind me about bills 5 days early", "add \
