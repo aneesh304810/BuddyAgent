@@ -53,6 +53,14 @@ month or last, for each card and bank account linked through Plaid (read-only, k
 - deposits and pay as one total (the feed doesn't say which account they went to).
 A card or account that isn't linked isn't in it; link it in Profile → Connections.
 
+**How often Buddy asks Plaid:** once a week for each bank (your choice, to keep Plaid calls down). A bank you just
+linked is fetched once straight away. Card emails don't bring the weekly fetch forward any more: a big charge or a
+refund in an email is still told to you at once, and the bank's copy comes in with the next weekly fetch, so refunds,
+"you got your benefit" notes and card due dates can be up to a week behind. "Fetch my bank now anyway" fetches early
+when you want it; "when does my bank update next?" says when. Every Plaid call is listed in Insights → Costs.
+Plaid bills Transactions and Liabilities by the month for each linked bank, not by the call, so ask Plaid what your
+plan charges per call before counting on a lower bill.
+
 ## Money back: refunds and statement credits
 
 - **What came back:** the Money page's **Money back** card (and "what refunds did I get?") lists every refund and

@@ -3098,7 +3098,7 @@ async def plaid_exchange(body: dict) -> dict:
 
     async def first_sync() -> None:
         try:
-            done = await asyncio.to_thread(p.sync, True)
+            done = await asyncio.to_thread(p.sync, True, got["item_id"])  # just this bank, once
             await deliver("money", f"Connected {got['institution'] or 'your bank'}: {done['added']} transactions"
                           + (f" and {done['cards']} card{'s' if done['cards'] != 1 else ''} with due dates, minimums "
                              "and APRs" if done["cards"] else "") + ". Your subscriptions and card calendar are updated.")

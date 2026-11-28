@@ -196,8 +196,7 @@ class Money:
             return []
         merchant, currency, card = money.get("merchant", ""), money.get("currency", "USD"), money.get("card", "")
         if kind in ("charge", "refund") and self.memory.get("money:bank_feed"):
-            # The bank feed is the record; the email is an early signal: sync soon, and say so if it's big.
-            self.memory.set("plaid:sync_soon", datetime.now(timezone.utc).isoformat())
+            # The bank feed is the record (fetched once a week); the email is an early signal: say so if it's big.
             if kind == "refund":  # watched for until it posts (a card that isn't linked never shows it: said late)
                 try:
                     from . import refunds  # noqa: PLC0415

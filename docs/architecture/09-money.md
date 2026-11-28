@@ -180,10 +180,12 @@ Finance, phase D: banks and cards through Plaid, read-only (Transactions + Liabi
             (https://<your server>/plaid/link?state=...). The user opens it on the phone, picks the bank
             and signs in inside Plaid's own window: Buddy never sees bank passwords. Plaid hands back a
             public token, swapped here for an access token kept in the encrypted database.
-  every 6 h transactions (/transactions/sync, with a cursor: only what changed) -> spending, card
-            payments and transfers between the user's own accounts left out; balances -> bank_accounts
-  every day liabilities (/liabilities/get): for each credit card the statement date and balance, the
-            due date, the minimum, the purchase APR and the limit -> the card calendar and a bill to remind
+  once a week (the owner's choice, to keep Plaid calls down): transactions (/transactions/sync, with a
+            cursor: only what changed) -> spending, card payments and transfers between the user's own
+            accounts left out; balances (/accounts/get) -> bank_accounts; liabilities (/liabilities/get):
+            for each credit card the statement date and balance, the due date, the minimum, the purchase
+            APR and the limit -> the card calendar and a bill to remind. A bank just linked is fetched
+            once straight away; "sync my bank" fetches early only when the owner says so (anyway).
   unlinking /item/remove revokes the token at Plaid, then the bank's accounts, transactions and cards
             are deleted here
 

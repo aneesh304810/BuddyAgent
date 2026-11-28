@@ -4,10 +4,12 @@
             (https://<your server>/plaid/link?state=...). The user opens it on the phone, picks the bank
             and signs in inside Plaid's own window: Buddy never sees bank passwords. Plaid hands back a
             public token, swapped here for an access token kept in the encrypted database.
-  every 6 h transactions (/transactions/sync, with a cursor: only what changed) -> spending, card
-            payments and transfers between the user's own accounts left out; balances -> bank_accounts
-  every day liabilities (/liabilities/get): for each credit card the statement date and balance, the
-            due date, the minimum, the purchase APR and the limit -> the card calendar and a bill to remind
+  once a week (the owner's choice, to keep Plaid calls down): transactions (/transactions/sync, with a
+            cursor: only what changed) -> spending, card payments and transfers between the user's own
+            accounts left out; balances (/accounts/get) -> bank_accounts; liabilities (/liabilities/get):
+            for each credit card the statement date and balance, the due date, the minimum, the purchase
+            APR and the limit -> the card calendar and a bill to remind. A bank just linked is fetched
+            once straight away; "sync my bank" fetches early only when the owner says so (anyway).
   unlinking /item/remove revokes the token at Plaid, then the bank's accounts, transactions and cards
             are deleted here
 
@@ -101,8 +103,7 @@ CREATE TABLE IF NOT EXISTS plaid_accounts (
     subtype TEXT NOT NULL DEFAULT ''
 );
 """
-SYNC_HOURS = 6
-SOON_MINUTES = 30   # after a card email: sync again once the last sync is this old (Plaid needs a little time)
+SYNC_DAYS = 7  # every bank once a week: card emails no longer trigger an early fetch
 LINK_MINUTES = 30
 # Plaid's categories -> Buddy's spending categories. None = not spending (payments, transfers, income).
 CATEGORY = {"FOOD_AND_DRINK": "food", "TRANSPORTATION": "transport", "TRAVEL": "travel",
@@ -236,7 +237,7 @@ class Plaid:
             accounts = [dict(a) for a in self.memory.db.execute(
                 "SELECT name, mask, type, subtype FROM plaid_accounts WHERE item_id = ?", (i["item_id"],))]
             out.append({"item_id": i["item_id"], "institution": i["institution"], "accounts": accounts,
-                        "last_sync": i["last_sync"] or "", "problem": i["error"] or "",
+                        "last_sync": i["last_sync"] or "", "next_sync": self.next_sync(i), "problem": i["error"] or "",
                         "test_data": i.get("env") == "sandbox"})
         return out
 
@@ -269,7 +270,7 @@ class Plaid:
             self._take_over_cards(item["item_id"])
         cards = 0
         if not item["last_liabilities"] or datetime.fromisoformat(item["last_liabilities"]) < \
-                datetime.now(timezone.utc) - timedelta(hours=20):
+                datetime.now(timezone.utc) - timedelta(days=SYNC_DAYS - 1):  # with the weekly fetch, not more
             cards = self.liabilities(item, accounts)
         return {"added": added, "removed": removed, "cards": cards}
 
@@ -589,18 +590,26 @@ class Plaid:
     def loans(self) -> list[dict]:
         return [dict(r) for r in self.memory.db.execute("SELECT * FROM fin_loans ORDER BY kind, name")]
 
-    def sync(self, force: bool = False) -> dict:
+    @staticmethod
+    def next_sync(item: dict) -> str:
+        """When the weekly fetch for this bank is next due (now, if it was never fetched)."""
+        if not item.get("last_sync"):
+            return datetime.now(timezone.utc).isoformat()
+        return (datetime.fromisoformat(item["last_sync"]) + timedelta(days=SYNC_DAYS)).isoformat()
+
+    def sync(self, force: bool = False, only: str = "") -> dict:
+        """Fetch each bank that's due (once a week; a bank never fetched straight away). force: the owner asked
+        to fetch now. only: just that bank (one that was linked a moment ago)."""
         totals = {"added": 0, "removed": 0, "cards": 0, "problems": []}
         from . import gateway  # noqa: PLC0415
         if gateway.is_off(self.memory, "plaid"):  # the owner disconnected the bank feed on the Security page
             return {**totals, "problems": ["The bank feed is disconnected."]}
-        soon = self.memory.get("plaid:sync_soon") or ""  # a card email just arrived: the bank likely has it too
         now = datetime.now(timezone.utc)
         for item in self.items():
+            if only and item["item_id"] != only:
+                continue
             last = datetime.fromisoformat(item["last_sync"]) if item["last_sync"] else None
-            due = force or last is None or last < now - timedelta(hours=SYNC_HOURS) or \
-                (soon > item["last_sync"] and last < now - timedelta(minutes=SOON_MINUTES))
-            if not due:
+            if not (force or last is None or last <= now - timedelta(days=SYNC_DAYS)):
                 continue
             try:
                 got = self.sync_item(item)
@@ -667,7 +676,7 @@ class Plaid:
         db.commit()
 
     async def run(self, notify=None) -> None:
-        """Every 15 minutes: sync whatever is due (each bank every 6 hours)."""
+        """Every 15 minutes: fetch whatever is due (each bank once a week)."""
         await asyncio.sleep(60)
         while True:
             if self.configured() and self.items():
@@ -760,11 +769,13 @@ BANK_TOOL = {
     "description": "accounts: every connected account grouped (cash, cards owed, mortgages and loans with rate and next payment, brokerage value) with net worth; use for 'show all my accounts', 'what\'s my net worth'. The user's banks and cards connected through Plaid (read-only: Buddy can never move money). "
     "link: opens a page on the phone where they pick the bank and sign in inside Plaid's own window (Buddy never "
     "sees the password); a card's due date, minimum, APR, limit and every transaction then come in by themselves. "
-    "status: linked banks, their accounts (last four digits) and any problem. sync: fetch now. unlink (what = the "
-    "bank): revokes access at Plaid and deletes that bank's data here (asks the user first).",
+    "status: linked banks, their accounts (last four digits), when they were last fetched and when next, and any "
+    "problem. Banks are fetched once a week (the owner's choice, to keep Plaid calls down). sync: fetch a bank whose "
+    "week is up; anyway=true fetches early, only when the user says to fetch now anyway. unlink (what = the bank): "
+    "revokes access at Plaid and deletes that bank's data here (asks the user first).",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["link", "status", "sync", "unlink", "accounts"]},
-        "what": {"type": "string"}},
+        "what": {"type": "string"}, "anyway": {"type": "boolean"}},
         "required": ["action"], "additionalProperties": False},
 }
 
@@ -781,7 +792,14 @@ async def run_tool(plaid: Plaid, args: dict, base_url: str = "", open_links=None
                     "sudo bash /opt/buddy/deploy/set.sh BUDDY_PLAID_CLIENT_ID (and BUDDY_PLAID_SECRET, BUDDY_PLAID_ENV).")
         return json.dumps(found) if found else "No bank linked yet: say 'connect my bank'."
     if action == "sync":
-        got = await asyncio.to_thread(plaid.sync, True)
+        got = await asyncio.to_thread(plaid.sync, bool(args.get("anyway")))
+        if not args.get("anyway") and not (got["added"] or got["removed"] or got["cards"] or got["problems"]):
+            banks = plaid.status()
+            if banks:
+                return json.dumps({"fetched": False, "why": "Banks are fetched once a week (the owner's choice, to "
+                                   "keep Plaid calls down). Say 'fetch my bank now anyway' to fetch early.",
+                                   "banks": [{"bank": b["institution"], "last_fetched": b["last_sync"][:16],
+                                              "next": b["next_sync"][:16]} for b in banks]})
         return json.dumps(got)
     if action == "link":
         if not base_url:

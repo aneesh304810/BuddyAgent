@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -265,14 +265,16 @@ def test_card_emails_are_early_signals_once_plaid_is_the_record(mem, monkeypatch
     assert money.from_email(503, {"kind": "refund", "amount": 45, "currency": "USD", "merchant": "Amazon"},
                             ago(0)) == ["Refund on the way: $45.00 from Amazon."]
     assert mem.db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == before  # nothing stored twice
-    assert mem.get("plaid:sync_soon")
     calls = [c for c, _ in fake.calls].count("/transactions/sync")
-    p.sync()  # synced just now: too soon, Plaid needs a little time
+    p.sync()  # a card email doesn't bring the weekly fetch forward
     assert [c for c, _ in fake.calls].count("/transactions/sync") == calls
-    old = (datetime.now(timezone.utc) - timedelta(minutes=45)).isoformat()
+    old = (datetime.now(timezone.utc) - timedelta(days=6, hours=23)).isoformat()
     mem.db.execute("UPDATE plaid_items SET last_sync = ?", (old,))
-    mem.set("plaid:sync_soon", datetime.now(timezone.utc).isoformat())
-    p.sync()  # a card email after a 45-minute-old sync: sync now, not in 6 hours
+    p.sync()  # not a week yet
+    assert [c for c, _ in fake.calls].count("/transactions/sync") == calls
+    mem.db.execute("UPDATE plaid_items SET last_sync = ?",
+                   ((datetime.now(timezone.utc) - timedelta(days=7, minutes=1)).isoformat(),))
+    p.sync()  # a week: fetched
     assert [c for c, _ in fake.calls].count("/transactions/sync") > calls
     monkeypatch.setenv("BUDDY_CARD_ALERT_AMOUNT", "0")  # alerts off
     assert money.from_email(504, {"kind": "charge", "amount": 900, "currency": "USD", "merchant": "X"}, ago(0)) == []
@@ -388,3 +390,19 @@ def test_returned_payments_counted_as_fees_before_are_moved_out_once():
     plaid.Plaid(mem, env={})
     assert mem.db.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 0
     assert mem.db.execute("SELECT kind FROM fin_transfers").fetchone()[0] == "payment_returned"
+
+
+def test_banks_are_fetched_once_a_week_and_early_only_when_the_owner_says_so(mem):
+    p, fake, _ = linked(mem)
+    count = lambda: [c for c, _ in fake.calls].count("/transactions/sync")  # noqa: E731
+    p.sync()  # never fetched: straight away
+    first = count()
+    assert first >= 1
+    out = json.loads(asyncio.run(plaid.run_tool(p, {"action": "sync"})))
+    assert out["fetched"] is False and "once a week" in out["why"] and out["banks"][0]["next"]
+    assert count() == first  # "sync my bank" within the week: no Plaid call
+    asyncio.run(plaid.run_tool(p, {"action": "sync", "anyway": True}))
+    assert count() > first  # the owner said to fetch now anyway
+    nxt = p.status()[0]["next_sync"]
+    assert datetime.fromisoformat(nxt) - datetime.fromisoformat(p.status()[0]["last_sync"]) == timedelta(days=7)
+    assert p.sync(True, only="someone-else") == {"added": 0, "removed": 0, "cards": 0, "problems": []}
