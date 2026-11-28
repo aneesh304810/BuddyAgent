@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import android.graphics.Bitmap
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.width
@@ -146,11 +148,13 @@ fun scanQuery(result: ActivityResult): String? {
     val code = result.data?.getStringExtra(FoodScanActivity.BARCODE)
     val dish = result.data?.getStringExtra(FoodScanActivity.DISH)
     val plate = result.data?.getStringExtra(FoodScanActivity.DISHES)
+    val read = result.data?.getStringExtra(FoodScanActivity.PLATE_READ)
     val shopped = result.data?.getStringExtra(FoodScanActivity.GROCERIES)
     val day = result.data?.getStringExtra(FoodScanActivity.PACK_DATE)?.takeIf { runCatching { java.time.LocalDate.parse(it) }.isSuccess }
     val stamp = "&t=" + System.currentTimeMillis()
     return when {
         !code.isNullOrBlank() -> "scanbarcode=" + URLEncoder.encode(code, "UTF-8") + (day?.let { "&packdate=$it" } ?: "") + stamp
+        !read.isNullOrBlank() -> "scanplate=" + URLEncoder.encode(read, "UTF-8") + stamp
         !plate.isNullOrBlank() -> "scandishes=" + URLEncoder.encode(plate, "UTF-8") + stamp
         !dish.isNullOrBlank() -> "scandish=" + URLEncoder.encode(dish, "UTF-8") + stamp
         !shopped.isNullOrBlank() -> "section=groceries" + stamp
@@ -184,6 +188,7 @@ class FoodScanActivity : ComponentActivity() {
         const val BARCODE = "barcode"
         const val DISH = "dish"
         const val DISHES = "dishes"  // out: several taught foods seen on one plate, "|" between them (Plate.kt)
+        const val PLATE_READ = "plateread"  // out: the foods the phone's own AI named, "name:grams|..." (PlateRead.kt)
         const val GROCERIES = "groceries"  // in: open in Groceries mode; out: a shopping trip ended (open Groceries)
         const val PACK_DATE = "packdate"   // out, with a barcode: the date on the pack, read in the same scan
     }
@@ -204,6 +209,11 @@ class FoodScanActivity : ComponentActivity() {
         finish()
     }
 
+    override fun onDestroy() {
+        PlateAI.close()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val link = BuddyPrefs(this).link
@@ -212,6 +222,7 @@ class FoodScanActivity : ComponentActivity() {
             MaterialTheme(colorScheme = buddyColorScheme()) {
                 ScanScreen(link, shopping, onCode = { code, day -> finishCode(code, day) }, onDish = { finishWith(DISH, it) },
                     onPlate = { finishWith(DISHES, PlateTally.join(it)) },
+                    onPlateRead = { finishWith(PLATE_READ, PlateRead.join(it)) },
                     onCancel = { finish() }, onShopDone = { finishWith(GROCERIES, "1") })
             }
         }
@@ -221,6 +232,7 @@ class FoodScanActivity : ComponentActivity() {
 @Composable
 private fun ScanScreen(link: ServerLink?, startShopping: Boolean, onCode: (String, java.time.LocalDate?) -> Unit,
                        onDish: (String) -> Unit, onPlate: (List<String>) -> Unit,
+                       onPlateRead: (List<PlateFood>) -> Unit,
                        onCancel: () -> Unit, onShopDone: () -> Unit) {
     val context = LocalContext.current
     var allowed by remember {
@@ -264,6 +276,13 @@ private fun ScanScreen(link: ServerLink?, startShopping: Boolean, onCode: (Strin
     var showTaught by remember { mutableStateOf(false) }
     var plate by remember { mutableStateOf(listOf<String>()) }   // taught foods seen together on the plate
     var leftOut by remember { mutableStateOf(setOf<String>()) } // the ones the owner unticked
+    // What's on my plate?: the phone's own AI (PlateAI.kt) reads the last frame, on the phone
+    val still = remember { AtomicReference<Pair<Bitmap, Int>?>(null) }
+    var ai by remember { mutableStateOf<PlateAI.State?>(null) }
+    var aiBusy by remember { mutableStateOf("") }
+    var aiFoods by remember { mutableStateOf(listOf<PlateFood>()) }
+    var aiOff by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(dishMode) { if (dishMode && ai == null) ai = PlateAI.state() }
     Column(
         Modifier.fillMaxSize().background(Pal.bg).safeDrawingPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -271,16 +290,19 @@ private fun ScanScreen(link: ServerLink?, startShopping: Boolean, onCode: (Strin
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = mode == "barcode", onClick = { mode = "barcode"; picked = true; typed = "" },
                 label = { Text("Barcode") })
-            FilterChip(selected = dishMode, onClick = { mode = "dish"; picked = true; typed = ""; guesses = emptyList(); said = ""; plate = emptyList(); leftOut = emptySet() },
+            FilterChip(selected = dishMode, onClick = { mode = "dish"; picked = true; typed = ""; guesses = emptyList(); said = ""; plate = emptyList(); leftOut = emptySet(); aiFoods = emptyList() },
                 label = { Text("Dish") })
             FilterChip(selected = shopMode, onClick = { mode = GROCERIES_MODE; picked = true; typed = "" },
                 label = { Text("Groceries") })
         }
         Text(
-            if (dishMode) "Point at the plate and tap the dish it is. Suggestions are made on your phone; no " +
+            if (dishMode) (if (ai == PlateAI.State.READY) "Get the whole plate in view and tap What's on my plate?: " +
+                "your phone's own AI names each food and guesses how much, on the phone. No picture is kept or sent; " +
+                "only the food names and grams go to your Buddy. Or tap a suggestion, or teach a food below."
+                else "Point at the plate and tap the dish it is. Suggestions are made on your phone; no " +
                 "picture is kept or sent. It doesn't know dosa, appam, avial, thoran, chapati, pita or grilled " +
                 "chicken until you teach it: type the name and tap Teach, from 3 to 5 sides. Teach each food on " +
-                "its own, close up, and a plate with several of them is recognised food by food."
+                "its own, close up, and a plate with several of them is recognised food by food.")
             else if (shopMode) "Shopping: scan each product. Buddy says if it's good for you, and Add puts it in your " +
                 "groceries with the date on the pack and ticks it off your list. Only the barcode number is looked " +
                 "up and only the date is kept; no picture is kept or sent."
@@ -291,7 +313,7 @@ private fun ScanScreen(link: ServerLink?, startShopping: Boolean, onCode: (Strin
         if (allowed) {
             key(mode) {
                 if (dishMode) {
-                    DishCamera(book, latest, onGuesses = { guesses = it }, onProblem = { problem = it },
+                    DishCamera(book, latest, still, onGuesses = { guesses = it }, onProblem = { problem = it },
                         onPlate = { seen -> plate = seen },
                         modifier = Modifier.fillMaxWidth().weight(1f))
                 } else {
@@ -309,6 +331,60 @@ private fun ScanScreen(link: ServerLink?, startShopping: Boolean, onCode: (Strin
         }
         if (dishMode) {
             if (problem.isNotEmpty()) Text(problem, color = Pal.bad)
+            when (ai) {
+                PlateAI.State.READY -> Button(
+                    onClick = {
+                        val frame = still.get()
+                        if (frame == null) problem = "Point the camera at the plate first."
+                        if (frame != null) scope.launch {
+                            aiBusy = "Your phone's AI is looking at the plate…"
+                            problem = ""
+                            runCatching { PlateAI.read(frame.first, frame.second) }
+                                .onSuccess { found ->
+                                    aiFoods = found
+                                    aiOff = emptySet()
+                                    if (found.isEmpty()) problem = "The phone's AI didn't see food: get the whole plate in view and try again."
+                                }
+                                .onFailure { problem = "The phone's AI couldn't read it just now: try again, or type the foods below." }
+                            aiBusy = ""
+                        }
+                    },
+                    enabled = allowed && aiBusy.isEmpty(), modifier = Modifier.fillMaxWidth(),
+                ) { Text("What's on my plate?") }
+                PlateAI.State.DOWNLOADABLE -> OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            aiBusy = "Getting your phone's food AI from Google (once)…"
+                            val ok = PlateAI.download { bytes -> aiBusy = "Getting your phone's food AI from Google (once): ${bytes / 1_000_000} MB…" }
+                            ai = if (ok) PlateAI.state() else PlateAI.State.DOWNLOADABLE
+                            if (!ok) problem = "The download didn't finish: try again on Wi-Fi."
+                            aiBusy = ""
+                        }
+                    },
+                    enabled = aiBusy.isEmpty(), modifier = Modifier.fillMaxWidth(),
+                ) { Text("Turn on What's on my plate? (one download)") }
+                PlateAI.State.DOWNLOADING -> Text("Your phone is getting its food AI from Google: What's on my plate? " +
+                    "appears here when it's ready.", color = Pal.dim)
+                PlateAI.State.UNAVAILABLE -> Text("This phone's own AI can't read food photos yet (Google offers it " +
+                    "on some phones only): teach your foods below instead.", color = Pal.dim)
+                null -> {}
+            }
+            if (aiBusy.isNotEmpty()) Text(aiBusy, color = Pal.dim)
+            if (aiFoods.isNotEmpty()) {  // the phone's AI named these: untick a wrong one, then check them
+                val chosen = aiFoods.filter { it.name !in aiOff }
+                Text("Your phone's AI sees", color = Pal.text, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    aiFoods.forEach { f ->
+                        FilterChip(selected = f.name !in aiOff,
+                            onClick = { aiOff = if (f.name in aiOff) aiOff - f.name else aiOff + f.name },
+                            label = { Text(if (f.grams > 0) "${f.name} · ${f.grams} g" else f.name) })
+                    }
+                }
+                Button(onClick = { onPlateRead(chosen) }, enabled = chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                    Text("Check ${if (chosen.size == 1) "it" else "these ${chosen.size}"}: calories and is it good for me")
+                }
+                Text("The grams are the phone's guess: fix them with − and + on the next page.", color = Pal.dim)
+            }
             if (plate.size >= 2) {  // several taught foods together: all of them in one tap
                 val chosen = plate.filter { it !in leftOut }
                 Text("On the plate", color = Pal.text, fontWeight = FontWeight.SemiBold)
@@ -489,6 +565,7 @@ private fun ScanCamera(onFrame: (String?, String) -> Unit, modifier: Modifier) {
 private fun DishCamera(
     book: DishBook,
     latest: AtomicReference<FloatArray?>,
+    still: AtomicReference<Pair<Bitmap, Int>?>,
     onGuesses: (List<Guess>) -> Unit,
     onProblem: (String) -> Unit,
     onPlate: (List<String>) -> Unit,
@@ -513,6 +590,7 @@ private fun DishCamera(
             labeler?.close()
             embedder?.close()
             latest.set(null)
+            still.set(null)
         }
     }
     if (labeler == null && embedder == null) {
@@ -531,6 +609,7 @@ private fun DishCamera(
         val frame = runCatching { proxy.toBitmap() }.getOrNull()
         proxy.close()
         if (frame == null) return@CameraFeed
+        still.set(frame to rotation)  // for What's on my plate? (read on the phone, only when tapped)
         // The whole view (for Teach and the single-dish suggestions) and its nine parts (several foods on a plate)
         val parts = if (book.names().isEmpty()) null else runCatching { embedder?.parts(frame, rotation) }.getOrNull()
         val view = parts?.firstOrNull() ?: runCatching { embedder?.embed(frame, rotation) }.getOrNull()

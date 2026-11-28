@@ -124,8 +124,10 @@ def weight_trend(memory: Memory, goal: str, days: int = 28) -> dict | None:
             "why": f"Your weight readings ({n} days); a slow change is about 0.25 to 0.5 kg a week"}
 
 
-def check(memory: Memory, what: str, per100: dict, grams, ingredients: str = "", allergens=(), now=None) -> dict:
-    """The food at this portion against the owner's plan: a verdict (fits, watch, stop) and the reasons."""
+def check(memory: Memory, what: str, per100: dict, grams, ingredients: str = "", allergens=(), now=None,
+          rice_g=None) -> dict:
+    """The food at this portion against the owner's plan: a verdict (fits, watch, stop) and the reasons. rice_g:
+    for a plate of several foods, the grams of white rice on it (the cup rule is about the rice, not the plate)."""
     from . import coach, dietplan, prevention  # noqa: PLC0415
     now = now or local_now()
     name = " ".join(str(what or "").split())[:200]
@@ -149,8 +151,8 @@ def check(memory: Memory, what: str, per100: dict, grams, ingredients: str = "",
     text = f"{name} {ingredients}"
     lines: list[dict] = []
 
-    def say(level, topic, words, why):
-        lines.append({"level": level, "topic": topic, "text": words, "why": why})
+    def say(level, topic, words, why, tip=False):  # tip: something to add to the meal, not too much of anything
+        lines.append({"level": level, "topic": topic, "text": words, "why": why} | ({"tip": True} if tip else {}))
 
     # allergies, foods to avoid, the menu's choices
     p = coach.plan(memory)
@@ -222,13 +224,14 @@ def check(memory: Memory, what: str, per100: dict, grams, ingredients: str = "",
         elif kcal >= 300 and pro * 4 < 0.1 * kcal:
             more = "dal, curd, eggs or fish" if {"egg", "nonveg"} <= eats else "dal, curd or eggs" if "egg" in eats \
                 else "dal, curd, paneer or chickpeas" if "nonveg" not in eats else "dal, curd, fish or chicken"
-            say("watch", "limits", f"Only {pro:.0f} g protein for {kcal:,} calories: add {more}.", t["protein_g"]["how"])
+            say("watch", "limits", f"Only {pro:.0f} g protein for {kcal:,} calories: add {more}.", t["protein_g"]["how"],
+                tip=True)
     if (fib := amt.get("fiber_g")) is not None:
         if pct["fiber_g"] >= 20:
             say("good", "limits", f"High in fibre: {fib:.0f} g, {pct['fiber_g']}% of a day's value.", FDA)
         elif kcal >= 300 and pct["fiber_g"] < 10:
             say("watch", "limits", f"Little fibre for a meal ({fib:.1f} g): add vegetables, dal or a whole grain.",
-                (t.get("fiber_g") or {}).get("how") or FDA)
+                (t.get("fiber_g") or {}).get("how") or FDA, tip=True)
     if (sat := amt.get("sat_fat_g")) is not None:
         if pct["sat_fat_g"] >= 20:
             say("watch", sat_topic, f"High in saturated fat: {sat:.1f} g, {pct['sat_fat_g']}% of a day's value.", FDA)
@@ -260,8 +263,10 @@ def check(memory: Memory, what: str, per100: dict, grams, ingredients: str = "",
         if carbs is not None and carbs >= 45 and (fib is None or fib < 3):
             say("watch", "labs", f"{carbs:.0f} g carbohydrate with little fibre: with {who}, a smaller portion with "
                                  "protein and vegetables keeps blood sugar steadier.", ADA)
-        if re.search(r"\brice\b", name, re.I) and not WHITE_RICE_OK.search(name) and grams > 160:
-            say("watch", "labs", f"More than a cup of white rice ({grams:.0f} g): with {who}, a cup (158 g) or less, "
+        rice = grams if rice_g is None else float(rice_g)
+        white = rice_g is not None or (re.search(r"\brice\b", name, re.I) and not WHITE_RICE_OK.search(name))
+        if white and rice > 160:
+            say("watch", "labs", f"More than a cup of white rice ({rice:.0f} g): with {who}, a cup (158 g) or less, "
                                  "or Kerala matta or brown rice.", ADA)
 
     lines.sort(key=lambda x: ORDER[x["level"]])

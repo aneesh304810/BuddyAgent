@@ -82,6 +82,9 @@ dependencies {
     // Health → Scan food → Dish → Teach: Google's MobileNet-V3 image embedder (assets/mobilenet_v3_small_embedder.tflite)
     // describes what the camera sees as numbers, on the phone, so dishes the owner taught can be suggested.
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    // Health → Scan food → Dish → What's on my plate?: the phone's own AI (Gemini Nano, through Android's AICore)
+    // names the foods and guesses their grams from one frame, on the phone (PlateAI.kt). Only on phones that offer it.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta2")
 
     testImplementation("junit:junit:4.13.2")
 }

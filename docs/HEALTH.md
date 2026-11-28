@@ -269,6 +269,30 @@ sub-tabs under them, and the page remembers where you were.
     amount as usual, and that pick is kept as its usual; from then on **Add all** puts it straight into the meal
     for the time of day, with those numbers. Picking it again (from a plate or a single dish you tapped) replaces
     its usual. Worked out by code; no AI model sees the foods or the numbers.
+  - **What's on my plate?** (`PlateAI.kt`, `PlateRead.kt`, `platecheck.py`). On phones that offer it, your phone's
+    own AI (Google's Gemini Nano, run by Android's AICore through ML Kit's Prompt API) reads a real plate without
+    teaching: grilled chicken, a salad and pita bread come back as "grilled chicken breast · 120 g", "green salad ·
+    80 g", "pita bread · 60 g". The photo is read **on the phone** and never kept or sent; only the food names and
+    grams go to your server. The first time, **Turn on What's on my plate?** downloads it from Google once. Google
+    offers image input as an early (beta) feature on some phones only; where it isn't offered, the screen says so
+    and teaching (above) still works. Untick anything it got wrong and tap **Check these**: Plan → Food opens
+    **Your plate**:
+    - each food with USDA's numbers (the food you added for that name before, else USDA's closest match for the
+      words, never "salad dressing" for "salad"); **−** and **+** fix the phone's guess of the grams, **Change**
+      picks another USDA food, ✕ takes one off;
+    - the plate's calories, protein, carbs, fat and sodium, and its **style**: how the calories split between
+      protein, carbs and fat ("High protein", "Carb heavy", "High fat" or "Balanced");
+    - one verdict, worked out by Buddy's code from your plan, labs and conditions (the same checks as "Does it
+      fit?", `dietcheck.py`): **Skip it** when something on it is on your allergy list or foods to avoid (or meat on
+      a vegetarian menu), when two things your labs or conditions keep low are high (saturated fat with high LDL,
+      sodium with high blood pressure, carbs with little fibre with a high A1c, more than a cup of white rice), when
+      it's 60% or more of your day's calories, or when you've had two cheat meals this week already; a **Cheat meal:
+      fine now and then** when anything else is too much (calories over the day, saturated fat, sodium, added
+      sugar), with which one this week it is (two a week, Monday to Sunday); **Good for you** when nothing is, with
+      any tip still shown ("little fibre: add vegetables"). Every reason says what it rests on.
+    **Add to dinner** (or the meal you pick) puts each food in at its amount, and the food you added is kept for
+    that name, so the next plate with it uses it. No AI model sees your health, the numbers or the verdict; the
+    phone's AI saw only the photo. Not medical advice.
 - **Learn → Research:** new studies on the topics you choose, strongest evidence first, from PubMed (the US
   National Library of Medicine). Ready-made topics: longevity research (the journals Nature Aging, Aging Cell and
   GeroScience, and work from the National Institute on Aging, the Buck Institute and AFAR), South Asian heart and

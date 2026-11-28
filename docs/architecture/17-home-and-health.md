@@ -45,6 +45,7 @@ flowchart LR
         groceries_py["groceries.py<br/>the shopping list, ticked off as you scan, and My kitchen, what you…"]
         grocerysavings_py["grocerysavings.py<br/>the grocery side of Buddy's deals, kept apart from the Deals page…"]
         platefoods_py["platefoods.py<br/>Foods on one plate, recognised on the phone from the foods the owner…"]
+        platecheck_py["platecheck.py<br/>A plate read by the phone's own AI (Scan food → Dish → What's on my…"]
     end
     you --> t_thermostat
     t_thermostat --> nest_py
@@ -68,6 +69,7 @@ flowchart LR
     healthpage_py --> dietplan_py
     healthpage_py --> health_data_py
     healthpage_py --> oura_py
+    healthpage_py --> platecheck_py
     healthpage_py --> platefoods_py
     healthpage_py --> whoop_py
     healthrecords_py --> labs_py
@@ -136,6 +138,10 @@ flowchart LR
     grocerysavings_py --> foodverdict_py
     grocerysavings_py --> groceries_py
     platefoods_py --> coach_py
+    platecheck_py --> coach_py
+    platecheck_py --> dietcheck_py
+    platecheck_py --> dietplan_py
+    platecheck_py --> foodfacts_py
     db[("Your database<br/>bp_readings, buy_for, coach_log, coach_meals, evidence_papers, food_places, food_scans, grocery_coupon_offers and more")]
     health_data_py --> db
     oura_py --> db
@@ -155,6 +161,7 @@ flowchart LR
     groceries_py --> db
     grocerysavings_py --> db
     platefoods_py --> db
+    platecheck_py --> db
     s_medlineplus["MedlinePlus (NIH health topics)<br/>(public data only)"]
     health_data_py --> s_medlineplus
     s_nest["Google Nest (thermostat)<br/>(may see personal data)"]
@@ -302,7 +309,7 @@ Nothing here calls a model or leaves this server, apart from reading the ring fr
 "Read the ring now". It is not medical advice.
 ```
 
-- Uses: coach.py, dietplan.py, health_data.py, healthranges.py, memory.py, oura.py, platefoods.py, tools.py, whoop.py
+- Uses: coach.py, dietplan.py, health_data.py, healthranges.py, memory.py, oura.py, platecheck.py, platefoods.py, tools.py, whoop.py
 
 ### healthrecords.py
 
@@ -936,6 +943,29 @@ once. Code only: the names come from the phone (never a picture), and nothing he
 
 - Tables: `plate_foods`
 - Uses: coach.py, memory.py, tools.py
+
+### platecheck.py
+
+```text
+A plate read by the phone's own AI (Scan food → Dish → What's on my plate?, Gemini Nano on the phone): only the
+foods' names and the phone's guess of how many grams of each come here, never the picture. Buddy's code then:
+
+- finds USDA's numbers for each food: the food the owner added for that name before, else USDA's closest match for
+  the words (only the words go to USDA, as when they're typed);
+- adds the plate up at those amounts (the owner fixes a guess with − and + before adding it), with its style: how
+  the calories split between protein, carbohydrate and fat;
+- gives one verdict against the owner's plan, labs and conditions (dietcheck.py): Good for you, Cheat meal (fine
+  now and then: two a week), or Skip it, each with the reasons it rests on.
+
+Code only: no AI model sees the owner's health or this verdict; the phone's AI saw only the photo. Not medical advice.
+
+  read(memory, foods)          -> {"items": [...], "unmatched": [...]}  (foods: [{"name", "grams"}] from the phone)
+  check(memory, items)         -> {"verdict": good | cheat | skip | partial, "headline", "style", "totals", "lines"}
+  add(memory, items, slot)     -> each food into the meal; the name -> food kept for next time; the verdict kept
+```
+
+- Tables: `plate_meals`, `plate_picks`
+- Uses: coach.py, dietcheck.py, dietplan.py, foodfacts.py, memory.py, tools.py
 
 ## How it connects
 

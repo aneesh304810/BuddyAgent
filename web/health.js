@@ -617,13 +617,14 @@ function renderFood() {
   if (f.eaten.sodium_mg != null) k.push(kpi(num(Math.round(f.eaten.sodium_mg)) + " mg", "sodium (under 2,300)"));
   $("main").innerHTML = `<div class="kpis">${k.join("")}</div>`
     + `<div class="f" role="group" aria-label="Which meal" style="margin:4px 0 10px"><span class="muted">For</span>${SLOTS.map(([s, l]) =>
-      `<button class="chip${s === mealSlot ? " on" : ""}" data-slot="${s}">${l}</button>`).join("")}</div>` + foodLookup()
+      `<button class="chip${s === mealSlot ? " on" : ""}" data-slot="${s}">${l}</button>`).join("")}</div>` + plateCard() + foodLookup()
     + card("Note a meal", `<form id="meal"><div class="f"><input class="grow" name="what" placeholder="What you ate" aria-label="What you ate" required maxlength="200">
         <input class="narrow" name="calories" inputmode="numeric" placeholder="Calories" aria-label="Calories">
         <input class="narrow" name="protein_g" inputmode="numeric" placeholder="Protein g" aria-label="Protein in grams">
         <button class="btn solid">Add</button></div></form>`, esc(f.note))
     + card("Last 7 days", mealsBySlot(f.recent));
   wireFoodLookup();
+  wirePlate();
   $("main").querySelectorAll("[data-slot]").forEach((b) => b.onclick = () => { mealSlot = b.dataset.slot; render(); });
   $("main").querySelectorAll("[data-move]").forEach((s) => s.onchange = () => act({ action: "meal_slot", id: Number(s.dataset.move), slot: s.value }, "Moved."));
   $("main").querySelectorAll("[data-meal-del]").forEach((b) => b.onclick = () => act({ action: "meal_delete", id: Number(b.dataset.mealDel) }, "Deleted: off the day's totals."));
@@ -1020,6 +1021,77 @@ function nextPlateFood() {
   if (!plateDish) { render(); return; }
   if (plateSlot) mealSlot = plateSlot;
   factQ.food = plateDish; lookUp("food", plateDish);
+}
+// A plate the phone's own AI read (Scan food → Dish → What's on my plate?, on the phone): only the foods' names and
+// its guess of the grams came here. The server's code found USDA's numbers and gave one verdict for your plan, labs
+// and conditions (platecheck.py): − and + fix an amount, Change picks another food, ✕ takes one off, Add puts them in.
+const PLATE_PILL = { good: "good", cheat: "warn", skip: "bad", partial: "" };
+let plateAI = null;  // { items, unmatched, check, busy, change: the row being changed or -1, found, q }
+async function plateRecheck() {
+  if (!plateAI.items.length) { plateAI.check = null; render(); return; }
+  plateAI.busy = true; render();
+  try { plateAI.check = (await api("/api/health/page", { action: "plate_check", items: plateAI.items })).check; }
+  catch (e) { notice(e.message); }
+  plateAI.busy = false; render();
+}
+const plateStep = (g) => (g < 100 ? 10 : 25);
+function plateChanger(i) {
+  const p = plateAI, it = p.items[i];
+  const found = p.found == null ? "" : p.found.failed ? `<p class="err">${esc(p.found.failed)}</p>` : p.found.busy ? `<p class="muted">Looking…</p>`
+    : p.found.foods.length ? p.found.foods.slice(0, 6).map((f, j) => `<div class="line"><div class="what">${esc(f.name)}<small>${esc(f.kind)} · per 100 g: ${per100(f.per100)}</small></div><button class="btn" data-plate-use="${j}">Use</button></div>`).join("")
+    : `<p class="muted">Nothing found: try fewer or plainer words.</p>`;
+  return `<form class="f" id="plate-find" style="margin-top:6px"><input class="grow" name="q" maxlength="80" value="${esc(p.q || it.name)}" aria-label="Which food"><button class="btn solid">Look up</button></form>${found}`;
+}
+function plateCard() {
+  if (!plateAI) return "";
+  const p = plateAI, c = p.check;
+  if (p.busy && !c) return card("Your plate", `<p class="muted">Finding USDA's numbers for each food…</p>`);
+  const mark = { stop: "✕", watch: "!", good: "✓", info: "·" };
+  const amount = (it, k) => Math.round((it.food.per100[k] || 0) * it.grams / 100);
+  const row = (it, i) => `<div class="line" style="align-items:flex-start"><div class="what">${esc(it.name)}
+      <small>${esc(it.food.name)}${it.source === "yours" ? " · the food you added for it before" : ""} · ${num(amount(it, "kcal"))} kcal, ${num(amount(it, "protein_g"))} g protein, ${num(amount(it, "fat_g"))} g fat</small>
+      <div class="f" style="gap:6px;margin-top:6px;align-items:center">
+        <button class="btn" data-plate-less="${i}" aria-label="Less ${esc(it.name)}">−</button>
+        <span style="min-width:60px;text-align:center">${num(it.grams)} g</span>
+        <button class="btn" data-plate-more="${i}" aria-label="More ${esc(it.name)}">+</button>
+        <button class="btn" data-plate-change="${i}">Change</button>
+        <button class="btn" data-plate-off="${i}" aria-label="Take ${esc(it.name)} off">✕</button></div>
+      ${p.change === i ? plateChanger(i) : ""}</div></div>`;
+  const t = c ? c.totals : null;
+  const verdict = c ? `<div style="margin:10px 0 4px"><span class="pill ${PLATE_PILL[c.verdict]}" style="font-size:14px">${esc(c.headline)}</span></div>
+      ${c.why && c.verdict !== "skip" ? `<p class="why" style="margin:4px 0">${esc(c.why)}</p>` : ""}
+      <p style="margin:6px 0">${num(t.kcal)} kcal · ${num(t.protein_g)} g protein · ${num(t.carbs_g)} g carbs · ${num(t.fat_g)} g fat${t.sodium_mg != null ? ` · ${num(t.sodium_mg)} mg sodium` : ""}</p>
+      ${c.style.label ? `<p class="why" style="margin:4px 0"><b>Style: ${esc(c.style.label)}.</b> ${esc(c.style.text)}</p>` : ""}
+      ${c.lines.map((l) => `<p class="why" style="margin:4px 0 0">${l.tip ? "<b>Tip:</b>" : `<b aria-hidden="true">${mark[l.level] || "·"}</b>`} ${esc(l.text)}</p>`).join("")}
+      <details style="margin-top:6px"><summary class="why" style="cursor:pointer">What this rests on</summary>
+        ${[...new Set(c.lines.map((l) => l.why))].map((w) => `<p class="why" style="margin:4px 0 0">${esc(w)}</p>`).join("")}</details>` : "";
+  const missing = p.unmatched.length ? `<p class="muted" style="margin:8px 0 0">No USDA match for ${esc(p.unmatched.join(", "))}: look ${p.unmatched.length === 1 ? "it" : "them"} up below.</p>` : "";
+  const body = (p.items.length ? p.items.map(row).join("") : `<p class="muted">Nothing left on the plate.</p>`) + missing + verdict
+    + `<div class="f" style="margin-top:10px">${p.items.length ? `<button class="btn solid" id="plate-add"${p.busy ? " disabled" : ""}>Add to ${esc(slotName(mealSlot))}</button>` : ""}<button class="btn" id="plate-close">Not now</button></div>`;
+  return card("Your plate", body, esc(c ? c.note : "The amounts are the phone's guess: fix them with − and + before you add them."));
+}
+function wirePlate() {
+  if (!plateAI) return;
+  const p = plateAI, on = (sel, fn) => $("main").querySelectorAll(sel).forEach((b) => b.onclick = (e) => { e.preventDefault(); fn(b); });
+  on("[data-plate-less]", (b) => { const it = p.items[Number(b.dataset.plateLess)]; it.grams = Math.max(5, it.grams - plateStep(it.grams)); plateRecheck(); });
+  on("[data-plate-more]", (b) => { const it = p.items[Number(b.dataset.plateMore)]; it.grams = Math.min(1500, it.grams + plateStep(it.grams)); plateRecheck(); });
+  on("[data-plate-off]", (b) => { p.items.splice(Number(b.dataset.plateOff), 1); p.change = -1; plateRecheck(); });
+  on("[data-plate-change]", (b) => { const i = Number(b.dataset.plateChange); p.change = p.change === i ? -1 : i; p.found = null; p.q = ""; render(); });
+  on("[data-plate-use]", (b) => { const f = p.found.foods[Number(b.dataset.plateUse)], it = p.items[p.change];
+    it.food = { id: f.id, name: f.name, kind: f.kind, per100: f.per100, portions: f.portions || [], ingredients: f.ingredients || "" };
+    it.source = "picked"; p.change = -1; p.found = null; plateRecheck(); });
+  const find = $("plate-find");
+  if (find) find.onsubmit = async (e) => { e.preventDefault(); const q = find.q.value.trim(); if (!q) return;
+    p.q = q; p.found = { busy: true }; render();
+    try { p.found = await api(`/api/health/facts?kind=food&q=${encodeURIComponent(q)}`); } catch (err) { p.found = { failed: err.message }; }
+    render(); };
+  if ($("plate-close")) $("plate-close").onclick = () => { plateAI = null; render(); };
+  if ($("plate-add")) $("plate-add").onclick = () => {
+    const items = p.items.map((it) => ({ name: it.name, grams: it.grams, food: it.food }));
+    act({ action: "plate_add", items, slot: mealSlot }, (out) => `Added to ${slotName(out.slot)}: ${out.added.join(", ")} (${num(out.calories)} kcal).`
+      + (out.verdict === "cheat" ? ` Cheat meal ${out.cheats_this_week} of 2 this week.` : ""));
+    plateAI = null;
+  };
 }
 const listText = (v) => (Array.isArray(v) ? v.join(", ") : String(v ?? ""));
 // Does it fit? The server's code checks the picked food at this portion against the goal, the guidelines, your labs
@@ -1616,23 +1688,37 @@ const scanned = (() => {  // read from the address as it arrived (the token line
   const dish = (params.get("scandish") || "").replace(/[^\p{L}\p{N} '&(),.-]/gu, "").trim().slice(0, 60);
   const dishes = (params.get("scandishes") || "").split("|").map((d) => d.replace(/[^\p{L}\p{N} '&(),.-]/gu, "").trim().slice(0, 60))
     .filter(Boolean).slice(0, 8);
-  if (!code && !dish && !dishes.length) return null;
+  const read = (params.get("scanplate") || "").split("|").map((d) => { const [n, g] = d.split(":");  // the phone's AI: name:grams
+    return { name: String(n || "").replace(/[^\p{L}\p{N} '&(),.-]/gu, "").trim().slice(0, 60), grams: Math.min(1500, Math.max(0, Math.round(Number(g) || 0))) }; })
+    .filter((f) => f.name).slice(0, 8);
+  if (!code && !dish && !dishes.length && !read.length) return null;
   const stamp = params.get("t") || "";
   let done = [];
   try { done = JSON.parse(storageGet("scansDone") || "[]"); } catch { done = []; }
   if (stamp && done.includes(stamp)) return null;
   if (stamp) storageSet("scansDone", JSON.stringify([...done, stamp].slice(-30)));
   const rest = new URLSearchParams(location.search);
-  if (rest.has("scanbarcode") || rest.has("scandish") || rest.has("scandishes")) {  // a reload doesn't look it up again
-    rest.delete("scanbarcode"); rest.delete("scandish"); rest.delete("scandishes"); rest.delete("packdate"); rest.delete("t");
+  if (rest.has("scanbarcode") || rest.has("scandish") || rest.has("scandishes") || rest.has("scanplate")) {  // a reload doesn't look it up again
+    rest.delete("scanbarcode"); rest.delete("scandish"); rest.delete("scandishes"); rest.delete("scanplate"); rest.delete("packdate"); rest.delete("t");
     history.replaceState(null, "", location.pathname + (String(rest) ? `?${rest}` : ""));
   }
   tab = "plan"; storageSet("healthTab", "plan"); storageSet("healthSub:plan", code ? "groceries" : "food");
-  return code ? { kind: "barcode", q: code, packdate } : dishes.length ? { kind: "plate", dishes } : { kind: "food", q: dish };
+  return code ? { kind: "barcode", q: code, packdate } : read.length ? { kind: "plateai", foods: read }
+    : dishes.length ? { kind: "plate", dishes } : { kind: "food", q: dish };
 })();
 load().then(async () => {
   if (!scanned) return;
   if (scanned.kind === "barcode") { groc.packDate = scanned.packdate; grocFind("barcode", scanned.q, true); }
+  else if (scanned.kind === "plateai") {  // the phone's own AI named the foods: USDA's numbers and one verdict
+    plateAI = { items: [], unmatched: [], check: null, busy: true, change: -1, found: null, q: "" };
+    render(); window.scrollTo(0, 0);
+    try {
+      const out = await api("/api/health/page", { action: "plate_read", foods: scanned.foods });
+      plateAI = { ...plateAI, items: out.items, unmatched: out.unmatched, check: out.check, busy: false };
+      if (out.slot) mealSlot = out.slot;
+    } catch (e) { plateAI = null; notice(e.message); }
+    render();
+  }
   else if (scanned.kind === "plate") {  // several taught foods: the known ones in at once, the rest picked once each
     try {
       const out = await api("/api/health/page", { action: "plate", dishes: scanned.dishes });

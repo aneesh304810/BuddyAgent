@@ -17,7 +17,7 @@ Nothing here calls a model or leaves this server, apart from reading the ring fr
 from datetime import date, datetime, timedelta
 from statistics import median, pstdev
 
-from . import coach, health_data, healthranges, oura, platefoods
+from . import coach, health_data, healthranges, oura, platecheck, platefoods
 from .memory import Memory
 from .tools import ToolError, local_now
 
@@ -167,6 +167,15 @@ def act(memory: Memory, body: dict, env=None, fetch=None) -> dict:
     if action == "plate_forget":
         platefoods.forget(memory, str(body.get("name") or ""))
         return {"ok": True}
+    if action == "plate_read":  # the phone's own AI named the foods on a plate: USDA's numbers and one verdict
+        got = platecheck.read(memory, body.get("foods"), env=env, fetch=fetch)
+        return {"ok": True, **got, "check": platecheck.check(memory, got["items"]) if got["items"] else None,
+                "slot": coach.slot_for(local_now())}
+    if action == "plate_check":  # an amount fixed, a food changed or taken off: checked again
+        return {"ok": True, "check": platecheck.check(memory, platecheck.items_from(body.get("items")))}
+    if action == "plate_add":
+        return {"ok": True, **platecheck.add(memory, platecheck.items_from(body.get("items")),
+                                             str(body.get("slot") or ""))}
     if action == "meal_slot":
         coach.set_slot(memory, int(body.get("id") or 0), str(body.get("slot") or ""))
         return {"ok": True}
