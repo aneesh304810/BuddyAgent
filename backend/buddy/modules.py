@@ -123,7 +123,7 @@ TOOLS = {
     "calls": ("phone_call",),
     "briefing": ("alert_settings",),
     "learning": ("english_tutor", "market_school", "morning_tutor"),
-    "money": ("spending", "add_expense", "bills", "spending_limit", "account_balances", "finance", "refunds",
+    "money": ("spending", "add_expense", "bills", "spending_limit", "account_balances", "finance", "refunds", "accounts_in_out",
               "money_advisor",
               "card_benefits", "bank_link", "merchants", "credit", "cancel_subscription"),
     "shopping": ("note_price", "amazon_price", "shopping_profile", "when_to_buy", "daily_deals", "deal_forecast",

@@ -1549,6 +1549,36 @@ class Benefits:
             self.memory.set(mark, local_now().date().isoformat())
 
 
+CREDITED_KEY = "benefits:credited_told"
+
+
+def credited_news(memory: Memory, today: date | None = None) -> list[str]:
+    """Statement credits that just posted for a tracked card credit: the owner told once, in the app, that they got
+    it ("Resy credit on Amex Platinum: $50 credited on Nov 12"). The first run only notes what's already there."""
+    b = Benefits(memory)
+    try:
+        told = set(json.loads(memory.get(CREDITED_KEY) or "[]"))
+        first = memory.get(CREDITED_KEY) is None or memory.get(CREDITED_KEY) == ""
+    except ValueError:
+        told, first = set(), True
+    notes, seen = [], set(told)
+    for row in b.all():
+        try:
+            st = b.status(row, today)
+        except Exception:  # noqa: BLE001 - one credit's trouble doesn't stop the rest
+            continue
+        for c in st["credits_seen"]:
+            key = f"{row['id']}:{c['day']}:{c['amount']}"
+            if key in seen:
+                continue
+            seen.add(key)
+            if not first:
+                left = f" ${st['left']:.0f} left this period." if st["left"] > 0 else " That's all of it this period."
+                notes.append(f"✅ You got your {st['benefit']}: ${c['amount']:.2f} credited on {_nice(c['day'])}.{left}")
+    memory.set(CREDITED_KEY, json.dumps(sorted(seen)[-500:]))
+    return notes
+
+
 def _same_shop(a: str, b: str) -> bool:
     a, b = a.lower().strip(), b.lower().strip()
     return bool(a and b and (a in b or b in a))

@@ -44,6 +44,15 @@ or `sudo bash /opt/buddy/deploy/set.sh BUDDY_SIMPLEFIN_URL` and press Enter on a
 
 If one of these opens personal access, Buddy's agent builder can connect it.
 
+## Money in and out, by account
+
+The Money page's **Money in and out, by account** card (or "how much went in and out of my Amex this month?"), this
+month or last, for each card and bank account linked through Plaid (read-only, kept in Buddy's encrypted database):
+- a card: what was charged, refunds and statement credits, and payments it received;
+- a bank account: debit-card spending, transfers out (to people, savings, abroad) and card bills paid;
+- deposits and pay as one total (the feed doesn't say which account they went to).
+A card or account that isn't linked isn't in it; link it in Profile → Connections.
+
 ## Money back: refunds and statement credits
 
 - **What came back:** the Money page's **Money back** card (and "what refunds did I get?") lists every refund and
@@ -58,6 +67,11 @@ If one of these opens personal access, Buddy's agent builder can connect it.
   you say). A merchant's "your refund has been processed" email adds one by itself. "It came" or ✕ stops watching.
 
 ## Card credits: reminders and deals
+
+- **You got it:** when a card credit you track ("track my Platinum's Resy and Uber credits") is credited on the
+  card's statement, Buddy tells you in the app, once: "You got your Amex Platinum Resy credit: $50.00 credited on
+  Nov 12. $50 left this period." It reads the statement from the bank feed, so the card must be linked; "how much is
+  left on my card credits?" shows each credit's statement credits this period.
 
 - Reminders before a credit with money left runs out: 60, 30, 14, 7 and 2 days ahead (monthly credits such as Uber
   Cash: 7 and 2 days, since they are always within a month of their end).

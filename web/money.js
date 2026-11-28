@@ -151,7 +151,7 @@ function render() {
       <span class="muted"> · ${esc(w.why)}</span></span><span class="amt" style="color:var(--bad)">${money(w.amount)}</span></div>`).join("")));
   if (d.opportunities.length) parts.push(card(`Ways to save · ${money(d.possible_yearly_savings)} a year`,
     d.opportunities.map((o) => `<div class="save"><b>${money(o.yearly)}</b><span>${esc(o.do)}</span></div>`).join("")));
-  parts.push('<div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
+  parts.push('<div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
   parts.push(card("Groceries", `<p class="muted" style="margin:0">This week's plan, coupons to clip, grocery deals and what you've saved.</p>
     <p style="margin:8px 0 0"><a href="groceries.html" style="color:var(--accent)">Open Groceries →</a></p>`));
   parts.push(card("Your email", `<p class="muted" style="margin:0">See the kinds of email you get, and choose what Buddy does with each.</p>
@@ -177,9 +177,30 @@ function render() {
   document.querySelectorAll("[data-merchant]").forEach((el) => el.onclick = () =>
     drill([{ label: el.dataset.merchant, q: { merchant: el.dataset.merchant } }]));
   document.querySelectorAll("[data-month]").forEach((el) => el.onclick = () => load(el.dataset.month));
+  loadInOut();
   loadMoneyBack();
   loadOffers();
   loadPayments();
+}
+
+// Money in and out for each linked card and bank account (this month or last)
+let inOutPeriod = "this_month";
+async function loadInOut() {
+  const box = $("inout");
+  if (!box) return;
+  let got;
+  try { got = await api(`/api/money/in-out?period=${inOutPeriod}`); } catch { box.innerHTML = ""; return; }
+  const chips = `<div class="f" style="gap:8px;margin:0 0 8px">${[["this_month", "This month"], ["last_month", "Last month"]].map(([k, l]) =>
+    `<button class="chip${k === inOutPeriod ? " on" : ""}" data-inout="${k}">${l}</button>`).join("")}</div>`;
+  const line = (label, v, sign) => v ? `<small class="muted" style="display:block">${label}: ${sign}${money(v)}</small>` : "";
+  const row = (a) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">${esc(a.account)}
+      ${a.type === "card" ? line("Charged", a.charged, "") + line("Refunds and credits", a.refunds_and_credits, "+") + line("Payments received", a.payments_received, "+")
+        : line("Debit card spending", a.debit_card_spending, "") + line("Transfers out", a.transfers_out, "") + line("Card bills paid", a.card_bills_paid, "") + line("Refunds", a.refunds, "+")}</span>
+      <span class="amt" style="white-space:nowrap;text-align:right">−${money(a.money_out)}<small style="display:block;color:var(--good)">+${money(a.money_in)}</small></span></div>`;
+  box.innerHTML = card("Money in and out, by account", chips + (got.accounts.length ? got.accounts.map(row).join("")
+      + (got.income ? `<div class="row" style="cursor:default"><span class="name">Deposits and pay (all accounts)</span><span class="amt" style="color:var(--good)">+${money(got.income)}</span></div>` : "")
+      : '<p class="muted">No card or bank account linked yet.</p>'), esc(got.note));
+  box.querySelectorAll("[data-inout]").forEach((b) => b.onclick = () => { inOutPeriod = b.dataset.inout; loadInOut(); });
 }
 
 // Money back: refunds and statement credits on the cards, refunds you're waiting for, and the cards Buddy can't see

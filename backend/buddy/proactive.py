@@ -399,7 +399,9 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                 log.exception("trends failed")
             try:  # money back: a refund the owner is owed that posted, or one that's late (said once, in the app)
                 from . import refunds  # noqa: PLC0415
-                for text in await asyncio.to_thread(lambda: refunds.match(memory) + refunds.reminders(memory)):
+                from . import benefits  # noqa: PLC0415  a tracked card credit that posted: "you got it"
+                for text in await asyncio.to_thread(lambda: refunds.match(memory) + refunds.reminders(memory)
+                                                    + benefits.credited_news(memory)):
                     await deliver("money", text)
             except Exception:
                 log.exception("refund watch failed")

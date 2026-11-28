@@ -16,8 +16,8 @@ flowchart LR
         t_bank_link["bank_link"]
         t_finance["finance"]
         t_refunds["refunds"]
+        t_accounts_in_out["accounts_in_out"]
         t_money_advisor["money_advisor"]
-        t_credit["credit"]
     end
     subgraph Modules["Modules"]
         money_py["money.py<br/>what the user spends, the bills coming up, and spending limits"]
@@ -25,6 +25,7 @@ flowchart LR
         plaid_py["plaid.py<br/>banks and cards through Plaid, read-only (Transactions + Liabilities)"]
         finance_py["finance.py<br/>every subscription on every card, and a calendar of the cards…"]
         refunds_py["refunds.py<br/>every refund and statement credit on the owner's cards, refunds…"]
+        ledger_py["ledger.py<br/>Money in and money out for each card and bank account, from what the…"]
         advisor_py["advisor.py<br/>the money advisor"]
         credit_py["credit.py<br/>the score over time, and an alert for anything new on the report"]
         card_optimizer_py["card_optimizer.py<br/>the user's card benefits organized like a benefits tracker, and which…"]
@@ -51,10 +52,10 @@ flowchart LR
     t_finance --> finance_py
     you --> t_refunds
     t_refunds --> refunds_py
+    you --> t_accounts_in_out
+    t_accounts_in_out --> ledger_py
     you --> t_money_advisor
     t_money_advisor --> advisor_py
-    you --> t_credit
-    t_credit --> credit_py
     money_py --> merchants_py
     money_py --> refunds_py
     bankfeed_py --> money_py
@@ -65,6 +66,7 @@ flowchart LR
     finance_py --> money_py
     finance_py --> plaid_py
     refunds_py --> money_py
+    ledger_py --> money_py
     advisor_py --> benefits_py
     advisor_py --> finance_py
     advisor_py --> review_py
@@ -121,6 +123,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `bank_link` | accounts: every connected account grouped (cash, cards owed, mortgages and loans with rate and next payment, brokerage value) with net worth; use for 'show all  | link, status, sync, unlink, accounts | plaid.py |
 | `finance` | The user's subscriptions and credit cards, worked out on the server from their transactions (emails, bank feed, uploaded statements) | subscriptions, decide, cancel_help, cancel_email, dispute_help, trials, keep_trial, cards, card, import_statement, report, refresh, forget, weekly, credit_use, loans | finance.py |
 | `refunds` | Money back on the user's cards | list, expect, owed, received, cancel | refunds.py |
+| `accounts_in_out` | Money in and money out for each linked card and bank account (this_month or last_month): on a card, charged, refunds and credits, payments received; on a bank a | - | ledger.py |
 | `money_advisor` | Advice from the user's own numbers (worked out on the server; you word it, briefly, and never move money) | advice, best_card, rewards, set_reward, confirm_rewards, payoff, payday, income, autopay, goal_add, goal_update, goal_remove, goals, monthly, review, label_transfer | advisor.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
 | `cost_report` | What running Buddy costs this month, all in, service by service: Claude, the server (DigitalOcean), Zapier, Plaid (banks connected and calls), speech to text an | - | finops.py |
@@ -241,6 +244,19 @@ Worked out by code from the owner's own data; nothing here is sent anywhere.
 ```
 
 - Tables: `refunds_owed`
+- Uses: memory.py, money.py, tools.py
+
+### ledger.py
+
+```text
+Money in and money out for each card and bank account, from what the bank feed (Plaid) and the rest of Buddy keep
+in the encrypted database: on a card, what was charged against what came back (refunds, statement credits) and the
+payments it received; on a bank account, what left it (debit-card spending, transfers, card bills paid). Deposits and
+pay are shown as one total, since the feed's income lines don't say which account they went to. Code only.
+
+  flow(memory, period)  -> {"period", "start", "end", "accounts": [...], "income", "note"}
+```
+
 - Uses: memory.py, money.py, tools.py
 
 ### advisor.py

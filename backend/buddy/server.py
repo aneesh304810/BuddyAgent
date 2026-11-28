@@ -2254,6 +2254,16 @@ async def api_health_source_act(body: dict) -> dict:
     return {"text": text, "sources": await asyncio.to_thread(healthrecords.sources, memory)}
 
 
+@app.get("/api/money/in-out", dependencies=[Depends(require_admin)])
+async def api_money_in_out(period: str = "this_month") -> dict:
+    """Money in and out for each linked card and bank account."""
+    from . import ledger  # noqa: PLC0415
+    try:
+        return await asyncio.to_thread(ledger.flow, memory, period)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 @app.get("/api/refunds", dependencies=[Depends(require_admin)])
 async def api_refunds(days: int = 180) -> dict:
     """Money back on the cards (refunds, statement credits), refunds the owner is waiting for, and which cards
