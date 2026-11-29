@@ -138,7 +138,7 @@ def test_the_trip_day_by_day_with_nights_to_dos_and_flights_from_plans_once(mem)
     assert any(k.startswith("Leave for the airport for MS988 by about 14:30") for k in todo)
     assert any(k.startswith("Last day to cancel Giza Pyramids") and v["by"] == d(3) for k, v in todo.items())
     assert any(k.startswith("Pay 120 USD at Hilton") for k in todo)
-    assert any(k.startswith("Arrange the ride from CAI airport") for k in todo)
+    assert any(k.startswith("Arrange the ride from Cairo airport") for k in todo)
     assert any("No travel insurance found" in k for k in todo)
     assert any(k.startswith(f"No place to stay is booked for 8 nights, {d(4)} to {d(11)}") for k in todo)  # one to-do
     key = next(c["key"] for c in todo.values() if c["text"].startswith("Pay 120"))
@@ -336,3 +336,69 @@ def test_buddy_intelligence_research_refresh_and_card_interest(mem, monkeypatch)
     item = next(i for dd in myday.agenda(mem, local_now().date(), local_now().date() + timedelta(days=6))["days"]
                 for i in dd["items"] if i["title"] == "Freedom payment")
     assert "27.99%" in item["advice"] and "saves about $" in item["advice"]
+
+
+def test_the_owners_real_trips_home_closes_a_trip_and_payments_seen_are_not_things_to_do(mem):
+    """The owner's screenshots: a flight home from Kochi via Abu Dhabi, then the Egypt trip, merged into one 36-day
+    "Optum · Abu Dhabi · New York" trip because Kochi was taken for home; and payment confirmations shown as
+    "needs you" while the card bill still showed overdue."""
+    from buddy.connect import Connect
+    from buddy.maps import Maps
+    from buddy.money import Money
+    c = Connect(mem)
+    c.save_plan({"kind": "flight", "flight": "QP586", "date": d(-22), "time": "03:50", "title": "QP586",
+                 "from": "Kochi (COK)", "to": "Abu Dhabi (AUH)", "confirmation": "8OEFY8"}, "an email")
+    c.save_plan({"kind": "flight", "flight": "EY3", "date": d(-22), "time": "09:25", "title": "EY3",
+                 "from": "Abu Dhabi (AUH)", "to": "New York (JFK)", "confirmation": "8OEFY8"}, "an email")
+    c.save_plan({"kind": "reservation", "date": d(1), "time": "10:00", "title": "Optum", "place": "Optum"}, "an email")
+    load(mem, "Me <me@example.com>")  # the Egypt trip: EWR -> CAI, Giza, Hilton Cairo, NBO -> CAI, CAI -> EWR
+    assert myday.home_place(mem)["metro"] == "new york"
+    assert [t["start"] for t in myday.trips(mem)] == [d(3)]  # today: the flight home is 3 weeks back
+    got = myday.trips(mem, local_now().date() - timedelta(days=20))  # as MyDay saw it 2 days after it
+    assert len(got) == 2
+    home, egypt = got
+    assert home["title"] == "Kochi → New York" and home["start"] == home["end"] == d(-22) and home["status"] == "past"
+    assert egypt["start"] == d(3) and egypt["end"] == d(13) and egypt["title"].startswith("Cairo · Giza")
+    assert not any(x["title"] == "Optum" for t in got for x in t["items"])  # not travel, and private
+    todo = [c["text"] for c in myday.checklist(mem, home)]
+    assert not any("Abu Dhabi airport" in x for x in todo)  # a change of planes
+    assert myday.itinerary(home)[0]["city"] == "" and not myday.itinerary(home)[0]["no_stay"]
+    optum = next(i for x in myday.agenda(mem, local_now().date(), local_now().date() + timedelta(days=1))["days"]
+                 for i in x["items"] if i["title"] == "Optum")
+    assert optum["kind"] == "appointment" and optum["area"] == "health"
+    assert myday._private(optum)["title"] == "A private appointment"
+
+    # payment confirmations aren't "needs you"; the bill they pay isn't overdue
+    Money(mem).add_bill("American Express", 640.0, "USD", d(-2), "", "email:amex")
+    Money(mem).add_bill("Verizon", 80.0, "USD", d(-3), "", "email:v1")
+    a = mail(mem, 30, "American Express <AmericanExpress@welcome.americanexpress.com>", "We've received your payment",
+             days_ago=1)
+    b = mail(mem, 31, "Chase <no.reply.alerts@chase.com>", "Your bill payment of $1,000.00 was made to Con Edison")
+    e = mail(mem, 32, "Chase <no.reply.alerts@chase.com>", "Your credit card payment is scheduled")
+    f = mail(mem, 33, "Chase <no.reply.alerts@chase.com>", "Your payment was returned")
+    mem.db.executescript("CREATE TABLE IF NOT EXISTS mail_triage (record_id INTEGER PRIMARY KEY, account TEXT NOT NULL, "
+                         "sender TEXT NOT NULL, subject TEXT NOT NULL, priority TEXT NOT NULL, reason TEXT NOT NULL, "
+                         "done TEXT NOT NULL DEFAULT '', received_at TEXT, sorted_at TEXT NOT NULL)")
+    now = datetime.now(timezone.utc).isoformat()
+    for r in (a, b, e, f):
+        mem.db.execute("INSERT INTO mail_triage VALUES (?, 'a', 'x', 'x', 'urgent', 'a payment', '', ?, ?)", (r, now, now))
+    mem.db.commit()
+    shown = {m["record_id"] for g in myday.attention(mem)["groups"] for m in g["emails"]}
+    assert shown == {f}  # a returned payment needs the owner; the confirmations don't
+    v = myday.today_view(mem, local_now().replace(hour=8, minute=0))
+    assert v["trip_today"] is None
+    assert not any("received your payment" in n or "was made" in n or "is scheduled" in n for n in v["needs_you"])
+    assert [p["title"] for p in v["priorities"]][0] == "Verizon bill"
+    assert "American Express bill" not in [p["title"] for p in v["priorities"]]
+    amex = next(i for i in v["items"] if i["title"] == "American Express bill")
+    assert amex["done"] and amex["advice"].startswith("Paid: your payment was confirmed by email")
+
+    # home from the map, or from what the owner said
+    mem.db.execute("INSERT INTO map_places (name, lat, lng, radius_km, learned, updated_at) VALUES "
+                   "('home', 40.73, -74.06, 0.3, 1, ?)", (now,))  # Jersey City
+    mem.db.commit()
+    assert myday.home_place(mem) == {"metro": "new york", "name": "New York", "how": "your home on the map"}
+    assert "home is Kochi" in myday.set_home(mem, "COK")
+    assert myday.home_place(mem)["metro"] == "kochi"
+    assert myday.metro("Newark (EWR)") == myday.metro("JFK") == myday.metro("Newark") == "new york"
+    assert myday.place_name("Abu Dhabi (AUH)") == "Abu Dhabi" and myday.place_name("CAI") == "Cairo"

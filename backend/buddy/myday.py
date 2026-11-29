@@ -12,7 +12,10 @@ Where it comes from (all on the server, by code)
   plans        flights, stays and reservations Buddy already found (connect.py), documents for trips (lifemail)
   the rest     reminders, calendar events, appointments and documents ending (life memory), bills and card
                payments due, subscription renewals, promotions ending (debt.py), promises, tasks
-Trips          bookings near each other in time, anchored by a flight, stay, train or cruise. For each: the
+Trips          bookings near each other in time, anchored by a flight, stay, train or cruise; from a flight out of
+               home to the flight back home (home: what the owner said, the airport nearest home on the map, their
+               time zone's airport, else where trips start and end). Health-related reservations never join a
+               trip. For each: the
                itinerary day by day (nights without a stay flagged), a dated to-do list (online check-in, leaving
                for the airport, passports and visas, free-cancellation deadlines, paying at the hotel, rides from
                the airport, travel insurance), and the advice: Claude with web search, official sources for safety
@@ -109,10 +112,22 @@ FWD_SUBJECT = re.compile(r"(?i)^\s*(?:fwd?|fw)\s*:\s*")
 REF = re.compile(r"\b(?i:confirmation|booking|reservation|reference|record locator|pnr|itinerary)"
                  r"(?:\s+(?i:number|no\.?|code|id|ref))?\s*[:#]?\s*#?\s*([A-Z0-9][A-Z0-9-]{4,19})\b")
 EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.\w+")
+PAID = re.compile(r"(?i)(received your (?:\S+ ){0,2}payment|thanks? (?:you )?for (?:your|the) (?:\S+ ){0,2}payment|"
+                  r"payment (?:\S+ ){0,4}?(?:was|is|has been) (?:made|received|posted|processed|scheduled|confirmed|sent|"
+                  r"successful|complete)|payment (?:confirmation|received|confirmed|posted|processed|scheduled|complete)|"
+                  r"autopay (?:is )?(?:scheduled|set up|processed)|you(?:'ve| have)? (?:made|scheduled) a payment)")
+UNPAID = re.compile(r"(?i)(fail|declin|returned|unsuccessful|could ?n[o']t|past due|overdue|missed|reversed|"
+                    r"insufficient|is due|due soon|reminder)")
+GENERIC = {"card", "credit", "bill", "payment", "payments", "the", "bank", "of", "inc", "llc", "co", "account",
+           "statement", "visa", "mastercard", "services", "service"}
+ALIASES = {"amex": "american express", "american express": "amex", "bofa": "bank of america",
+           "bank of america": "bofa", "citi": "citibank", "citibank": "citi"}
 HEALTH_WORDS = re.compile(r"(?i)\b(doctor|dr\.|dentist\w*|dental|clinic\w*|hospital|medical|health\w*|therap\w*|"
                           r"pharmac\w*|labs?|cardio\w*|derm\w*|pediatric\w*|ob-?gyn|physio\w*|vaccin\w*|mychart|"
                           r"patient|surg\w*|optometr\w*|eye exam|mammo\w*|mri|x-?ray|blood|oncolog\w*|neuro\w*|"
-                          r"ortho\w*|psychiatr\w*|psycholog\w*|counsel\w*|urgent care|physician|nurse|prescription)\b")
+                          r"ortho\w*|psychiatr\w*|psycholog\w*|counsel\w*|urgent care|physician|nurse|prescription|optum|"
+                          r"unitedhealth\w*|aetna|cigna|humana|kaiser|labcorp|quest diagnostics|blue ?cross|"
+                          r"blue ?shield)\b")
 
 
 def _ready(memory: Memory) -> None:
@@ -447,65 +462,245 @@ AIRPORTS = {"CAI": "Cairo", "NBO": "Nairobi", "EWR": "Newark", "JFK": "New York"
             "CUN": "Cancún", "LIM": "Lima", "GRU": "São Paulo", "EZE": "Buenos Aires", "BOG": "Bogotá"}
 
 
-def place_name(p: str) -> str:
-    """An airport code as its city when known ("CAI" -> "Cairo"); anything else as it is."""
+# airport: (latitude, longitude, time zone), to find the one nearest the owner's home and the ones in their zone
+AIRPORT_AT = {
+    "CAI": (30.12, 31.41, "Africa/Cairo"), "NBO": (-1.32, 36.93, "Africa/Nairobi"),
+    "EWR": (40.69, -74.17, "America/New_York"), "JFK": (40.64, -73.78, "America/New_York"),
+    "LGA": (40.78, -73.87, "America/New_York"), "LHR": (51.47, -0.45, "Europe/London"),
+    "LGW": (51.15, -0.19, "Europe/London"), "CDG": (49.01, 2.55, "Europe/Paris"), "DXB": (25.25, 55.36, "Asia/Dubai"),
+    "AUH": (24.43, 54.65, "Asia/Dubai"), "DOH": (25.27, 51.61, "Asia/Qatar"), "IST": (41.26, 28.74, "Europe/Istanbul"),
+    "FRA": (50.04, 8.56, "Europe/Berlin"), "AMS": (52.31, 4.76, "Europe/Amsterdam"),
+    "MAD": (40.47, -3.56, "Europe/Madrid"), "BCN": (41.30, 2.08, "Europe/Madrid"), "FCO": (41.80, 12.25, "Europe/Rome"),
+    "ATH": (37.94, 23.94, "Europe/Athens"), "LXR": (25.67, 32.71, "Africa/Cairo"), "ASW": (23.96, 32.82, "Africa/Cairo"),
+    "HRG": (27.18, 33.80, "Africa/Cairo"), "SSH": (27.98, 34.39, "Africa/Cairo"), "MBA": (-4.03, 39.59, "Africa/Nairobi"),
+    "JRO": (-3.43, 37.07, "Africa/Dar_es_Salaam"), "ZNZ": (-6.22, 39.22, "Africa/Dar_es_Salaam"),
+    "ADD": (8.98, 38.80, "Africa/Addis_Ababa"), "JNB": (-26.14, 28.24, "Africa/Johannesburg"),
+    "CPT": (-33.97, 18.60, "Africa/Johannesburg"), "DEL": (28.56, 77.10, "Asia/Kolkata"),
+    "BOM": (19.09, 72.87, "Asia/Kolkata"), "BLR": (13.20, 77.71, "Asia/Kolkata"), "MAA": (12.99, 80.17, "Asia/Kolkata"),
+    "HYD": (17.24, 78.43, "Asia/Kolkata"), "CCU": (22.65, 88.45, "Asia/Kolkata"), "COK": (10.15, 76.40, "Asia/Kolkata"),
+    "SIN": (1.36, 103.99, "Asia/Singapore"), "BKK": (13.69, 100.75, "Asia/Bangkok"),
+    "HKG": (22.31, 113.91, "Asia/Hong_Kong"), "NRT": (35.77, 140.39, "Asia/Tokyo"), "HND": (35.55, 139.78, "Asia/Tokyo"),
+    "ICN": (37.46, 126.44, "Asia/Seoul"), "SYD": (-33.95, 151.18, "Australia/Sydney"),
+    "LAX": (33.94, -118.41, "America/Los_Angeles"), "SFO": (37.62, -122.38, "America/Los_Angeles"),
+    "ORD": (41.98, -87.90, "America/Chicago"), "MIA": (25.79, -80.29, "America/New_York"),
+    "ATL": (33.64, -84.43, "America/New_York"), "BOS": (42.36, -71.01, "America/New_York"),
+    "IAD": (38.95, -77.46, "America/New_York"), "DCA": (38.85, -77.04, "America/New_York"),
+    "SEA": (47.45, -122.31, "America/Los_Angeles"), "DFW": (32.90, -97.04, "America/Chicago"),
+    "IAH": (29.99, -95.34, "America/Chicago"), "YYZ": (43.68, -79.63, "America/Toronto"),
+    "MEX": (19.44, -99.07, "America/Mexico_City"), "CUN": (21.04, -86.87, "America/Cancun"),
+    "LIM": (-12.02, -77.11, "America/Lima"), "GRU": (-23.43, -46.47, "America/Sao_Paulo"),
+    "EZE": (-34.82, -58.54, "America/Argentina/Buenos_Aires"), "BOG": (4.70, -74.15, "America/Bogota")}
+METRO = {"EWR": "New York"}   # airports named after one town that serve a bigger city's area
+CODE = re.compile(r"\(\s*([A-Za-z]{3})\s*\)\s*$")
+HOME_KEY = "myday:home"       # the owner's home airport or city, when they've said it ("my home airport is EWR")
+HOME_KM = 150                 # an airport this close to the home on the map is the home airport
+
+
+def code_of(p) -> str:
+    """The airport code in "CAI" or "Cairo (CAI)", else ""."""
     p = str(p or "").strip()
-    return AIRPORTS.get(p.upper(), p) if re.fullmatch(r"[A-Za-z]{3}", p) else p
+    m = CODE.search(p)
+    if m:
+        return m.group(1).upper()
+    return p.upper() if re.fullmatch(r"[A-Z]{3}", p) or p.upper() in AIRPORTS and len(p) == 3 else ""
+
+
+def place_name(p: str) -> str:
+    """An airport as its city when known ("CAI" or "Cairo (CAI)" -> "Cairo"); anything else as it is."""
+    p = str(p or "").strip()
+    c = code_of(p)
+    if c in AIRPORTS:
+        return AIRPORTS[c]
+    return CODE.sub("", p).strip() or p
+
+
+def metro(p) -> str:
+    """The city a place belongs to, for comparing places: "EWR", "Newark (EWR)" and "New York (JFK)" are all
+    "new york"."""
+    c = code_of(p)
+    city = (METRO.get(c) or AIRPORTS.get(c) or "") if c else ""
+    city = city or CODE.sub("", str(p or "")).strip()
+    return {AIRPORTS[k].lower(): v.lower() for k, v in METRO.items()}.get(city.lower(), city.lower())
+
+
+def home_place(memory: Memory, flights: list[dict] | None = None) -> dict:
+    """Where the owner lives, as a city ("metro" to compare; "name" to show) and how Buddy knows: what they said,
+    the airport nearest their home on the map, the busiest airport of their own flights in their time zone, or the
+    city most of their flights start or end at. Never the first flight's origin: that may be a trip's far end."""
+    said = (memory.get(HOME_KEY) or "").strip()
+    if said:
+        return {"metro": metro(said), "name": place_name(said), "how": "you told me"}
+    try:
+        from .maps import Maps, _km  # noqa: PLC0415
+        h = next((p for p in Maps(memory).places() if p["name"] == "home"), None)
+        if h:
+            km, code = min((_km((h["lat"], h["lng"]), a[:2]), c) for c, a in AIRPORT_AT.items())
+            if km <= HOME_KM:
+                return {"metro": metro(code), "name": METRO.get(code) or AIRPORTS[code], "how": "your home on the map"}
+    except Exception:  # noqa: BLE001 - no map yet
+        pass
+    if flights is None:
+        flights = [i for i in _items(memory, (local_now().date() - timedelta(days=365)).isoformat())
+                   if i["kind"] == "flight"]
+    flights = sorted((f for f in flights if f["from"] or f["to"]), key=lambda f: (f["start"], f["time"] or "99"))
+    if not flights:
+        return {"metro": "", "name": "", "how": ""}
+    names: dict[str, str] = {}
+    for f in flights:
+        for p in (f["from"], f["to"]):
+            if p:
+                names.setdefault(metro(p), METRO.get(code_of(p)) or place_name(p))
+    try:
+        from .config import settings  # noqa: PLC0415
+        from .tools import user_tz  # noqa: PLC0415
+        zones = [settings.timezone.key] if settings.timezone.key != "UTC" else [user_tz().key]
+    except Exception:  # noqa: BLE001
+        zones = []
+    local = {metro(c) for c, a in AIRPORT_AT.items() if a[2] in zones}
+    counts: dict[str, int] = {}
+    for f in flights:
+        for p in (f["from"], f["to"]):
+            if p and metro(p) in local:
+                counts[metro(p)] = counts.get(metro(p), 0) + 1
+    if counts:
+        best = max(counts, key=lambda m: counts[m])
+        return {"metro": best, "name": names[best], "how": "your time zone"}
+    first, last = metro(flights[0]["from"]), metro(flights[-1]["to"])
+    if first and first == last:  # flights that start and end at the same place: a round trip from home
+        return {"metro": first, "name": names[first], "how": "where your trips start and end"}
+    stays: dict[str, int] = {}  # the time spent between flights (before the first one is unknown)
+    today = local_now().date()
+    for f, nxt in zip(flights, flights[1:] + [None]):
+        if not f["to"]:
+            continue
+        until = date.fromisoformat(nxt["start"]) if nxt else max(today, date.fromisoformat(f["start"]))
+        stays[metro(f["to"])] = stays.get(metro(f["to"]), 0) + max(0, (until - date.fromisoformat(f["start"])).days)
+    longest = max(stays, key=lambda m: stays[m], default="")
+    if longest and stays[longest] >= 7:
+        return {"metro": longest, "name": names[longest], "how": "where you spend the time between flights"}
+    return {"metro": last, "name": names.get(last, ""), "how": "where your flights end"} if last else \
+        {"metro": "", "name": "", "how": ""}
+
+
+def set_home(memory: Memory, where: str) -> str:
+    where = str(where or "").strip()[:60]
+    if not where:
+        memory.set(HOME_KEY, "")
+        return "I'll work out your home from your map and your flights again."
+    memory.set(HOME_KEY, where)
+    return f"Got it: home is {place_name(where)}. Trips now start and end there."
 
 
 def _last(x: dict) -> str:
     return x["end"] or x["start"]
 
 
+def _left_out(memory: Memory, x: dict) -> bool:
+    """The owner said this booking isn't part of a trip (this one, or a rule they said yes to)."""
+    if memory.db.execute("SELECT 1 FROM myday_done WHERE key = ?", (f"out:{x['id']}",)).fetchone():
+        return True
+    try:
+        from . import mydaylearn  # noqa: PLC0415
+        return mydaylearn.not_trip(memory, x)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _health(x: dict) -> bool:
+    return bool(HEALTH_WORDS.search(" ".join(str(x.get(k) or "") for k in ("title", "city", "provider"))))
+
+
 def trips(memory: Memory, today: date | None = None) -> list[dict]:
-    """Bookings near each other in time make a trip (anchored by a flight, stay, train or cruise); other bookings
-    inside its dates join it."""
+    """Bookings near each other in time make a trip (anchored by a flight, stay, train or cruise). Once a flight
+    leaves home, the trip lasts until a flight back home (up to 60 days), however far apart its bookings. A
+    booking from email inside its dates joins it; a reservation Buddy found elsewhere joins only when it's in one of
+    the trip's cities. Health-related bookings are never part of a trip. What the owner said isn't part of a trip
+    stays out."""
     today = today or local_now().date()
-    items = _items(memory, (today - timedelta(days=KEEP_DAYS)).isoformat())
-    flights = [i for i in items if i["kind"] == "flight" and i["from"]]
-    home = flights[0]["from"].lower() if flights else ""
+    items = [i for i in _items(memory, (today - timedelta(days=KEEP_DAYS)).isoformat()) if not _left_out(memory, i)]
+    flights = [i for i in items if i["kind"] == "flight" and (i["from"] or i["to"])]
+    h = home_place(memory, flights)
+    home = h["metro"]
     out: list[dict] = []
     for x in [i for i in items if i["kind"] in ANCHORS]:
         t = out[-1] if out else None
-        away = t is not None and t.get("away") and x["start"] <= (date.fromisoformat(t["start"]) + timedelta(days=60)).isoformat()
-        near = t is not None and x["start"] <= (date.fromisoformat(t["end"]) + timedelta(days=2)).isoformat()
-        if t is not None and not t.get("closed") and (away or near):
+        is_flight = x["kind"] == "flight"
+        leaves = bool(home) and is_flight and metro(x["from"]) == home
+        open_ = t is not None and not t.get("closed")
+        near = open_ and x["start"] <= (date.fromisoformat(t["end"]) + timedelta(days=2)).isoformat()
+        away = open_ and bool(t.get("away")) and not leaves and \
+            x["start"] <= (date.fromisoformat(t["start"]) + timedelta(days=60)).isoformat()
+        if near or away:
             t["items"].append(x)
             t["end"] = max(t["end"], _last(x))
         else:
             t = {"items": [x], "start": x["start"], "end": _last(x)}
             out.append(t)
-        if x["kind"] == "flight" and home:
-            if x["from"].lower() == home:
-                t["away"] = True  # left home: the trip lasts until a flight home, however far apart the bookings
-            elif x["to"].lower() == home:
+        if is_flight:
+            if leaves:
+                t["away"] = True
+            if home and metro(x["to"]) == home:
                 t["closed"] = True
-    for x in [i for i in items if i["kind"] not in ANCHORS]:
+            elif not home:  # home unknown: a round trip ends where its first flight started
+                first = next(f for f in t["items"] if f["kind"] == "flight")
+                if first is not x and metro(x["to"]) == metro(first["from"]):
+                    t["closed"] = True
+    for t in out:  # the cities each trip goes to, for the reservations that join by city
+        t["_cities"] = {metro(x["city"] or x["to"]) for x in t["items"] if (x["city"] or x["to"])} - {home, ""}
+    for x in [i for i in items if i["kind"] not in ANCHORS and not _health(i)]:
         for t in out:
-            if (date.fromisoformat(t["start"]) - timedelta(days=1)).isoformat() <= x["start"] <= \
-                    (date.fromisoformat(t["end"]) + timedelta(days=1)).isoformat():
+            if not ((date.fromisoformat(t["start"]) - timedelta(days=1)).isoformat() <= x["start"] <=
+                    (date.fromisoformat(t["end"]) + timedelta(days=1)).isoformat()):
+                continue
+            city = metro(x["city"]) if x["city"] else ""
+            from_email = x["id"].startswith("t")  # read from a booking email for this trip
+            if (city and city in t["_cities"]) or (from_email and (not city or city != home)):
                 t["items"].append(x)
                 break
     for t in out:
+        t.pop("_cities", None)
         t["items"].sort(key=lambda x: (x["start"], x["time"] or "99"))
-        flights = [x for x in t["items"] if x["kind"] == "flight"]
-        home = flights[0]["from"] if flights else ""
-        places = []
-        home_city = place_name(home).lower()
+        fl = [x for x in t["items"] if x["kind"] == "flight"]
+        for i, f in enumerate(fl):  # a change of planes isn't a stop
+            nxt = fl[i + 1] if i + 1 < len(fl) else None
+            f["connection"] = bool(nxt and f["to"] and metro(f["to"]) == metro(nxt["from"]) and
+                                   nxt["start"] <= (date.fromisoformat(f["start"]) + timedelta(days=1)).isoformat() and
+                                   not any(x["kind"] in ("hotel", "cruise") and f["start"] <= x["start"] <= nxt["start"]
+                                           for x in t["items"]))
+        starts_away = bool(home and fl and fl[0]["from"] and metro(fl[0]["from"]) != home)
+        places: list[str] = []
         for x in t["items"]:
-            for p in ((x["city"],) if x["kind"] != "flight" else (x["to"],)):
-                p = place_name(p)
-                if p and p.lower() not in (home.lower(), home_city) and p.lower() not in [q.lower() for q in places]:
-                    places.append(p)
+            if x["kind"] == "flight":
+                p = "" if x.get("connection") else x["to"]
+            elif x["kind"] in ANCHORS:
+                p = x["city"]
+            else:
+                p = x["city"] if x["id"].startswith("t") else ""
+            name = place_name(p)
+            if name and metro(p) != home and metro(p) not in [metro(q) for q in places]:
+                places.append(name)
         t["key"] = "trip-" + t["items"][0]["id"]
         t["places"] = places[:6]
         t["countries"] = sorted({x["country"] for x in t["items"] if x["country"]})
-        t["home"] = home
-        t["title"] = " · ".join(places[:3]) or "Trip"
+        t["home"] = h["name"] if home else (place_name(fl[0]["from"]) if fl else "")
+        t["home_how"] = h["how"]
+        t["homeward"] = starts_away
+        if starts_away and not places:
+            t["title"] = f"{place_name(fl[0]['from'])} → {h['name']}"
+        else:
+            t["title"] = " · ".join(places[:3]) or "Trip"
         t["days"] = (date.fromisoformat(t["end"]) - date.fromisoformat(t["start"])).days + 1
         t["status"] = "now" if t["start"] <= today.isoformat() <= t["end"] else \
             "past" if t["end"] < today.isoformat() else "coming"
     return [t for t in out if t["status"] != "past" or t["end"] >= (today - timedelta(days=14)).isoformat()]
+
+
+def loose(memory: Memory, today: date | None = None) -> list[dict]:
+    """Bookings and reservations that aren't part of any trip (an appointment, a dinner at home), for the agenda."""
+    today = today or local_now().date()
+    inside = {x["id"] for t in trips(memory, today) for x in t["items"]}
+    return [i for i in _items(memory, (today - timedelta(days=KEEP_DAYS)).isoformat())
+            if i["kind"] not in ANCHORS and i["id"] not in inside and not _left_out(memory, i)]
 
 
 def _trip(memory: Memory, key: str, today: date | None = None) -> dict:
@@ -553,10 +748,11 @@ def itinerary(t: dict) -> list[dict]:
         flying_overnight = any(x["kind"] == "flight" and x["start"] == day and x.get("end_time") and x["time"]
                                and x["end_time"] < x["time"] for x in t["items"])
         last = day == t["end"]
-        home = {str(t.get("home") or "").lower(), place_name(t.get("home") or "").lower()}
-        cities = [place_name(x["city"] or (x["from"] if place_name(x["to"]).lower() in home else x["to"]))
-                  for x in t["items"] if x["start"] <= day <= _last(x) and (x["city"] or x["to"])]
-        cities = [c for c in cities if c and c.lower() not in home]
+        home = metro(t.get("home") or "")
+        cities = [x["city"] or x["to"]
+                  for x in t["items"] if x["start"] <= day <= _last(x) and (x["city"] or x["to"])
+                  and not x.get("connection") and x["kind"] in ANCHORS]
+        cities = [place_name(c) for c in cities if c and metro(c) != home]
         out.append({"day": day, "entries": entries, "night": night,
                     "no_stay": not night and not last and not flying_overnight,
                     "free": not entries and n not in (0, (end - start).days), "city": cities[-1] if cities else ""})
@@ -596,10 +792,11 @@ def checklist(memory: Memory, t: dict, today: date | None = None) -> list[dict]:
         if x["kind"] in ("tour", "event", "train", "bus", "transfer") and (d.get("meeting_point") or d.get("instructions")):
             add(f"Save the ticket for {x['title']} on your phone (offline)", x["start"], d.get("instructions", ""),
                 "ticket")
-    arrivals = [x for x in t["items"] if x["kind"] == "flight" and x["to"] and x["to"].lower() != t["home"].lower()]
+    arrivals = [x for x in t["items"] if x["kind"] == "flight" and x["to"] and not x.get("connection")
+                and metro(x["to"]) != metro(t["home"])]
     for f in arrivals:
         if not any(x["kind"] == "transfer" and x["start"] == f["start"] for x in t["items"]):
-            add(f"Arrange the ride from {f['to']} airport after {f['details'].get('flight') or f['title']}",
+            add(f"Arrange the ride from {place_name(f['to'])} airport after {f['details'].get('flight') or f['title']}",
                 (date.fromisoformat(f["start"]) - timedelta(days=3)).isoformat(), "No transfer is booked", "arrange")
     try:
         from . import lifemail  # noqa: PLC0415
@@ -874,6 +1071,49 @@ def trip_files(memory: Memory, t: dict) -> list[dict]:
 
 
 # --- 4. everything due, by day, week and month -----------------------------------------------------------------------
+def paid_note(text: str) -> bool:
+    """A payment confirmation ("We've received your payment", "Your bill payment of $1,000.00 was made"): nothing
+    to do. A failed or returned payment, or a reminder that one is due, isn't one."""
+    return bool(PAID.search(text or "")) and not UNPAID.search(text or "")
+
+
+def _names(name: str) -> list[str]:
+    words = [w for w in re.findall(r"[a-z0-9&]+", str(name or "").lower()) if w not in GENERIC]
+    if not words:
+        return []
+    full = " ".join(words)
+    out = {full, full.replace(" ", "")}
+    if len(words[0]) >= 4:
+        out.add(words[0])
+    for k, v in ALIASES.items():
+        if k == full or k == words[0]:
+            out.update({v, v.replace(" ", "")})
+    return sorted(out, key=len, reverse=True)
+
+
+def paid_seen(memory: Memory, name: str, due: str) -> str:
+    """The day an email confirmed a payment to this biller or card since its statement (about 25 days before the
+    due date), else ""."""
+    names = _names(name)
+    if not names or not due:
+        return ""
+    since = (date.fromisoformat(due) - timedelta(days=25)).isoformat()
+    try:
+        rows = memory.db.execute("SELECT title, data, start_at FROM records WHERE kind = 'email' AND start_at >= ? "
+                                 "ORDER BY start_at DESC LIMIT 300", (since,)).fetchall()
+    except Exception:  # noqa: BLE001
+        return ""
+    for r in rows:
+        meta = json.loads(r["data"] or "{}")
+        sender = str(meta.get("from") or "").lower()
+        subject = str(r["title"] or "")
+        text = " ".join([subject, str(meta.get("snippet") or "")[:300]])
+        if any(n in sender or n in subject.lower() for n in names) and paid_note(text):
+            at = _local(r["start_at"])
+            return at.date().isoformat() if at else r["start_at"][:10]
+    return ""
+
+
 def _local(iso: str) -> datetime | None:
     try:
         from .tools import user_tz  # noqa: PLC0415
@@ -888,13 +1128,23 @@ def agenda(memory: Memory, start: date, end: date, today: date | None = None) ->
     today = today or local_now().date()
     s, e = start.isoformat(), end.isoformat()
     days: dict[str, list] = {}
+    _ready(memory)
+    marks = {r["key"] for r in memory.db.execute("SELECT key FROM myday_done")}
+    try:
+        from . import mydaylearn  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        mydaylearn = None
 
     def add(day: str, kind: str, title: str, time: str = "", detail: str = "", source: str = "", advice: str = "",
-            key: str = "", area: str = ""):
-        if s <= day <= e:
-            days.setdefault(day, []).append({"kind": kind, "title": title, "time": time, "detail": detail,
-                                             "source": source, "advice": advice, "key": key or _id(kind, title, day),
-                                             "area": area or kind})
+            key: str = "", area: str = "", done: bool = False):
+        key = key or _id(kind, title, day)
+        if not s <= day <= e or f"hide:{key}" in marks:
+            return
+        if mydaylearn is not None and mydaylearn.hidden(memory, kind, title):
+            return
+        days.setdefault(day, []).append({"kind": kind, "title": title, "time": time, "detail": detail,
+                                         "source": source, "advice": advice, "key": key, "area": area or kind,
+                                         "done": done or key in marks})
     try:
         for r in memory.upcoming_reminders():
             at = _local(r["due_at"])
@@ -947,6 +1197,12 @@ def agenda(memory: Memory, start: date, end: date, today: date | None = None) ->
             if c.get("next_due") and c.get("statement_balance"):
                 due = c["next_due"]
                 cards.add((c["name"].lower(), due))
+                paid = paid_seen(memory, c["name"], due)
+                if paid:
+                    add(max(due, today.isoformat()), "bill", f"{c['name']} payment", "",
+                        f"${c['statement_balance']:,.2f} statement balance", "Your card",
+                        f"Paid: your payment was confirmed by email on {paid}.", area="money", done=True)
+                    continue
                 cost = carrying.get(c["name"].lower())
                 tip = "Pay the full statement balance to avoid interest."
                 if cost and cost.get("apr"):
@@ -961,6 +1217,12 @@ def agenda(memory: Memory, start: date, end: date, today: date | None = None) ->
             if (b["biller"].lower(), b["due_date"]) in cards:
                 continue
             due = b["due_date"]
+            paid = paid_seen(memory, b["biller"], due)
+            if paid:
+                add(max(due, today.isoformat()), "bill", f"{b['biller']} bill", "",
+                    f"{b['amount']:,.2f} {b['currency']}", "From your email",
+                    f"Paid: your payment was confirmed by email on {paid}.", area="money", done=True)
+                continue
             add(today.isoformat() if due < today.isoformat() else due, "bill", f"{b['biller']} bill", "",
                 f"{b['amount']:,.2f} {b['currency']}" + (f" · was due {due}" if due < today.isoformat() else ""),
                 "From your email", "Overdue: pay today, then ask them to waive the late fee." if due < today.isoformat()
@@ -992,6 +1254,11 @@ def agenda(memory: Memory, start: date, end: date, today: date | None = None) ->
                 ("overdue" if r["due"] < today.isoformat() else ""), "Your tasks", area="tasks")
     except Exception:  # noqa: BLE001
         pass
+    for x in loose(memory, today):  # a reservation or booking that isn't part of a trip
+        health = _health(x)
+        add(x["start"], "appointment" if health or x["kind"] == "tour" else "event", x["title"], x["time"],
+            x["city"] if x["city"] and metro(x["city"]) != metro(x["title"]) else "", "Your bookings",
+            "Arrive 10 minutes early." if x["time"] else "", key=x["id"], area="health" if health else "plans")
     for t in trips(memory, today):
         for x in t["items"]:
             if x["kind"] == "hotel":
@@ -1119,7 +1386,10 @@ def attention(memory: Memory, days: int = ATTENTION_DAYS, now: datetime | None =
                 rule = ""
         if rule == "ignore" or (tri.get("priority") == "low" and not pinned and not person):
             continue
-        urgent = tri.get("priority") == "urgent" or rule == "urgent"
+        done_already = paid_note(f"{r['title'] or ''} {str(meta.get('snippet') or '')[:300]}")
+        if done_already and not pinned and not (person and FAMILY.search(person.get("relation", ""))):
+            continue  # "We've received your payment": nothing for the owner to do
+        urgent = (tri.get("priority") == "urgent" or rule == "urgent") and not done_already
         asks = str(lf.get("asks") or "")
         relation = (person or {}).get("relation", "")
         if not (urgent or asks or pinned or (person and (FAMILY.search(relation) or WORK.search(relation)))):
@@ -1165,9 +1435,10 @@ def today_view(memory: Memory, now: datetime | None = None) -> dict:
     day = agenda(memory, today, today, today)
     items = day["days"][0]["items"] if day["days"] else []
     tomorrow = agenda(memory, today + timedelta(days=1), today + timedelta(days=1), today)
-    overdue = [i for i in items if "overdue" in (i["detail"] + i["advice"]).lower()]
-    ranked = sorted(items, key=lambda i: (0 if i in overdue else 1, PRIORITY.get(i["kind"], 3), i["time"] or "99"))
-    fixed = [i for i in items if i["time"]]
+    todo = [i for i in items if not i.get("done")]
+    overdue = [i for i in todo if "overdue" in (i["detail"] + i["advice"]).lower()]
+    ranked = sorted(todo, key=lambda i: (0 if i in overdue else 1, PRIORITY.get(i["kind"], 3), i["time"] or "99"))
+    fixed = [i for i in todo if i["time"]]
     loose = [i for i in ranked if not i["time"]]
     busy = sorted({int(i["time"][:2]) for i in fixed})
     plan, hour = [], max(now.hour + 1, WORK_FROM)
@@ -1195,7 +1466,7 @@ def today_view(memory: Memory, now: datetime | None = None) -> dict:
             nudges.append(i["title"] + ".")
     if overdue:
         nudges.append(f"{len(overdue)} overdue: handle {'it' if len(overdue) == 1 else 'them'} first today.")
-    if not items:
+    if not todo:
         nudges.append("Nothing is due today: a good day to get ahead on this week.")
     if tomorrow["days"]:
         first = tomorrow["days"][0]["items"][0]
@@ -1226,7 +1497,7 @@ def today_view(memory: Memory, now: datetime | None = None) -> dict:
     except Exception:  # noqa: BLE001
         pass
     bills = sum(1 for d in agenda(memory, today, today + timedelta(days=13), today)["days"] for i in d["items"]
-                if i["kind"] == "bill")
+                if i["kind"] == "bill" and not i.get("done"))
     if bills:
         handling.append(f"Watching {bills} bill{'s' if bills != 1 else ''} and card payment{'s' if bills != 1 else ''} due in the next two weeks")
     coming = [t for t in trips(memory, today) if t["status"] in ("coming", "now")]
@@ -1428,11 +1699,14 @@ TOOL = {
     "forwarded by someone not trusted yet; approve (who) / reject (who). email: email that needs the owner today "
     "(urgent, someone asking them to reply, or from family, work people and pinned senders), grouped Family, Work, "
     "Finance, Home, Kids & school, Travel, Health; done (key) clears one. pin (who) / unpin (who): always show this "
-    "person's or sender's email (\"always show Suvro's email\", \"1800WHK Updates\"). A private appointment stays private: never "
+    "person's or sender's email (\"always show Suvro's email\", \"1800WHK Updates\"). home (who = an airport or city, "
+    "empty to work it out again): where the owner lives, so trips start and end there (\"my home airport is EWR\"). "
+    "A private appointment stays private: never "
     "guess what it is. Buddy never books or pays.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["today", "week", "month", "trips", "trip", "advise", "plan", "done",
-                                              "refresh", "forwards", "approve", "reject", "email", "pin", "unpin"]},
+                                              "refresh", "forwards", "approve", "reject", "email", "pin", "unpin",
+                                              "home"]},
         "trip": {"type": "string"}, "month": {"type": "string"}, "scope": {"type": "string",
                                                                           "enum": ["day", "tomorrow", "week"]},
         "key": {"type": "string"}, "undone": {"type": "boolean"}, "who": {"type": "string"}},
@@ -1491,6 +1765,8 @@ async def run_tool(memory: Memory, args: dict) -> str:
         return set_people(memory, str(args.get("who") or ""), a == "pin")
     if a == "forwards":
         return dump({"waiting": held(memory)})
+    if a == "home":
+        return set_home(memory, str(args.get("who") or ""))
     if a in ("approve", "reject"):
         said = approve(memory, str(args.get("who") or ""), a == "approve")
         if a == "approve":

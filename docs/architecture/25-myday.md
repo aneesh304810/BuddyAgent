@@ -37,7 +37,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 
 | Tool | What it is for | Actions | Module |
 |---|---|---|---|
-| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin | myday.py |
+| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin, home | myday.py |
 
 ## Technical design, module by module
 
@@ -58,7 +58,10 @@ Where it comes from (all on the server, by code)
   plans        flights, stays and reservations Buddy already found (connect.py), documents for trips (lifemail)
   the rest     reminders, calendar events, appointments and documents ending (life memory), bills and card
                payments due, subscription renewals, promotions ending (debt.py), promises, tasks
-Trips          bookings near each other in time, anchored by a flight, stay, train or cruise. For each: the
+Trips          bookings near each other in time, anchored by a flight, stay, train or cruise; from a flight out of
+               home to the flight back home (home: what the owner said, the airport nearest home on the map, their
+               time zone's airport, else where trips start and end). Health-related reservations never join a
+               trip. For each: the
                itinerary day by day (nights without a stay flagged), a dated to-do list (online check-in, leaving
                for the airport, passports and visas, free-cancellation deadlines, paying at the hotel, rides from
                the airport, travel insurance), and the advice: Claude with web search, official sources for safety

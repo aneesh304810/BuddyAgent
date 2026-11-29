@@ -12,7 +12,9 @@ a whole plan. Buddy never books, pays or replies for you: it organises, plans, a
 - **Your plan for today:** fixed times (calendar, appointments, flights, tours) stay; the rest (a bill to pay, a
   trip to-do, a task) gets a suggested slot in your free hours.
 - **Needs you:** email asking you to reply or marked urgent, forwarded bookings waiting for your yes, card
-  matches to confirm.
+  matches to confirm. A payment confirmation ("We've received your payment", "Your bill payment of $1,000.00 was
+  made", "Your credit card payment is scheduled") is nothing to do and never shows here; a payment that failed or
+  was returned does.
 - **Email that needs you,** grouped Family, Work, Finance, Home, Kids & school, Travel, Health: urgent ones (the
   email manager's judgement or your rule for the sender), anyone asking you something, and everything from the
   people you follow: those Buddy knows as family or work (confirmed in your circle) and anyone you pin ("always
@@ -25,7 +27,8 @@ a whole plan. Buddy never books, pays or replies for you: it organises, plans, a
 
 ## Week and Month
 Every dated thing by day: reminders, calendar events, appointments and documents ending (from your email), bills
-and card payments (overdue ones on today), subscription renewals, 0% promotions ending, promises, tasks, trips and
+and card payments (overdue ones on today; one with a payment confirmation in your email since its statement
+shows as paid, ticked, and isn't a priority), subscription renewals, 0% promotions ending, promises, tasks, trips and
 their to-dos. The week shows how busy each day is and **Plan my week**; the month is a calendar (tap a day; trip
 days underlined) with the whole month listed below.
 
@@ -36,8 +39,15 @@ A forward from someone Buddy doesn't know yet waits for your yes ("They're mine:
 and people confirmed in your circle are trusted. Confirmation numbers are found by code; card and account numbers
 are masked before Claude reads anything. Flights Buddy already found and tracks join the same trip, once.
 
-A trip runs from the flight out from home to the flight back (or bookings close together without flights). For
-each trip:
+A trip runs from the flight out from home to the flight back home (or bookings close together without flights).
+**Home** is what you told Buddy ("my home airport is EWR"), else the airport nearest your home on the map, else
+the airport of your own flights in your time zone, else where your trips start and end or where you spend the
+time between flights; never just the first flight's origin, which may be the far end of a trip. Newark, JFK and
+LaGuardia are all New York; "Abu Dhabi (AUH)" is read as the city. A change of planes isn't a stop. A flight
+home from far away (Kochi → Abu Dhabi → New York) is its own short trip, not the start of the next one. Bookings
+from the trip's emails inside its dates join it; a reservation Buddy found elsewhere joins only when it's in one
+of the trip's cities, and a health-related one (a doctor, a lab, Optum) never does: it shows on its day as a
+private appointment. For each trip:
 - **Day by day:** flights (times, terminal, seat), check-in and check-out, tours (time, meeting point), the
   night's stay, free days, and **nights with nowhere to stay** flagged.
 - **To do,** each with the day to do it by: passports (6 months' validity is common), entry and visa rules for
