@@ -437,9 +437,13 @@ class Conversation:
             if promise and atlas.add_commitment(promise["what"], promise["due"], source="you said"):
                 think_note += (f"\n\n(Noted a promise: '{promise['what']}' by {promise['due']}; mention you'll remind "
                                "them the day before and on the day.)")
+        research_note = ""
+        if not prep.lookup:  # the research library first: passages really about the question (code, on this server)
+            with contextlib.suppress(Exception):  # the library never breaks a reply
+                research_note = await asyncio.to_thread(self._research_first, user_text)
         turn_start = len(self.messages)
         self._said(f"({stamp}) {mask(user_text)}", mask(user_text))
-        self._add_user_text(f"({stamp}) {mask(user_text)}" + prep.pack + think_note + room_note + expert_note + (tutor.LIVE_NOTE if tutor.live(self.memory) else "")
+        self._add_user_text(f"({stamp}) {mask(user_text)}" + prep.pack + think_note + research_note + room_note + expert_note + (tutor.LIVE_NOTE if tutor.live(self.memory) else "")
                             + (DUAL_NOTE.format(language=DUAL_LANGUAGES.get(self.dual, self.dual)) if self.dual else ""))
         self._attach_earlier(user_text)
         spoken: list[str] = []
@@ -513,6 +517,26 @@ class Conversation:
                                total=time.monotonic() - perf["started"], rounds=perf["rounds"],
                                tools=perf["tools"], sentences=perf["sentences"], filler=perf["filler"],
                                outcome=perf["outcome"])
+
+    def _research_first(self, user_text: str) -> str:
+        """Every question looks in the research library before Claude answers (researchlib.scan): the passages that
+        are really about it ride along, each paper offered as a card, so Claude answers from them first, then from
+        what it knows, then a web search. "" for small talk, commands and when nothing fits. No model is called."""
+        from . import researchlib  # noqa: PLC0415
+        found = researchlib.scan(self.memory, user_text)
+        if not found:
+            return ""
+        shown: dict[str, str] = {}
+        for c in found:
+            if c["key"] not in shown and c["url"]:
+                card = cards.link_card({"url": c["url"], "title": c["title"], "text": c["passage"][:300]})
+                card["subtitle"] = " · ".join(x for x in ("Research library", c["authors"].split(",")[0].strip(),
+                                                          c["year"], c["kind"]) if x)
+                card_id = cards.offer(card)
+                if card_id:
+                    shown[c["key"]] = card_id
+        usage.count(self.memory, "research:scan")
+        return mask(researchlib.scan_note(found, shown))
 
     def _after_turn(self, question: str, response, turn_start: int, tools: list[str]) -> None:
         """In the background, after the answer: fact-check it against the tool results, keep a decision for

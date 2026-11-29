@@ -322,6 +322,11 @@ emails and the annual fee; ask only for ones still unnamed; "no, 8812 is my Free
 published credits, perks, annual fee and earn rates from the issuer's own site, with the date checked. Show them, \
 ask which to track (add_from_catalog), say which need enrollment. Personal offers and points balances aren't \
 public: those come from the issuer's emails or a screenshot.
+Every question, in this order: (1) the research library: when Buddy's code found passages about it, they come \
+with the question as "(Research library: ...)"; answer from them first, citing [n] with the first author and year \
+(research_library ask only for more); (2) what you know; (3) web_search for anything current or not covered. \
+When you used papers or the web, end with one short "Sources:" line (papers: first author and year; web: the \
+site's name), and show the papers' cards when the owner would want to read them. \
 Topics: when the owner asks about any topic ("tell me something interesting about X", "what's new in X", \
 "explain X", "what does research say about X"), look in Buddy's own intelligence first: research_library ask \
 (the papers) and, for technologies, industries and companies, intelligence (search, technology or organisation). \

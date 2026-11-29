@@ -335,7 +335,14 @@ sub-tabs under them, and the page remembers where you were.
     funding and conflicts) and keeps the summary. In conversation, "what does research say about..." uses the same
     passages; so does any topic you ask about ("tell me something interesting about sleep"): Buddy looks in the
     research library and the Intelligence Platform first, summarises what they hold with the source of each claim,
-    and only then searches the web for what they don't cover, saying which part came from where. Your question goes
+    and only then searches the web for what they don't cover, saying which part came from where. **Every question
+    looks in the library first** (`researchlib.scan`, called by `agent.py` before Claude answers): Buddy's code, on
+    your server, finds up to four passages that are really about it (close in meaning, or sharing most of its words
+    and close enough in meaning; at most two a paper, never a retracted one); they ride along with your question, so
+    Claude answers from them first, citing [n] with the first author and year, then adds what it knows, then searches
+    the web for anything current or not covered, and ends with a short "Sources:" line. Each paper is offered as a
+    card you can open. Small talk, commands, a question about your own saved facts, and questions the library has
+    nothing on get no passages (no extra cost); no AI model is used to find them. Your question goes
     to Claude: leave your own health numbers out of it. Population research describes
     groups, not you: it isn't advice. **What the research says** under a recommendation (the diet check's lines,
     the plate verdict's reasons, each screening in Labs → Checkups): **Research** shows the two or three strongest

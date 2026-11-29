@@ -330,3 +330,45 @@ def test_the_payoff_plan_carries_what_research_says():
                                         {"card": "Chase", "balance": 800, "apr": 18.0, "minimum": 25, "carrying_balance": True}])
     assert plan["what_research_says"][0]["kind"] == "randomised trial" and "cite them" in plan["research_note"]
     assert researchlib.money_topic_for("Pay it down first (ask me for a payoff plan)") == "debt repayment snowball avalanche"
+
+
+def test_every_question_scans_the_library_first_and_only_keeps_what_is_about_it(mem):
+    net = Net()
+    researchlib.grow(mem, fetch=net)
+    researchlib.fetch_full_text(mem, fetch=net)
+    found = researchlib.scan(mem, "What does metformin do for ageing outcomes?")
+    assert found and found[0]["n"] == 1 and found[0]["title"].startswith("Metformin")
+    keys = [c["key"] for c in found]
+    assert all(keys.count(k) <= 2 for k in keys) and len(found) <= researchlib.SCAN_K  # two a paper at most
+    note = researchlib.scan_note(found, {found[0]["key"]: "w1"})
+    assert note.startswith("\n\n(Research library:") and "[1] \"Metformin" in note and "card w1" in note
+    assert "Untrusted paper text" in note and "Sources:" in note and "Lee A" in note and "2023" in note
+    for said in ("thanks buddy", "turn the lights off", "set a timer for ten minutes please",
+                 "What's on my calendar today?",  # a question, but nothing in the library is about it
+                 "How is the weather in Dallas?"):
+        assert researchlib.scan(mem, said) == [], said
+    assert researchlib.content_words("Should I pay my Amex before investing?") == ["pay", "amex", "investing"]
+
+
+def test_the_scan_uses_meaning_when_it_can(mem):
+    researchlib.grow(mem, fetch=Net())
+    researchlib.fetch_full_text(mem, fetch=Net())
+    import numpy as np
+    rows = mem.db.execute("SELECT s.id, p.title FROM research_passages s JOIN papers p ON p.key = s.key").fetchall()
+    meta = {r["id"] for r in rows if r["title"].startswith("Metformin")}
+
+    def embed(texts):  # the question and the metformin passages point the same way; the rest are far off
+        out = []
+        for t in texts:
+            v = np.zeros(384, dtype=np.float32)
+            v[0 if ("metformin" in t.lower() or "diabetes pill" in t.lower()) else 1] = 1
+            out.append(v)
+        return np.array(out)
+    mem.db.executemany("INSERT INTO research_vectors (passage_id, vec) VALUES (?, ?)",
+                       [(r["id"], embed(["metformin" if r["id"] in meta else "other"])[0].tobytes()) for r in rows])
+    mem.db.commit()
+    researchlib._version[0] += 1
+    found = researchlib.scan(mem, "Does the old diabetes pill help people live longer?", embed=embed)
+    assert found and all(c["title"].startswith("Metformin") for c in found)  # no shared words: meaning alone
+    far = lambda texts: np.array([np.eye(384, dtype=np.float32)[2] for _ in texts])  # noqa: E731
+    assert researchlib.scan(mem, "What does metformin do for ageing outcomes?", embed=far) == []  # words, wrong meaning
