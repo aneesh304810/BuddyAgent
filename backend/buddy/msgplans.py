@@ -136,9 +136,12 @@ def people_context(memory: Memory, limit: int = 30) -> str:
 
 
 def role_of(memory: Memory, who: str) -> str:
-    """What Buddy's memory says about one person ("Yohan: strength trainer.")."""
+    """What the owner said or Buddy's memory says about one person ("Yohan: strength trainer.")."""
     if not who:
         return ""
+    known = _people(memory).get(who.lower())
+    if known:
+        return f"{who}: {known['role']}."
     try:
         return " ".join(r["text"] for r in memory.db.execute("SELECT text FROM brain_notes WHERE title = ?",
                                                               (f"About {who}",)))
@@ -173,6 +176,9 @@ def save(memory: Memory, p: dict, source: str) -> dict | None:
     if not title:
         return None
     kind = p.get("activity") if p.get("activity") in KINDS else "other"
+    known = _people(memory).get(with_who.lower()) if with_who else None
+    if known and kind == "other":  # the owner said who this person is
+        kind = known["kind"]
     for_whom = str(p.get("for_whom") or "").strip()
     candidates = [str(c).strip()[:40] for c in p.get("candidates") or [] if str(c).strip()][:4]
     whose = "me" if _is_me(for_whom) else "" if for_whom.lower() in ("", "unclear", "unknown") else for_whom[:40]
@@ -221,6 +227,54 @@ def learn_person(memory: Memory, who: str, role: str, source: str = "") -> None:
                              (f"About {who}", f"%{role.lower()[:40]}%")).fetchone()
     if not have:
         brain.add_note("learned", f"About {who}", f"{who}: {role}.", source)
+
+
+PEOPLE_KEY = "msgplans:people"   # {name: {"name", "role", "kind"}}: who people are, as the owner said (code only)
+ROLES = r"trainer|coach|instructor|teacher|tutor|doctor|dentist|physio\w*|therapist|pediatrician|optometrist|" \
+        r"chiropractor|nutritionist|dietitian|nanny|babysitter|cleaner|driver|accountant|lawyer|barber|stylist|" \
+        r"hairdresser|mechanic|manager|boss|colleague|friend|neighbou?r"
+ROLE_KIND = [(re.compile(r"(?i)doctor|dentist|physio|therap|pediatric|optometr|chiropract|nutrition|dietit|\bdr\b"),
+              "medical"),
+             (re.compile(r"(?i)strength|trainer|gym|fitness|yoga|pilates|swim|tennis|boxing|crossfit|running|coach"),
+              "workout"),
+             (re.compile(r"(?i)teacher|tutor|instructor|lesson"), "class")]
+
+
+def _people(memory: Memory) -> dict:
+    try:
+        got = json.loads(memory.get(PEOPLE_KEY) or "{}")
+    except ValueError:
+        got = {}
+    return got if isinstance(got, dict) else {}
+
+
+def kind_for_role(role: str) -> str:
+    return next((k for rx, k in ROLE_KIND if rx.search(role or "")), "other")
+
+
+def tell_role(memory: Memory, who: str, role: str) -> str:
+    """"Yohan is my strength trainer": kept (by code), plans with Yohan become strength training, and, unless it's
+    about health (a doctor, a therapist), Buddy's memory has it for reading new messages."""
+    _ready(memory)
+    who, role = " ".join(who.split())[:60], " ".join(role.split()).strip(" .!")[:60]
+    kind = kind_for_role(role)
+    people = _people(memory)
+    people[who.lower()] = {"name": who, "role": role, "kind": kind}
+    memory.set(PEOPLE_KEY, json.dumps(people))
+    if kind != "medical":  # who the owner's doctor is stays out of what Claude is given
+        learn_person(memory, who, f"the owner's {role}", "the owner said")
+    n = memory.db.execute("UPDATE msg_plans SET kind = ?, title = CASE WHEN ? = 'workout' AND lower(title) NOT LIKE "
+                          "'%train%' AND lower(title) NOT LIKE '%session%' THEN ? ELSE title END, updated_at = ? "
+                          "WHERE lower(with_who) = lower(?) AND kind = 'other' AND status = 'planned'",
+                          (kind, kind, f"Strength training with {who}" if STRENGTH.search(role) else
+                           f"Session with {who}", _now(), who)).rowcount
+    memory.db.commit()
+    said = f"Got it: {who} is your {role}."
+    if kind == "workout":
+        said += f" Sessions with {who} count as {'strength training' if STRENGTH.search(role) else 'workouts'} in Health."
+    elif kind == "medical":
+        said += " Kept by Buddy's code only; visits go to Health when you tell me you went."
+    return said + (f" Updated {n} plan{'s' if n != 1 else ''} with {who}." if n else "")
 
 
 # --- the owner's answers ----------------------------------------------------------------------------------------

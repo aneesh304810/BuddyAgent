@@ -102,7 +102,10 @@ your cuisines); no AI model sees any of it. Not medical advice.
 Buddy reads every chat message you get (Messages, WhatsApp, Signal, Telegram) and booking notifications for
 sessions, classes, appointments and meet-ups: "Neha or Aneesh meets Yohan at 10 am on Tuesday". Claude reads them
 (personal details go to Claude only; anything about health is cut out first), with what Buddy already knows about
-the people, so once Buddy knows Yohan is your strength trainer, "meets Yohan" is strength training.
+the people, so once Buddy knows Yohan is your strength trainer, "meets Yohan" is strength training. Tell Buddy
+who people are ("Yohan is my strength trainer", "Dr. Rao is our dentist"): its code keeps it, plans with them
+become that kind (a workout, a visit), and anyone who isn't about your health goes into Buddy's memory for reading
+new messages. Who your doctors are stays with Buddy's code only.
 - **Whose is it?** When a message leaves it open, Buddy asks once ("Is it you or Neha?"); answer "me" or a name.
   The same person, weekday and time answered the same way twice is decided by itself after that. Someone else's
   (Advaitha's slot) is remembered without reminders.

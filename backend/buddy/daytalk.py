@@ -316,6 +316,16 @@ def _plans(memory: Memory, text: str, now: datetime) -> str | None:
     return msgplans.went(memory, p["id"], not NOT_WENT.search(text), text)
 
 
+def _who_is(memory: Memory, text: str) -> str | None:
+    """"Yohan is my strength trainer", "Dr. Rao is our dentist": who someone is, kept by code."""
+    from . import msgplans  # noqa: PLC0415
+    m = re.match(rf"^\s*((?:Dr\.?\s+)?[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?)\s+is\s+(?:my|our|(?:my|our) (?:son|daughter|"
+                 rf"kids?|children)['’]?s?)\s+((?:[a-z][a-z' -]{{0,30}}?\s)?(?:{msgplans.ROLES}))\s*[.!]?\s*$", text, re.I)
+    if not m or m.group(1).lower() in ("this", "that", "it", "he", "she", "there", "here", "what", "who", "which"):
+        return None
+    return msgplans.tell_role(memory, m.group(1), m.group(2).lower())
+
+
 # --- the door ---------------------------------------------------------------------------------------------------------
 def handle(memory: Memory, text: str, now: datetime | None = None) -> str | None:
     """Buddy's answer when the words are about water, meals, weight or blood pressure (or answer Buddy's own
@@ -359,7 +369,7 @@ def handle(memory: Memory, text: str, now: datetime | None = None) -> str | None
             SUGGESTED.search(text) and len(text) < 60:
         return _suggested(memory, pending.get("slot") or _slot(text, now), now)
     try:
-        return _water(memory, text, now) or _meals(memory, text, now) or _body(memory, text) or \
-            _plans(memory, text, now)
+        return _who_is(memory, text) or _water(memory, text, now) or _meals(memory, text, now) or \
+            _body(memory, text) or _plans(memory, text, now)
     except ToolError as e:
         return str(e)

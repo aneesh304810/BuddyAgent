@@ -151,3 +151,21 @@ def test_a_strength_session_said_without_a_plan(mem):
     assert daytalk.handle(mem, "I did strength training at the gym today") == \
         "Noted: a strength session today. It counts in Health's week."
     assert activity.days(mem, 2)[d(0)]["strength"] == 1
+
+
+def test_the_owner_says_who_someone_is(mem):
+    p = msgplans.save(mem, {"title": "Meet Yohan", "date": d(1), "time": "10:00", "with": "Yohan", "for_whom": "me"},
+                      "a message")
+    assert p["kind"] == "other"
+    said = daytalk.handle(mem, "Yohan is my strength trainer")
+    assert said == ("Got it: Yohan is your strength trainer. Sessions with Yohan count as strength training in Health. "
+                    "Updated 1 plan with Yohan.")
+    assert msgplans._get(mem, p["id"])["kind"] == "workout"
+    assert msgplans._get(mem, p["id"])["title"] == "Strength training with Yohan"
+    assert "Yohan: the owner's strength trainer." in msgplans.people_context(mem)  # for reading new messages
+    q = msgplans.save(mem, {"title": "Meet Yohan", "date": d(8), "time": "10:00", "with": "Yohan", "for_whom": "me"},
+                      "a message")
+    assert q["kind"] == "workout"
+    assert "Kept by Buddy's code only" in daytalk.handle(mem, "Dr. Rao is my dentist")
+    assert "Rao" not in msgplans.people_context(mem)  # health: never in what Claude is given
+    assert daytalk.handle(mem, "This is my friend") is None and daytalk.handle(mem, "Neha is my wife") is None
