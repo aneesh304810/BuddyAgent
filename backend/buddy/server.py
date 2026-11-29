@@ -1475,6 +1475,9 @@ async def api_myday(view: str = "today", month: str = "", trip: str = "", start:
             return await asyncio.to_thread(myday.trip_plan, memory, trip[:80])
         if view == "email":
             return await asyncio.to_thread(myday.attention, memory)
+        if view == "learn":
+            from . import mydaylearn  # noqa: PLC0415
+            return await asyncio.to_thread(mydaylearn.view, memory)
     except (ToolError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     raise HTTPException(status_code=404, detail="no such view")
@@ -1483,10 +1486,29 @@ async def api_myday(view: str = "today", month: str = "", trip: str = "", start:
 @app.post("/api/myday", dependencies=[Depends(require_admin)])
 async def api_myday_act(body: dict) -> dict:
     """done (key, done), advise (trip), plan (scope: day|tomorrow|week; Claude writes it as a personal assistant),
-    refresh (read new booking emails), approve / reject (who: a forwarder), pin / unpin (who)."""
-    from . import myday  # noqa: PLC0415
+    refresh (read new booking emails), approve / reject (who: a forwarder), pin / unpin (who), home (who).
+    The owner's feedback: correct (what: done|hide|not_trip|not_urgent|group, key, title, value, sender, kind) one
+    item, with the rule it might teach asked back; put_back (what, key); answer (id, yes) a question; undo_rule (id);
+    review (text: the evening review in their own words)."""
+    from . import myday, mydaylearn  # noqa: PLC0415
     action = str(body.get("action") or "")
     try:
+        if action == "correct":
+            return await asyncio.to_thread(
+                mydaylearn.act, memory, str(body.get("what") or ""), str(body.get("key") or "")[:160],
+                str(body.get("title") or "")[:200], str(body.get("value") or "")[:60],
+                str(body.get("sender") or "")[:200], str(body.get("kind") or "")[:30])
+        if action == "put_back":
+            return await asyncio.to_thread(mydaylearn.undo_item, memory, str(body.get("what") or ""),
+                                           str(body.get("key") or "")[:160])
+        if action == "answer":
+            return await asyncio.to_thread(mydaylearn.answer, memory, int(body.get("id") or 0), bool(body.get("yes")))
+        if action == "undo_rule":
+            return await asyncio.to_thread(mydaylearn.undo, memory, int(body.get("id") or 0))
+        if action == "review":
+            return await mydaylearn.review(memory, str(body.get("text") or "")[:2000])
+        if action == "home":
+            return {"said": await asyncio.to_thread(myday.set_home, memory, str(body.get("who") or ""))}
         if action == "done":
             return await asyncio.to_thread(myday.mark, memory, str(body.get("key") or "")[:160], bool(body.get("done", True)))
         if action == "advise":

@@ -50,10 +50,70 @@ async function show() {
   } catch (e) { $("main").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 
+// Every item has a tick (done) and ⋯ (hide it, or take it out of a trip). The item changes at once; when the
+// correction could teach a rule, Buddy asks first (the bar at the bottom), and only a yes makes it a rule.
+const tripish = (i) => i.kind === "trip" || i.source === "Your bookings" || i.source === "Your trip";
 function itemRow(i) {
-  return `<div class="slot"><span class="t">${esc(i.time || "")}</span><span class="what">${ICON[i.kind] || "•"} ${esc(i.title)}
+  return `<div class="slot item${i.done ? " done" : ""}" data-key="${esc(i.key)}" data-title="${esc(i.title)}" data-kind="${esc(i.kind)}" data-tripish="${tripish(i) ? "1" : ""}">
+    <input type="checkbox" class="tick" ${i.done ? "checked" : ""} aria-label="Done">
+    <span class="t">${esc(i.time || "")}</span><span class="what">${ICON[i.kind] || "•"} ${esc(i.title)}
     ${i.detail ? `<small>${esc(i.detail)}</small>` : ""}${i.advice ? `<small>💡 ${esc(i.advice)}</small>` : ""}
-    <small>${esc(i.source)}</small></span></div>`;
+    <small>${esc(i.source)}</small></span><button class="more" aria-label="More for this item">⋯</button></div>`;
+}
+
+async function correct(body) {
+  const got = await api("/api/myday", { action: "correct", ...body });
+  notice(got.said);
+  if (got.ask) askBar(got.ask);
+  return got;
+}
+
+function askBar(q) {
+  const bar = $("ask");
+  bar.innerHTML = `<p style="margin:0 0 8px">🧠 ${esc(q.said)}</p><div class="f"><button class="btn solid" data-a="1">Yes</button><button class="btn" data-a="0">No</button></div>`;
+  bar.style.display = "block";
+  bar.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
+    bar.style.display = "none";
+    try { const got = await api("/api/myday", { action: "answer", id: q.id, yes: b.dataset.a === "1" }); notice(got.said); if (got.ask) askBar(got.ask); show(); }
+    catch (e) { notice(e.message); }
+  });
+}
+
+function learnCards(l) {
+  const out = [];
+  if (l.asks.length) out.push(card("🧠 Buddy would like to learn", l.asks.map((q) => `<div class="slot"><span class="what">${esc(q.said)}</span>
+      <span class="f" style="margin:0"><button class="btn solid" data-answer="${q.id}" data-yes="1">Yes</button><button class="btn" data-answer="${q.id}" data-yes="0">No</button></span></div>`).join(""),
+    "Nothing changes for other items until you say yes."));
+  if (l.review) out.push(card(esc(l.review.title), `<p class="muted" style="margin:0 0 6px">${esc(l.review.asked)} For example: ${esc(l.review.hint)}</p>
+      <textarea id="reviewText" placeholder="Tell Buddy in your own words"></textarea>
+      <div class="f"><button class="btn solid" id="reviewSend">Send</button><button class="btn" id="reviewFine">All good</button></div><div id="reviewOut"></div>`));
+  return out;
+}
+
+function learnedCard(l) {
+  return l.learned.length ? card("What Buddy learned from you", l.learned.map((r) => `<div class="slot"><span class="what">${esc(r.said.replace(/\?$/, "."))}
+      <small>Since ${esc(r.created)} · used on ${r.uses} day${r.uses === 1 ? "" : "s"}</small></span><button class="btn" data-undorule="${r.id}">Undo</button></div>`).join(""),
+    "Each one is a rule you said yes to. Undo stops it; the items it hid come back.") : "";
+}
+
+function wireLearn() {
+  document.querySelectorAll("[data-answer]").forEach((b) => b.onclick = async () => {
+    try { const got = await api("/api/myday", { action: "answer", id: Number(b.dataset.answer), yes: b.dataset.yes === "1" }); notice(got.said); if (got.ask) askBar(got.ask); show(); }
+    catch (e) { notice(e.message); }
+  });
+  document.querySelectorAll("[data-undorule]").forEach((b) => b.onclick = async () => {
+    try { notice((await api("/api/myday", { action: "undo_rule", id: Number(b.dataset.undorule) })).said); show(); } catch (e) { notice(e.message); }
+  });
+  const send = async (text) => {
+    $("reviewOut").innerHTML = '<p class="muted">Reading it…</p>';
+    try {
+      const got = await api("/api/myday", { action: "review", text });
+      notice(got.said);
+      show();
+    } catch (e) { $("reviewOut").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  };
+  if ($("reviewSend")) $("reviewSend").onclick = () => { const t = $("reviewText").value.trim(); if (t) send(t); };
+  if ($("reviewFine")) $("reviewFine").onclick = () => send("all good");
 }
 
 // --- Today --------------------------------------------------------------------------------------------------------
@@ -64,6 +124,8 @@ async function showToday() {
     ${t.weather ? `<p class="muted" style="margin:0">☀️ ${esc(t.weather)}</p>` : ""}
     <div class="f" style="margin-top:10px"><button class="btn solid" id="planDay">Plan my day</button><button class="btn" id="planTomorrow">Plan tomorrow</button></div>
     <div id="planText"></div></section>`);
+  const learn = t.learn || { asks: [], learned: [], review: null };
+  parts.push(...learnCards(learn));
   if (t.trip_today) {
     const d = t.trip_today.today;
     parts.push(card(`✈️ Today on your ${esc(t.trip_today.title)} trip`, d ? (d.entries.map((e) => `<div class="slot"><span class="t">${esc(e.time)}</span><span class="what">${esc(e.what)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}</span></div>`).join("") || '<p class="muted">A free day.</p>')
@@ -80,8 +142,10 @@ async function showToday() {
   if (t.tomorrow.length) parts.push(card("Tomorrow", t.tomorrow.map(itemRow).join("")));
   if (t.handling.length) parts.push(card("Buddy is handling", `<ul class="plain">${t.handling.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
   if (!t.items.length && !t.trip_today) parts.push(card("A clear day", '<p class="muted">Nothing is due today. Ask Buddy to plan the week, or look at the month.</p>'));
+  parts.push(learnedCard(learn));
   $("main").innerHTML = parts.join("");
   wireCommon();
+  wireLearn();
   const plan = (scope) => async () => {
     $("planText").innerHTML = '<p class="muted">Writing your plan…</p>';
     try { const got = await api("/api/myday", { action: "plan", scope }); $("planText").innerHTML = `<p class="answer">${esc(got.plan)}</p>`; }
@@ -94,9 +158,9 @@ async function showToday() {
 // --- Email that needs you, by group -----------------------------------------------------------------------------
 function emailCard(mail, brief) {
   const groups = mail.groups.map((g) => `<p class="grp">${esc(g.group)}</p>` + g.emails.slice(0, brief ? 4 : 50).map((m) =>
-    `<div class="check"><input type="checkbox" data-done="${esc(m.key)}" aria-label="Done"><span class="what">
+    `<div class="check mail" data-mkey="${esc(m.key)}" data-subject="${esc(m.subject)}" data-sender="${esc(m.address || "")}" data-from="${esc(m.from)}" data-group="${esc(g.group)}"><input type="checkbox" data-done="${esc(m.key)}" aria-label="Done"><span class="what">
       ${m.urgent ? '<span class="pill bad">urgent</span> ' : ""}${m.reply ? '<span class="pill warn">reply</span> ' : ""}<b>${esc(m.from)}</b>${m.relation ? ` <span class="muted">(${esc(m.relation)})</span>` : ""}
-      <small>${esc(m.subject)}</small><small>${esc(m.why)} · ${esc(m.received)}</small></span></div>`).join("")).join("");
+      <small>${esc(m.subject)}</small><small>${esc(m.why)} · ${esc(m.received)}</small></span><button class="more" aria-label="More for this email">⋯</button></div>`).join("")).join("");
   return card(`Email that needs you (${mail.count})`, groups, brief ? `<a href="#" data-tabgo="email">All of it, and who always shows →</a>` : "");
 }
 
@@ -203,7 +267,7 @@ async function showTrip(key) {
     if (a.money.length) parts.push(card("Money and customs", `<ul class="plain">${a.money.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`));
     if (a.packing.length) parts.push(card("Packing list", a.packing.map((x) => `<div class="check${x.done ? " done" : ""}"><input type="checkbox" data-done="${esc(x.key)}" ${x.done ? "checked" : ""} aria-label="Packed"><span class="what">${esc(x.item)}${x.why ? `<small>${esc(x.why)}</small>` : ""}</span></div>`).join("")));
   }
-  parts.push(card("Bookings", p.bookings.map((b) => `<div class="slot"><span class="t">${esc(day(b.start).split(",")[0])}</span><span class="what">${esc(b.what)}<small>${[b.provider, b.confirmation && `Confirmation ${b.confirmation}`, b.travellers.length && b.travellers.join(", ")].filter(Boolean).map(esc).join(" · ")}</small><small>From ${esc(b.source)}</small></span></div>`).join("")));
+  parts.push(card("Bookings", p.bookings.map((b) => `<div class="slot"><span class="t">${esc(day(b.start).split(",")[0])}</span><span class="what">${esc(b.what)}<small>${[b.provider, b.confirmation && `Confirmation ${b.confirmation}`, b.travellers.length && b.travellers.join(", ")].filter(Boolean).map(esc).join(" · ")}</small><small>From ${esc(b.source)}</small></span><button class="btn" data-out="${esc(b.id)}" data-outtitle="${esc(b.what)}">Not part of this trip</button></div>`).join("")));
   if (p.files.length || p.documents.length) parts.push(card("Documents (in your vault)", p.files.map((f) => `<div class="slot"><span class="t">📎</span><span class="what">${esc(f.name)}</span><button class="btn" data-open="${esc(f.item_id)}">Open</button></div>`).join("")
     + p.documents.map((d) => `<div class="slot"><span class="t">📄</span><span class="what">${esc(d.title)}<small>${[d.who, d.reference, d.expires && `until ${d.expires}`].filter(Boolean).map(esc).join(" · ")}</small></span></div>`).join(""),
     "Tickets and vouchers from your booking emails are kept encrypted in your library's vault. Opening one here is your yes to unlock it."));
@@ -226,6 +290,44 @@ async function showTrip(key) {
 function wireCommon() {
   document.querySelectorAll("[data-trip]").forEach((el) => el.onclick = (e) => { e.preventDefault(); tab = "trips"; openTrip = el.dataset.trip; storageSet("mydayTab", tab); storageSet("mydayTrip", openTrip); show(); });
   document.querySelectorAll("[data-tabgo]").forEach((el) => el.onclick = (e) => { e.preventDefault(); tab = el.dataset.tabgo; storageSet("mydayTab", tab); show(); });
+  document.querySelectorAll(".item .tick").forEach((el) => el.onchange = async () => {
+    const row = el.closest(".item");
+    try {
+      if (el.checked) await correct({ what: "done", key: row.dataset.key, title: row.dataset.title, kind: row.dataset.kind });
+      else notice((await api("/api/myday", { action: "put_back", what: "done", key: row.dataset.key })).said);
+      row.classList.toggle("done", el.checked);
+    } catch (e) { notice(e.message); el.checked = !el.checked; }
+  });
+  document.querySelectorAll(".more").forEach((b) => b.onclick = () => {
+    const row = b.closest(".item, .mail");
+    const open = row.nextElementSibling && row.nextElementSibling.classList.contains("acts");
+    document.querySelectorAll(".acts").forEach((a) => a.remove());
+    if (open) return;
+    const acts = document.createElement("div");
+    acts.className = "acts f";
+    if (row.classList.contains("mail")) {
+      acts.innerHTML = `<button class="btn" data-act="not_urgent">Not urgent</button><button class="btn" data-act="hide">Hide</button>
+        <select aria-label="Move to group" data-act="group"><option value="">Move to…</option>${["Family", "Work", "Finance", "Home", "Kids & school", "Travel", "Health", "Other"].filter((g) => g !== row.dataset.group).map((g) => `<option>${g}</option>`).join("")}</select>
+        <button class="btn" data-act="pin">Always show ${esc(row.dataset.from)}</button>`;
+    } else {
+      acts.innerHTML = `<button class="btn" data-act="hide">Hide</button>${row.dataset.tripish ? '<button class="btn" data-act="not_trip">Not part of a trip</button>' : ""}`;
+    }
+    row.after(acts);
+    const mailBody = () => ({ key: row.dataset.mkey, title: row.dataset.subject, sender: row.dataset.sender, kind: "email" });
+    const itemBody = () => ({ key: row.dataset.key, title: row.dataset.title, kind: row.dataset.kind });
+    acts.querySelectorAll("button[data-act]").forEach((x) => x.onclick = async () => {
+      try {
+        if (x.dataset.act === "pin") notice((await api("/api/myday", { action: "pin", who: row.dataset.from })).said);
+        else await correct({ what: x.dataset.act, ...(row.classList.contains("mail") ? mailBody() : itemBody()) });
+        show();
+      } catch (e) { notice(e.message); }
+    });
+    const sel = acts.querySelector("select");
+    if (sel) sel.onchange = async () => { if (!sel.value) return; try { await correct({ what: "group", value: sel.value, ...mailBody() }); show(); } catch (e) { notice(e.message); } };
+  });
+  document.querySelectorAll("[data-out]").forEach((b) => b.onclick = async () => {
+    try { await correct({ what: "not_trip", key: b.dataset.out, title: b.dataset.outtitle, kind: "booking" }); show(); } catch (e) { notice(e.message); }
+  });
   document.querySelectorAll("[data-done]").forEach((el) => el.onchange = async () => {
     try { await api("/api/myday", { action: "done", key: el.dataset.done, done: el.checked }); el.closest(".check")?.classList.toggle("done", el.checked); }
     catch (e) { notice(e.message); el.checked = !el.checked; }

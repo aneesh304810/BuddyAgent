@@ -1044,7 +1044,7 @@ def trip_plan(memory: Memory, key: str, today: date | None = None) -> dict:
         pass
     return {"key": t["key"], "title": t["title"], "start": t["start"], "end": t["end"], "days": t["days"],
             "status": t["status"], "places": t["places"], "itinerary": itinerary(t), "todo": checklist(memory, t, today),
-            "bookings": [{"kind": x["kind"], "what": _line(x), "start": x["start"], "time": x["time"], "end": x["end"],
+            "bookings": [{"id": x["id"], "kind": x["kind"], "what": _line(x), "start": x["start"], "time": x["time"], "end": x["end"],
                           "confirmation": x["confirmation"], "provider": x["provider"], "source": x["source"],
                           "travellers": x["details"].get("travellers") or []} for x in t["items"]],
             "documents": docs, "files": trip_files(memory, t), "advice": advice,
@@ -1363,6 +1363,11 @@ def attention(memory: Memory, days: int = ATTENTION_DAYS, now: datetime | None =
         from . import mailmap  # noqa: PLC0415
     except Exception:  # noqa: BLE001
         mailmap = None
+    try:
+        from . import mydaylearn  # noqa: PLC0415 - the owner's corrections and the rules they said yes to
+        mydaylearn._ready(memory)
+    except Exception:  # noqa: BLE001
+        mydaylearn = None
     groups: dict[str, list] = {}
     for r in rows:
         meta = json.loads(r["data"] or "{}")
@@ -1386,15 +1391,21 @@ def attention(memory: Memory, days: int = ATTENTION_DAYS, now: datetime | None =
                 rule = ""
         if rule == "ignore" or (tri.get("priority") == "low" and not pinned and not person):
             continue
-        done_already = paid_note(f"{r['title'] or ''} {str(meta.get('snippet') or '')[:300]}")
+        said = mydaylearn.mail(memory, key, raw, r["title"] or "") if mydaylearn is not None else \
+            {"hide": False, "calm": False, "group": ""}
+        if said["hide"]:
+            continue
+        done_already = paid_note(f"{r['title'] or ''} {str(meta.get('snippet') or '')[:300]}") or said["calm"]
         if done_already and not pinned and not (person and FAMILY.search(person.get("relation", ""))):
-            continue  # "We've received your payment": nothing for the owner to do
+            continue  # "We've received your payment", or what the owner said isn't urgent: nothing to do
         urgent = (tri.get("priority") == "urgent" or rule == "urgent") and not done_already
         asks = str(lf.get("asks") or "")
         relation = (person or {}).get("relation", "")
         if not (urgent or asks or pinned or (person and (FAMILY.search(relation) or WORK.search(relation)))):
             continue
-        if FAMILY.search(relation):
+        if said["group"]:
+            group = said["group"]
+        elif FAMILY.search(relation):
             group = "Family"
         elif WORK.search(relation):
             group = "Work"
@@ -1411,7 +1422,7 @@ def attention(memory: Memory, days: int = ATTENTION_DAYS, now: datetime | None =
             group = MAP_GROUP.get(kind) or ("Family" if pinned and personal else "Other")
         at = _local(r["start_at"])
         groups.setdefault(group, []).append({
-            "key": key, "record_id": r["id"], "from": name, "relation": relation, "subject": r["title"] or "(no subject)",
+            "key": key, "record_id": r["id"], "from": name, "address": address, "relation": relation, "subject": r["title"] or "(no subject)",
             "why": ("asks you: " + asks) if asks else ("urgent: " + tri.get("reason", "")) if urgent else
             ("from " + (relation or "someone you follow")), "urgent": urgent, "reply": bool(asks),
             "pinned": pinned, "received": at.strftime("%a %H:%M") if at else "",
@@ -1425,6 +1436,11 @@ def attention(memory: Memory, days: int = ATTENTION_DAYS, now: datetime | None =
 PRIORITY = {"bill": 0, "todo": 2, "trip": 1, "appointment": 1, "event": 2, "promise": 1, "task": 2, "renewal": 3,
             "ends": 3, "reminder": 2, "notice": 3}
 WORK_FROM, WORK_TO = 8, 21     # the hours suggestions are placed in
+
+
+def mydaylearn_view(memory: Memory, now: datetime) -> dict:
+    from . import mydaylearn  # noqa: PLC0415
+    return mydaylearn.view(memory, now)
 
 
 def today_view(memory: Memory, now: datetime | None = None) -> dict:
@@ -1519,7 +1535,11 @@ def today_view(memory: Memory, now: datetime | None = None) -> dict:
                 needs.append(f"{g['group']}: {m['from']} — {m['subject'][:80]}"
                              + (" (asks you to reply)" if m["reply"] else " (urgent)"))
     hello = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening"
-    return {"day": today.isoformat(), "hello": hello, "weather": weather,
+    try:
+        learn = mydaylearn_view(memory, now)
+    except Exception:  # noqa: BLE001
+        learn = {"asks": [], "learned": [], "review": None}
+    return {"learn": learn, "day": today.isoformat(), "hello": hello, "weather": weather,
             "trip_today": {"key": t_now["key"], "title": t_now["title"],
                            "today": next((d for d in itinerary(t_now) if d["day"] == today.isoformat()), None)}
             if t_now else None,
@@ -1661,6 +1681,11 @@ async def round_(memory: Memory, today: date | None = None, advise_fn=None) -> l
     today = today or local_now().date()
     told = await scan(memory)
     purge(memory, today)
+    try:
+        from . import mydaylearn  # noqa: PLC0415
+        mydaylearn.purge(memory, today)
+    except Exception:  # noqa: BLE001
+        log.debug("myday: feedback purge failed", exc_info=True)
     for t in trips(memory, today):
         if t["status"] == "past" or (date.fromisoformat(t["start"]) - today).days > ADVICE_DAYS:
             continue
@@ -1701,12 +1726,17 @@ TOOL = {
     "Finance, Home, Kids & school, Travel, Health; done (key) clears one. pin (who) / unpin (who): always show this "
     "person's or sender's email (\"always show Suvro's email\", \"1800WHK Updates\"). home (who = an airport or city, "
     "empty to work it out again): where the owner lives, so trips start and end there (\"my home airport is EWR\"). "
+    "feedback (text = the owner's own words about MyDay: \"the Optum one isn't travel\", \"Chase payment emails "
+    "aren't urgent\", \"Neha is family\"): Buddy finds the items and suggests corrections and rules; each waits "
+    "for the owner's yes. asks: the questions waiting (id, said). answer (id, yes): the owner's yes or no to one, "
+    "only after they said it. learned: the rules in use; undo_rule (id). "
     "A private appointment stays private: never "
     "guess what it is. Buddy never books or pays.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["today", "week", "month", "trips", "trip", "advise", "plan", "done",
                                               "refresh", "forwards", "approve", "reject", "email", "pin", "unpin",
-                                              "home"]},
+                                              "home", "feedback", "asks", "answer", "learned", "undo_rule"]},
+        "text": {"type": "string"}, "id": {"type": "integer"}, "yes": {"type": "boolean"},
         "trip": {"type": "string"}, "month": {"type": "string"}, "scope": {"type": "string",
                                                                           "enum": ["day", "tomorrow", "week"]},
         "key": {"type": "string"}, "undone": {"type": "boolean"}, "who": {"type": "string"}},
@@ -1767,6 +1797,20 @@ async def run_tool(memory: Memory, args: dict) -> str:
         return dump({"waiting": held(memory)})
     if a == "home":
         return set_home(memory, str(args.get("who") or ""))
+    if a in ("feedback", "asks", "answer", "learned", "undo_rule"):
+        from . import mydaylearn  # noqa: PLC0415
+        if a == "feedback":
+            got = await mydaylearn.review(memory, str(args.get("text") or ""), source="chat")
+        elif a == "answer":
+            got = mydaylearn.answer(memory, int(args.get("id") or 0), bool(args.get("yes")))
+        elif a == "undo_rule":
+            got = mydaylearn.undo(memory, int(args.get("id") or 0))
+        else:
+            got = {"asks": mydaylearn.asked(memory)} if a == "asks" else {"learned": mydaylearn.learned(memory)}
+        for q in (got.get("asks") or []) + (got.get("learned") or []) + ([got["ask"]] if got.get("ask") else []):
+            if HEALTH_WORDS.search(q["said"]):  # the Privacy Gateway: the conversation goes to Claude
+                q["said"] = "A question about a private item: answer it in MyDay."
+        return dump(got)
     if a in ("approve", "reject"):
         said = approve(memory, str(args.get("who") or ""), a == "approve")
         if a == "approve":

@@ -12,11 +12,15 @@ flowchart LR
     end
     subgraph Modules["Modules"]
         myday_py["myday.py<br/>Buddy as the owner's personal manager and assistant"]
+        mydaylearn_py["mydaylearn.py<br/>MyDay learns from the owner's feedback, and asks before each rule"]
     end
     you --> t_my_day
     t_my_day --> myday_py
-    db[("Your database<br/>myday_done, trip_advice, trip_items, trip_reads")]
+    myday_py --> mydaylearn_py
+    mydaylearn_py --> myday_py
+    db[("Your database<br/>myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads")]
     myday_py --> db
+    mydaylearn_py --> db
     o_0["Claude"]
     myday_py -. uses .-> o_0
     o_1["Email, messages and apps"]
@@ -37,7 +41,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 
 | Tool | What it is for | Actions | Module |
 |---|---|---|---|
-| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin, home | myday.py |
+| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin, home, feedback, asks, answer, learned, undo_rule | myday.py |
 
 ## Technical design, module by module
 
@@ -78,7 +82,36 @@ The assistant  priorities for the day (overdue first, then what has a time, then
 ```
 
 - Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
-- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, mydaylearn.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+
+### mydaylearn.py
+
+```text
+MyDay learns from the owner's feedback, and asks before each rule.
+
+Feedback comes three ways: a button on each item in MyDay (Done, Hide, Not part of a trip, Not urgent, a different
+group), a short review at the end of the day ("Anything wrong or missing today?"), and chat ("that Optum thing
+isn't travel"). The item the owner touched changes at once. When the correction could apply to more than that one
+item, Buddy words a rule and asks first: "Treat emails from americanexpress.com that say 'we've received your
+payment' as not urgent?" Only a yes makes it a rule; a no is remembered, so the same rule isn't asked again.
+Rules show in MyDay ("What Buddy learned"), each with how many days it was used, and Undo.
+
+Rules
+  mail_calm   sender + words: never urgent, never "needs you"
+  mail_hide   sender + words: left out of MyDay
+  mail_group  a sender: always in this group (Family, Work, Finance...)
+  not_trip    a word: bookings with it are never part of a trip
+  hide        kind + words: an item like this never shows in MyDay
+
+The review and chat text is read by code first: the items it names (by their words) and what to do with them.
+Each thing it finds is a suggestion that waits for the owner's yes too ("Take 'Optum' out of your trips?"). When
+code can't place it and the text has nothing about health, Claude reads it with the day's items (health ones only
+as "a private appointment") and suggests the corrections, each still waiting for a yes. Text about health is read
+by code only (the Privacy Gateway). Everything stays on the owner's server; feedback is kept a year.
+```
+
+- Tables: `myday_feedback`, `myday_marks`, `myday_rules`
+- Uses: agent.py, config.py, memory.py, myday.py, tools.py, usage.py
 
 ## How it connects
 

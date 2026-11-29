@@ -78,11 +78,30 @@ bookings, what's still to do, the packing left, the advisory. Each morning of th
 plan, tonight's stay, the guide's picks for the day or the city, a safety tip and the emergency number, today's
 to-dos. About two hours before each booked thing: where to be.
 
+## Your feedback, and what Buddy learns from it
+Every item has a tick (done) and **⋯**: Hide, Not part of a trip (bookings), and for email Not urgent, Hide, Move
+to another group, Always show this sender. A trip's bookings have **Not part of this trip**. The item changes at
+once. When the correction could apply to more than that one item, Buddy words a rule and **asks first**: "Treat
+emails from chase.com that say 'your autopay amount changed' as not urgent from now on?", "Never add bookings
+with 'optum' to your trips?", "Always put email from neha.s@gmail.com in Family?", "Hide things like 'cloudflare
+bill' from MyDay from now on?". Only a yes makes it a rule; a no is remembered, so it isn't asked again.
+**What Buddy learned from you** (at the end of Today) lists each rule with the days it was used, and Undo.
+
+From 6 pm, Today asks **How did MyDay do today?** Answer in your own words ("the Optum one isn't travel", "Chase
+payment emails aren't urgent", "my home airport is EWR"), or tap All good. The same works in chat. Buddy's code
+finds the items you name and what you want done; each one waits for your yes (and may lead to a rule, asked in
+turn). When code can't place it and you wrote nothing about health, Claude reads it with the day's items (health
+items only as "a private appointment") and suggests the corrections, still each waiting for your yes. Anything
+about health is read by code only. Your words, corrections and rules stay on your server; feedback is kept a
+year.
+
 ## In conversation
 "What's my day", "plan my week", "how does my month look", "what needs my attention", "any urgent email",
 "plan our Egypt trip", "what should we do in Cairo on the free day", "is Cairo safe at night", "always show
 Suvro's email" -> the my_day tool. API: `GET /api/myday?view=today|week|month|trips|trip|email`,
-`POST /api/myday` (done, advise, plan, refresh, approve, reject, pin, unpin).
+`POST /api/myday` (done, advise, plan, refresh, approve, reject, pin, unpin, home, correct, put_back, answer,
+undo_rule, review); `GET /api/myday?view=learn`. In chat: "that Optum thing isn't travel" (feedback), "what
+have you learned" (learned), "undo that rule".
 
 ## Privacy
 Health stays private from every AI model (the Privacy Gateway): in a plan Claude writes, a medical appointment is
