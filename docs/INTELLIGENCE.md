@@ -464,6 +464,18 @@ building and testing models, not a set of buy rules, so it yields ideas for the 
 from; the same holds for the pairs-trading, Kalman-filter and neural-network notebooks, which the lab's
 rule form cannot express.
 
+**From the research library.** The research library's finance collection (most-cited open-access research,
+testable strategies first: time-series momentum, the low-volatility anomaly, short-term reversal, the 52-week
+high, sector rotation, trend following, then asset pricing and behavioural finance) feeds the research queue:
+each night up to three of its papers that read like a testable strategy, not retracted, with full text and the
+most citations first. **Make a strategy** on any finance paper's page in the Research library sends it now:
+Buddy reads it, tests it on past prices, and tells you in the app how it went. Papers in the queue, from here,
+arXiv or GitHub, are read into rules by **Claude** (your choice; a second reading by the model set for another
+job checks the rule matches the paper). A rule that passes its replay waits for your yes in Intelligence →
+Strategies before it paper-trades; one that fails is removed with the reason. A paper that needs figures Buddy
+doesn't measure from daily prices (earnings estimates, options, intraday prices) gives no rule, and says so.
+Pretend money only: no real order is ever placed.
+
 **A page you point to.** In "Add a strategy from a document" you can give one page's address. Buddy fetches
 that page once, at your request (https and public addresses only, every redirect checked), strips menus
 and scripts, and reads the rest into a proposed rule that carries the link. Nothing is crawled or followed,

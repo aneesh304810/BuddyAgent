@@ -60,8 +60,10 @@ COLLECTIONS: dict[str, dict] = {
                   "searches": ["dietary patterns cardiometabolic", "protein intake older adults", "time-restricted eating",
                                "ultra-processed food", "glycemic control diet", "dietary fiber"]},
     "finance": {"title": "Finance and investing", "target": 100, "source": "openalex", "since": "2000-01-01",
-                "min_cited": 50, "searches": ["asset pricing factors", "portfolio diversification", "momentum returns",
-                                              "behavioral finance investors", "mutual fund performance fees"]},
+                "min_cited": 50,  # testable strategies first: they feed the strategy lab (to_lab)
+                "searches": ["time series momentum", "low volatility anomaly", "short-term reversal",
+                             "52-week high momentum", "sector rotation", "trend following", "asset pricing factors",
+                             "momentum returns", "portfolio diversification", "behavioral finance investors"]},
     "psychology": {"title": "Psychology and neuroscience", "target": 75, "source": "europepmc", "since": "2015-01-01",
                    "searches": ["cognitive behavioral therapy", "sleep and cognition", "mindfulness intervention",
                                 "habit formation", "stress resilience"]},
@@ -115,7 +117,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS research_fts USING fts5(text, content='');
 CREATE TABLE IF NOT EXISTS research_vectors (passage_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS research_summaries (key TEXT PRIMARY KEY, summary TEXT NOT NULL, model TEXT NOT NULL,
     made TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS research_lab (key TEXT PRIMARY KEY, sent TEXT NOT NULL, why TEXT NOT NULL DEFAULT '');
 """
+LAB_PER_NIGHT = 3  # finance papers handed to the strategy lab a night (it reads three a day)
 _index: dict = {}
 _version = [0]
 _lock = threading.Lock()
@@ -756,9 +760,76 @@ def paper(memory: Memory, key: str) -> dict:
     out["collections"] = [COLLECTIONS[r["collection"]]["title"] for r in memory.db.execute(
         "SELECT collection FROM research_collections WHERE key = ?", (key,)) if r["collection"] in COLLECTIONS]
     out["passages"] = memory.db.execute("SELECT COUNT(*) FROM research_passages WHERE key = ?", (key,)).fetchone()[0]
+    out["finance"] = bool(memory.db.execute("SELECT 1 FROM research_collections WHERE key = ? AND collection = 'finance'",
+                                            (key,)).fetchone())
+    sent = memory.db.execute("SELECT sent FROM research_lab WHERE key = ?", (key,)).fetchone()
+    out["in_lab"] = sent["sent"] if sent else ""
     s = memory.db.execute("SELECT summary, model, made FROM research_summaries WHERE key = ?", (key,)).fetchone()
     out["summary"] = {**json.loads(s["summary"]), "model": s["model"], "made": s["made"]} if s else None
     return out
+
+
+# --- the strategy lab: finance papers read into rules, replayed, then paper-traded after the owner's yes ---------
+def text_for(memory: Memory, url: str) -> str:
+    """A kept paper's text for the strategy lab: title, abstract and full text (when kept), by its link."""
+    _ready(memory)
+    row = memory.db.execute("SELECT key, title, abstract FROM papers WHERE url = ?", (url,)).fetchone()
+    if row is None:
+        return ""
+    out, size = [row["title"], row["abstract"]], 0
+    for r in memory.db.execute("SELECT page, section, text FROM research_passages WHERE key = ? AND section != 'Abstract' "
+                               "ORDER BY n", (row["key"],)):
+        line = f"[{'page ' + str(r['page']) if r['page'] else r['section']}] {r['text']}"
+        if size + len(line) > 60_000:
+            break
+        out.append(line)
+        size += len(line)
+    return "\n\n".join(x for x in out if x)
+
+
+def send_to_lab(memory: Memory, key: str, why: str = "sent by you") -> dict:
+    """Queue one paper for the strategy lab (researchdesk.research_queue). Returns {"queued", "item_id", "title"}."""
+    from . import researchdesk  # noqa: PLC0415
+    _ready(memory)
+    p = memory.db.execute("SELECT p.key, p.title, p.url, p.abstract, m.license, m.retracted FROM papers p LEFT JOIN "
+                          "research_meta m ON m.key = p.key WHERE p.key = ?", (key,)).fetchone()
+    if p is None:
+        raise ToolError("That paper isn't in the library.")
+    if p["retracted"]:
+        raise ToolError("That paper was retracted: it isn't made into a strategy.")
+    if not str(p["url"] or "").startswith("https://"):
+        raise ToolError("That paper has no link to keep it by.")
+    researchdesk._ready(memory)
+    queued = researchdesk._keep(memory, "Research library", p["title"], p["url"], local_now().date().isoformat(),
+                                p["abstract"] or "", p["license"] or "")
+    memory.db.execute("INSERT OR IGNORE INTO research_lab (key, sent, why) VALUES (?, ?, ?)", (key, _now(), why[:80]))
+    memory.db.commit()
+    got = researchdesk._run(memory, "SELECT id, status FROM research_queue WHERE url = ?", (p["url"],))
+    return {"queued": queued, "item_id": got[0]["id"] if got else None, "status": got[0]["status"] if got else "",
+            "title": p["title"]}
+
+
+def to_lab(memory: Memory, limit: int = LAB_PER_NIGHT) -> int:
+    """Each night: the finance papers that read like a testable strategy, not sent before, most cited and with
+    full text first, queued for the strategy lab. Returns how many."""
+    from .researchdesk import LOOKS_TESTABLE  # noqa: PLC0415
+    _ready(memory)
+    rows = memory.db.execute(
+        "SELECT p.key, p.title, p.abstract FROM research_collections c JOIN papers p ON p.key = c.key JOIN research_meta m "
+        "ON m.key = c.key WHERE c.collection = 'finance' AND m.retracted = 0 AND c.key NOT IN (SELECT key FROM "
+        "research_lab) ORDER BY (m.full_text IN ('xml', 'pdf')) DESC, m.cited DESC LIMIT 200").fetchall()
+    sent = 0
+    for r in rows:
+        if sent >= limit:
+            break
+        if not LOOKS_TESTABLE.search(f"{r['title']} {r['abstract']}"):
+            continue
+        try:
+            if send_to_lab(memory, r["key"], "the finance collection")["queued"]:
+                sent += 1
+        except ToolError:
+            continue
+    return sent
 
 
 def due(memory: Memory, now: datetime | None = None) -> bool:
@@ -773,7 +844,12 @@ def nightly(memory: Memory, fetch=None, embed=None) -> dict:
     full = fetch_full_text(memory, fetch=fetch)
     indexed = index(memory, embed)
     retracted = check_retractions(memory, fetch) if local_now().weekday() == 6 else []
-    return {"added": added, "full_text": full, "indexed": indexed, "retracted": retracted}
+    try:
+        lab = to_lab(memory)
+    except Exception:  # noqa: BLE001 - the lab's queue is another store: the library's night still counts
+        log.exception("research library: handing papers to the strategy lab failed")
+        lab = 0
+    return {"added": added, "full_text": full, "indexed": indexed, "retracted": retracted, "to_lab": lab}
 
 
 def set_paused(memory: Memory, paused: bool) -> None:

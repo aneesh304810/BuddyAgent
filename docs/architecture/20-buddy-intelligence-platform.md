@@ -303,14 +303,17 @@ rule that is failing live. The owner still decides what trades.
            Only rules the owner added can be paused this way; the six built-in ones are reported instead.
   Tell     one message: what was read, what passed, what was paused.
 
-What it never does: approve a rule, or start one trading. Reading uses the free model unless the owner chose
-another; a strategy document is public text, so the Privacy Gateway lets it go to any model.
+What it never does: approve a rule, or start one trading. Papers are read into rules by Claude (the owner's
+choice); the second reading uses the model set for another job. A strategy paper is public text.
+Papers come from the research queue: arXiv's quantitative finance (weekly), public GitHub files the owner points
+to, and the research library's finance collection (three a night, and any paper the owner sends with "Make a
+strategy").
 ```
 
-- Uses: memory.py, researchdesk.py, stratlab.py, stratrepo.py, stratrules.py, tools.py
+- Uses: benefits.py, maestro.py, memory.py, researchdesk.py, stratlab.py, stratrepo.py, stratrules.py, tools.py
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Investing: signals, research and practice; Learning: the English and investing tutors; Memory; Shopping and deals; The price book, pattern learning and trained models
+- Relies on: Buddy Connect; Claude: the brain; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Investing: signals, research and practice; Learning: the English and investing tutors; Memory; Money; Shopping and deals; The price book, pattern learning and trained models
 - Relied on by: Claude: the brain; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Investing: signals, research and practice; News, trends and research; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; The server and the app; Travel and getting around
 

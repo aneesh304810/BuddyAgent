@@ -2,6 +2,7 @@
 owner, a rule failing live is paused, and each new rule gets a second reading."""
 
 import asyncio
+import json
 from datetime import date
 
 import pytest
@@ -136,3 +137,38 @@ def test_a_proposed_rule_can_be_tested_without_being_switched_on(memory):
     assert stratlab.rules_in_use(memory, proposed=True)["u_momentum_a"]["name"] == "Momentum A"
     stratrules.decide(memory, "u_momentum_a", "pause")
     assert "u_momentum_a" not in stratlab.rules_in_use(memory, proposed=True)   # paused is not proposed
+
+
+def test_research_library_finance_papers_feed_the_lab_and_claude_reads_them(memory, monkeypatch):
+    from buddy import maestro, researchlib
+    researchlib._ready(memory)
+    for i, (title, abstract) in enumerate((("Momentum A: time series momentum", "A momentum trading strategy, backtest."),
+                                           ("A history of central banking", "Monetary institutions over three centuries."),
+                                           ("Retracted reversal study", "Short-term reversal returns."))):
+        key = researchlib._keep(memory, "finance", title=title, url=f"https://journal.example/{i}", abstract=abstract,
+                                venue="J Finance", doi=f"10.9/{i}", kind="article", reviewed="journal", cited=500 - i,
+                                retracted=i == 2)
+        researchlib._add_passage(memory, key, 1, 3, "", "Buy the six-month winners and hold for a month. " * 20)
+    memory.db.commit()
+    assert researchlib.to_lab(memory) == 1  # testable, not retracted; the history paper isn't a strategy
+    assert researchlib.to_lab(memory) == 0  # each paper once
+    item = researchdesk.queue(memory, "new")[0]
+    assert item["source"] == "Research library" and item["url"] == "https://journal.example/0"
+    text = researchlib.text_for(memory, item["url"])
+    assert "[page 3] Buy the six-month winners" in text
+    prompts = []
+
+    async def claude(m, choice, prompt, system, fetch=None, env=None):
+        assert choice == "claude:chat"  # the owner chose Claude to read papers into rules
+        prompts.append(prompt)
+        return {"text": json.dumps(RULES["Momentum A"]), "usd": 0.01, "in": 100, "out": 50, "seconds": 1}
+    monkeypatch.setattr(maestro, "ask_with", claude)
+
+    async def critic(m, p):
+        return {"matches": True, "says": "fits"}
+    got = asyncio.run(stratauto.daily(memory, None, reader, fetch, replay=fake_replay, critic=critic, items=[item]))
+    assert got["rules"] == ["Momentum A"] and got["passed"] and "six-month winners" in prompts[0]
+    assert stratrules.one(memory, "u_momentum_a")["status"] == "proposed"  # waits for the owner's yes
+    with pytest.raises(Exception):
+        researchlib.send_to_lab(memory, next(r["key"] for r in memory.db.execute(
+            "SELECT key FROM papers WHERE title LIKE 'Retracted%'")))

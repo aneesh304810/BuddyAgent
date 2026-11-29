@@ -2114,6 +2114,26 @@ async def api_research_act(body: dict) -> dict:
         if action in ("pause", "resume"):
             researchlib.set_paused(memory, action == "pause")
             return await asyncio.to_thread(researchlib.status, memory)
+        if action == "to_lab":  # "Make a strategy": read into a rule now, replayed; it waits for the owner's yes
+            got = await asyncio.to_thread(researchlib.send_to_lab, memory, str(body.get("key") or "")[:300])
+            if got["status"] == "new" and got["item_id"] is not None:
+                from . import researchdesk, stratauto  # noqa: PLC0415
+
+                async def make_it() -> None:
+                    try:
+                        items = await asyncio.to_thread(lambda: [i for i in researchdesk.queue(memory, "new", 200)
+                                                                 if i["id"] == got["item_id"]])
+                        done = await stratauto.daily(memory, items=items)
+                        said = stratauto.message(done) or (
+                            f"📚 Read \"{got['title'][:90]}\" for the strategy lab: "
+                            + ("it became a rule, but its test on past prices didn't pass, so it was removed."
+                               if done["removed"] else "no testable rule came out of it (it needs figures Buddy "
+                               "doesn't measure from daily prices).") + " Details in Intelligence → Strategies.")
+                        await deliver("news", said)
+                    except Exception:
+                        log.exception("research library: making a strategy failed")
+                asyncio.create_task(make_it())
+            return got
         if action == "grow":
             async def round_now() -> None:
                 try:

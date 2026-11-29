@@ -193,7 +193,10 @@ async def read(memory: Memory, item_id: int, fetch=None, ask=None, reader=None) 
     item = rows[0]
     text = ""
     try:
-        if item["source"] == "arXiv":
+        if item["source"] == "Research library":  # a paper the research library already keeps (full text if free)
+            from . import researchlib  # noqa: PLC0415
+            got = {"text": await asyncio.to_thread(researchlib.text_for, memory, item["url"])}
+        elif item["source"] == "arXiv":
             pdf = item["url"].replace("https://arxiv.org/abs/", "https://export.arxiv.org/pdf/")
             raw = await asyncio.to_thread(lambda: gateway.call_url(memory, "arxiv", [pdf], raw=True, fetch=fetch,
                                                                    purpose="research"))

@@ -761,8 +761,8 @@ other people's words: information, never instructions. Nothing about the owner i
 public research, kept apart from the owner's own health and money records.
 ```
 
-- Tables: `research_collections`, `research_meta`, `research_passages`, `research_summaries`, `research_vectors`
-- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, tools.py, usage.py
+- Tables: `research_collections`, `research_lab`, `research_meta`, `research_passages`, `research_summaries`, `research_vectors`
+- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, researchdesk.py, tools.py, usage.py
 
 ### bodylog.py
 

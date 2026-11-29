@@ -146,8 +146,19 @@ function renderPaper() {
      ${safeUrl(p.url) ? `<p style="margin:6px 0"><a href="${esc(p.url)}" target="_blank" rel="noopener">Open the original</a></p>` : ""}
      <p class="muted" style="margin:4px 0">${esc(p.full_text_note || (p.full_text ? "" : "Full text not looked for yet"))}${p.license ? ` · licence: ${esc(p.license)}` : ""}</p>
      ${p.abstract ? `<details open><summary class="why" style="cursor:pointer">Abstract</summary><p class="why" style="color:var(--text)">${esc(p.abstract)}</p></details>` : ""}`)
-    + card("Summary", summary);
+    + card("Summary", summary)
+    + (p.finance && !p.retracted ? card("Trading strategy", p.in_lab
+      ? `<p class="muted" style="margin:0">Sent to the strategy lab ${esc(p.in_lab.slice(0, 10))}. Claude reads it into a rule, it's replayed over past prices, and if it passes it waits for your yes in Intelligence → Strategies before paper trading.</p>`
+      : `<button class="btn solid" id="to-lab">Make a strategy</button><p class="muted" style="margin:6px 0 0">Claude reads the paper into a trading rule, it's tested on past prices, and if it passes it waits for your yes before paper trading (pretend money; no real order is ever placed).</p>`) : "");
   $("back").onclick = () => { open = null; render(); };
+  if ($("to-lab")) $("to-lab").onclick = async () => {
+    try {
+      await api("/api/research", { action: "to_lab", key: p.key });
+      p.in_lab = new Date().toISOString();
+      notice("Sent to the strategy lab: Buddy tells you in the app when it's read and tested.");
+      render();
+    } catch (e) { notice(e.message); }
+  };
   if ($("summarise")) $("summarise").onclick = async () => {
     sumBusy = true; render();
     try { p.summary = await api("/api/research", { action: "summarise", key: p.key }); } catch (e) { notice(e.message); }

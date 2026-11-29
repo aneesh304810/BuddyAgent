@@ -12,8 +12,11 @@ rule that is failing live. The owner still decides what trades.
            Only rules the owner added can be paused this way; the six built-in ones are reported instead.
   Tell     one message: what was read, what passed, what was paused.
 
-What it never does: approve a rule, or start one trading. Reading uses the free model unless the owner chose
-another; a strategy document is public text, so the Privacy Gateway lets it go to any model.
+What it never does: approve a rule, or start one trading. Papers are read into rules by Claude (the owner's
+choice); the second reading uses the model set for another job. A strategy paper is public text.
+Papers come from the research queue: arXiv's quantitative finance (weekly), public GitHub files the owner points
+to, and the research library's finance collection (three a night, and any paper the owner sends with "Make a
+strategy").
 """
 
 import asyncio
@@ -49,16 +52,32 @@ def retire(memory: Memory) -> dict:
     return {"paused": paused, "failing_built_in": built_in}
 
 
-async def daily(memory: Memory, ask=None, reader=None, fetch=None, data=None, critic=None, replay=None) -> dict:
-    """One day's pass. Returns what happened, also kept for the page (LAST_KEY)."""
+async def claude_reads(memory: Memory, prompt: str):
+    """The owner's choice: Claude reads a strategy paper into a rule. The answer's JSON, or None."""
+    from . import maestro  # noqa: PLC0415
+    from .benefits import last_json  # noqa: PLC0415
+    try:
+        got = await maestro.ask_with(memory, "claude:chat", prompt, maestro.SYSTEM)
+    except Exception as e:  # noqa: BLE001 - no rule this time; the paper stays in the queue's history
+        log.info("strategy auto: Claude couldn't read a paper (%s)", type(e).__name__)
+        return None
+    maestro._spent(memory, "extract", got["usd"], got["in"], got["out"])
+    return last_json(got["text"])
+
+
+async def daily(memory: Memory, ask=None, reader=None, fetch=None, data=None, critic=None, replay=None,
+                items=None) -> dict:
+    """One day's pass (or, with items, just those queued papers: "Make a strategy"). Returns what happened, also
+    kept for the page (LAST_KEY)."""
     from . import researchdesk, stratlab, stratrepo, stratrules  # noqa: PLC0415
+    reading = ask if ask is not None else claude_reads
     out = {"day": local_now().date().isoformat(), "read": 0, "no_rule": 0, "rules": [], "passed": [], "kept_untested": [],
            "removed": [], "paused": [], "failing_built_in": []}
     new: dict[str, dict] = {}
-    for item in researchdesk.queue(memory, "new", limit=READ_A_DAY):
+    for item in items if items is not None else researchdesk.queue(memory, "new", limit=READ_A_DAY):
         out["read"] += 1
         try:
-            rule = await researchdesk.read(memory, item["id"], fetch, ask, reader)
+            rule = await researchdesk.read(memory, item["id"], fetch, reading, reader)
         except ToolError as e:
             out["no_rule"] += 1
             log.info("strategy auto: %r gave no rule (%s)", item["title"][:60], str(e)[:80])

@@ -438,7 +438,7 @@ or download, not a program. Download those yourself and upload them in the Tradi
 
 - Tables: `research_queue`
 - Outside services: arXiv (papers), GitHub (trending projects)
-- Uses: docread.py, gateway.py, memory.py, paperlib.py, pricebook.py, stratrules.py, tools.py
+- Uses: docread.py, gateway.py, memory.py, paperlib.py, pricebook.py, researchlib.py, stratrules.py, tools.py
 
 ### benchmarks.py
 

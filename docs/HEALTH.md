@@ -331,7 +331,8 @@ sub-tabs under them, and the page remembers where you were.
     paper's **Summarise it** has Claude read it once (findings with where each is, design, sample, limitations,
     funding and conflicts) and keeps the summary. In conversation, "what does research say about..." uses the same
     passages. Your question goes to Claude: leave your own health numbers out of it. Population research describes
-    groups, not you: it isn't advice.
+    groups, not you: it isn't advice. The **finance** collection also feeds the strategy lab (INTELLIGENCE.md):
+    up to three testable papers a night, and **Make a strategy** on a finance paper's page.
 - **Learn → Supplements:** look up a product in the NIH Office of Dietary Supplements' Label Database (no key):
   products sold now first, then ones no longer sold. Open a label to see each ingredient per serving, its share of
   the daily value, and, for the nutrients with an adult upper limit (vitamin D, C, E and B6, niacin, calcium,
