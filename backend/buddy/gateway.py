@@ -382,6 +382,31 @@ CATALOG: dict[str, dict] = {
                       "cost": 0.035, "per_minute": 30, "privacy": "public", "no_backup": True,
                       "used_for": "restaurants near you: ratings, prices, hours, phone, whether they take bookings",
                       "health": {"custom": "dining.check"}, "moved": True},
+    # Trips (placereviews.py): reviews of the places on a trip and travel times, each through its official API.
+    # Only public place names, cities and the places' own locations go out; the stay's location, rounded to about
+    # 100 m, goes to Google's Routes API for the time it takes to get somewhere (never the phone's position).
+    "tripadvisor": {"group": "Food & dining", "title": "Tripadvisor (reviews)",
+                    "hosts": ["https://api.content.tripadvisor.com"],
+                    "auth": {"type": "param", "secret": "BUDDY_TRIPADVISOR_KEY"}, "cost": 0.0, "per_minute": 30,
+                    "privacy": "public", "no_backup": True,
+                    "used_for": "on trips: restaurants' and sights' Tripadvisor rating, review count and ranking",
+                    "terms": "Tripadvisor's Content API terms: shown with Tripadvisor's name and a link; kept a day.",
+                    "setup_command": "sudo bash /opt/buddy/deploy/set.sh BUDDY_TRIPADVISOR_KEY",
+                    "health": {"custom": "placereviews.check_tripadvisor"}, "moved": True},
+    "yelp": {"group": "Food & dining", "title": "Yelp (reviews)", "hosts": ["https://api.yelp.com"],
+             "auth": {"type": "header", "header": "Authorization", "prefix": "Bearer ", "secret": "BUDDY_YELP_KEY"},
+             "cost": 0.0, "per_minute": 30, "privacy": "public", "no_backup": True,
+             "used_for": "on trips: restaurants' Yelp rating and review count (best in the US and Canada)",
+             "terms": "Yelp Fusion terms: shown with Yelp's name and a link; kept a day.",
+             "setup_command": "sudo bash /opt/buddy/deploy/set.sh BUDDY_YELP_KEY",
+             "health": {"custom": "placereviews.check_yelp"}, "moved": True},
+    "google_routes": {"group": "Travel & transit", "title": "Google Routes (travel times)",
+                      "hosts": ["https://routes.googleapis.com"],
+                      "auth": {"type": "header", "header": "X-Goog-Api-Key", "secret": "BUDDY_GOOGLE_PLACES_KEY"},
+                      "cost": 0.005, "per_minute": 30, "privacy": "personal", "no_backup": True,
+                      "used_for": "on trips: how long it takes from where you stay to each sight, with traffic, for "
+                                  "the time to leave (the same Google key as Places, with the Routes API enabled)",
+                      "health": {"custom": "placereviews.check_routes"}, "moved": True},
     # Entertainment (events.py): Ticketmaster's Discovery API finds concerts, sports and shows with their ticket
     # pages; only the search words and a city go out. Movies (AMC, Regal, Fandango) have no public API: links only.
     "ticketmaster": {"group": "Entertainment", "title": "Ticketmaster (events)",

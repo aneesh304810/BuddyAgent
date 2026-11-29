@@ -113,6 +113,6 @@ flowchart LR
 | [Fixing and explaining itself](22-fixing-and-explaining-itself.md) | Reads its own code and these docs, draws its own architecture, checks its own server, and fixes itself on a branch you review | 10 |
 | [Insights and costs](23-insights-and-costs.md) | What Buddy spends and how well it does, model by model and service by service, and what makes it feel slow; and the modules: which parts are switched on for this server, and the meter that counts what each one is used for | 5 |
 | [The server and the app](24-the-server-and-the-app.md) | The one server the phone talks to: the chat connection, the app's pages and their data, and the door where a pair of smart glasses joins Buddy's brain | 2 |
-| [MyDay: your personal assistant](25-myday.md) | Everything due by day, week and month from every part of Buddy, a plan for the day, email that needs you grouped (family, work, finance...), and each trip as a whole plan from your booking emails (forwards and PDF tickets too): itinerary, to-dos, travel agent, guide, safety and security, packing | 6 |
+| [MyDay: your personal assistant](25-myday.md) | Everything due by day, week and month from every part of Buddy, a plan for the day, email that needs you grouped (family, work, finance...), and each trip as a whole plan from your booking emails (forwards and PDF tickets too): itinerary, to-dos, travel agent, guide, safety and security, packing | 7 |
 
-25 features, 225 server modules. The app (Kotlin) and the deploy scripts are documented by `python -m buddy.codedocs`.
+25 features, 226 server modules. The app (Kotlin) and the deploy scripts are documented by `python -m buddy.codedocs`.

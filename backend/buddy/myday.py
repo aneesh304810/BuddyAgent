@@ -851,7 +851,9 @@ Give:
 - agent: what still needs booking or arranging, by when (transfers from airports, nights with no stay, internal \
 travel, tickets that sell out, visas and entry forms), each with why.
 - guide: for the free time and around each stay, the best things to see, eat and do, by day and city, fitted to \
-their taste, with the place's own or official link, and its latitude and longitude when you know them.
+their taste, with the place's own or official link, and its latitude and longitude when you know them; for a \
+sight, the best time to arrive from reviews and the place's own page (opening time, before the crowds or the heat) \
+as best_time HH:MM with why_time, and how long a visit takes (visit_min).
 - safety: the advisory level and what it says, emergency numbers, the embassy (name, phone, address), common \
 scams to avoid, areas or times to avoid, transport safety, health precautions (public advice, nothing about them), \
 and how to stay safe at each place on the itinerary.
@@ -873,7 +875,8 @@ currency (say no to "pay in dollars?"); how much cash to carry and where cards a
 End with one line of JSON, exactly this shape:
 {{"weather": "...", "agent": [{{"title": "...", "why": "...", "by": "YYYY-MM-DD", "link": "https://..."}}], \
 "guide": [{{"day": "YYYY-MM-DD or ''", "city": "...", "title": "...", "why": "...", "kind": "see|eat|do|shop", \
-"link": "https://...", "lat": 0.0, "lng": 0.0}}], "transport": [{{"city": "...", "route": "...", "how": "...", \
+"link": "https://...", "lat": 0.0, "lng": 0.0, "best_time": "HH:MM", "why_time": "...", "visit_min": 120}}], \
+"transport": [{{"city": "...", "route": "...", "how": "...", \
 "price": "...", "rating": "...", "tip": "...", "link": "https://..."}}], "food": {{"dishes": [{{"name": "...", \
 "what": "..."}}], "places": [{{"city": "...", "name": "...", "area": "...", "price": "...", "rating": "...", \
 "why": "...", "link": "https://...", "lat": 0.0, "lng": 0.0}}], "tips": ["..."]}}, "money_plan": {{"currency": \
@@ -982,6 +985,21 @@ def _where(x: dict) -> dict:
         (lat, lng) != (0.0, 0.0) else {}
 
 
+def _timing(g: dict) -> dict:
+    """A sight's best time to arrive and how long a visit takes, when the advice gave them."""
+    out = {}
+    if re.fullmatch(r"\d{1,2}:\d{2}", str(g.get("best_time") or "")):
+        out["best_time"] = str(g["best_time"]).zfill(5)
+        out["why_time"] = str(g.get("why_time") or "")[:200]
+    try:
+        v = int(g.get("visit_min") or 0)
+        if 15 <= v <= 600:
+            out["visit_min"] = v
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
 def _clean_food(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     return {"dishes": [{"name": str(d.get("name"))[:80], "what": str(d.get("what") or "")[:240]}
@@ -1044,7 +1062,7 @@ def _clean_advice(raw: dict) -> dict:
                    "link": _https(a.get("link"))} for a in raw.get("agent") or [] if isinstance(a, dict) and a.get("title")][:12],
         "guide": [{"day": _day(g.get("day")), "city": str(g.get("city") or "")[:60], "title": str(g.get("title"))[:160],
                    "why": str(g.get("why") or "")[:300], "kind": g.get("kind") if g.get("kind") in ("see", "eat", "do", "shop")
-                   else "do", "link": _https(g.get("link")), **_where(g)} for g in raw.get("guide") or []
+                   else "do", "link": _https(g.get("link")), **_where(g), **_timing(g)} for g in raw.get("guide") or []
                   if isinstance(g, dict) and g.get("title")][:30],
         "safety": {"advisory": str(s.get("advisory") or "")[:400], "source": _https(s.get("source")),
                    "emergency": [{"what": str(e.get("what"))[:60], "number": str(e.get("number"))[:30]}
@@ -1105,6 +1123,12 @@ async def advise(memory: Memory, key: str, today: date | None = None, ask=None, 
     if not raw:
         raise ToolError("I couldn't put the trip's advice together just now; try again in a little while.")
     data = {**_clean_advice(raw), "made": today.isoformat(), "forecast": weather, "research": research}
+    try:  # each place's ratings from Google, Tripadvisor and Yelp (official APIs), and each day's times to leave
+        import asyncio  # noqa: PLC0415
+        from . import placereviews  # noqa: PLC0415
+        data = await asyncio.to_thread(placereviews.enrich, memory, t, data)
+    except Exception:  # noqa: BLE001 - the advice stands without them
+        log.info("myday: place reviews unavailable", exc_info=True)
     memory.db.execute("INSERT OR REPLACE INTO trip_advice (trip, hash, data, at) VALUES (?, ?, ?, ?)",
                       (t["key"], digest, json.dumps(data, ensure_ascii=False), _now()))
     memory.db.commit()
@@ -1829,6 +1853,8 @@ async def round_(memory: Memory, today: date | None = None, advise_fn=None) -> l
         daymeals.purge(memory, today)
         msgplans.purge(memory, today)
         settle_bills(memory, today)
+        from . import placereviews  # noqa: PLC0415  Tripadvisor and Yelp kept a day, Google 30 days (their terms)
+        placereviews.purge(memory)
     except Exception:  # noqa: BLE001
         log.debug("myday: feedback purge failed", exc_info=True)
     for t in trips(memory, today):

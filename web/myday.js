@@ -282,6 +282,21 @@ async function showTrips() {
   document.querySelectorAll("[data-reject]").forEach((b) => b.onclick = async () => { try { notice((await api("/api/myday", { action: "reject", who: b.dataset.reject })).said); show(); } catch (e) { notice(e.message); } });
 }
 
+// Ratings from each review source, each with its own name and link (the sources' terms). Only the places' IDs and
+// links are kept; a tap reads today's ratings live.
+const srcLinks = (links) => Object.entries(links || {}).map(([s, u]) => link(u, s)).join(" · ");
+const ratingsBtn = (ids) => ids && Object.keys(ids).length ? ` <button class="btn" data-ratings="${esc(JSON.stringify(ids))}">Ratings</button>` : "";
+const stars = (reviews) => (reviews || []).map((r) => `${link(r.url, r.source)} ${esc(r.rating)}★${r.count ? ` (${Number(r.count).toLocaleString()})` : ""}${r.rank ? ` · ${esc(r.rank)}` : ""}`).join(" · ");
+const PRICE = ["free", "$", "$$", "$$$", "$$$$"];
+function dayPlan(dp) {
+  if (!dp) return "";
+  const sights = dp.sights.map((s) => `<div class="slot"><span class="t">${esc(s.leave_by || s.arrive)}</span><span class="what">🚗 ${s.leave_by ? `Leave by ${esc(s.leave_by)} for` : "Be at"} <b>${esc(s.title)}</b>
+      <small>Arrive ${esc(s.arrive)}${s.at_opening ? " (when it opens)" : ""}${s.travel_min ? ` · ${s.travel_min} min from ${esc(s.from)}, ${esc(s.how)}` : ""}</small>
+      ${s.why_time ? `<small>⏰ ${esc(s.why_time)}</small>` : ""}<small>${srcLinks(s.links)}${ratingsBtn(s.ids)}</small></span></div>`).join("");
+  const eat = (label, list) => list.length ? `<p class="grp">${label}</p>` + list.map((r) => `<div class="slot"><span class="t">${r.cheap ? "$" : ""}</span><span class="what">🍽️ ${esc(r.name)}${r.metres != null ? ` <span class="muted">· ${r.metres} m</span>` : ""}<small>Well rated on ${esc((r.sources || []).join(", "))} · ${srcLinks(r.links)}${ratingsBtn(r.ids)}</small></span></div>`).join("") : "";
+  return sights + eat("Lunch near the sights (cheap, well reviewed)", dp.lunch || []) + eat(`Dinner near ${esc(dp.stay || "your stay")}`, dp.dinner || []);
+}
+
 async function showTrip(key) {
   const p = await api(`/api/myday?view=trip&trip=${encodeURIComponent(key)}`);
   const a = p.advice;
@@ -292,7 +307,9 @@ async function showTrip(key) {
   parts.push(card("Day by day", p.itinerary.map((d, n) => `<p class="day">Day ${n + 1} · ${esc(day(d.day))}${d.city ? ` · ${esc(d.city)}` : ""}</p>`
     + (d.entries.map((e) => `<div class="slot"><span class="t">${esc(e.time)}</span><span class="what">${esc(e.what)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}${e.confirmation ? `<small>Confirmation ${esc(e.confirmation)}</small>` : ""}</span></div>`).join("") || `<p class="muted">${d.free ? "Free day: see the guide's picks below." : "Nothing booked."}</p>`)
     + (d.night ? `<small class="muted">🛏️ ${esc(d.night)}</small>` : "") + (d.no_stay ? '<p class="pill bad">No place to stay booked for this night</p>' : "")
-    + (a ? (a.guide || []).filter((g) => g.day === d.day).map((g) => `<p class="note">⭐ ${link(g.link, g.title)} — ${esc(g.why)}</p>`).join("") : "")).join("")));
+    + (a ? (a.guide || []).filter((g) => g.day === d.day).map((g) => `<p class="note">⭐ ${link(g.link, g.title)} — ${esc(g.why)}${g.links && Object.keys(g.links).length ? `<br><small>${srcLinks(g.links)}${ratingsBtn(g.ids)}</small>` : ""}</p>`).join("") : "")
+    + (a ? dayPlan((a.days_plan || []).find((x) => x.day === d.day)) : "")).join(""),
+    a && (a.review_sources || []).length > 1 ? `Ratings from ${esc(a.review_sources.join(", "))}; times to leave from opening hours, the best time to be there and the travel time from your stay.` : ""));
   parts.push(card("To do", p.todo.map((c) => `<div class="check${c.done ? " done" : ""}"><input type="checkbox" data-done="${esc(c.key)}" ${c.done ? "checked" : ""} aria-label="Done"><span class="what">${esc(c.text)}<small>By ${esc(day(c.by))}${c.why ? ` · ${esc(c.why)}` : ""}</small></span></div>`).join("")));
   if (a) {
     if (a.agent.length) parts.push(card("Your travel agent: to arrange", a.agent.map((x) => `<div class="slot"><span class="t">${x.by ? esc(day(x.by)) : ""}</span><span class="what">${link(x.link, x.title)}<small>${esc(x.why)}</small></span></div>`).join(""), "Buddy never books or pays: these link to the official or the provider's own page."));
@@ -308,7 +325,7 @@ async function showTrip(key) {
       "From what travellers' reviews say; prices change, so check before you go."));
     const f = a.food || { dishes: [], places: [], tips: [] };
     if (f.dishes.length || f.places.length) parts.push(card("🍽️ Food adviser", (f.dishes.length ? `<p class="grp">Try</p><ul class="plain">${f.dishes.map((d) => `<li><b>${esc(d.name)}</b>: ${esc(d.what)}</li>`).join("")}</ul>` : "")
-      + (f.places.length ? `<p class="grp">Cheap and well reviewed</p>${f.places.map((p) => `<div class="slot"><span class="t">${esc(p.city)}</span><span class="what">${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}<small>${[p.rating, p.price].filter(Boolean).map(esc).join(" · ")}</small><small>${esc(p.why)}</small></span></div>`).join("")}` : "")
+      + (f.places.length ? `<p class="grp">Cheap and well reviewed</p>${f.places.map((p) => `<div class="slot"><span class="t">${esc(p.city)}</span><span class="what">${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}<small>${[p.rating, p.price].filter(Boolean).map(esc).join(" · ")}${p.links && Object.keys(p.links).length ? ` · ${srcLinks(p.links)}${ratingsBtn(p.ids)}` : ""}</small><small>${esc(p.why)}</small></span></div>`).join("")}` : "")
       + (f.tips.length ? `<p class="grp">Food and water</p><ul class="plain">${f.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""),
       "When you're near one of these at a mealtime, Buddy tells you."));
     const m = a.money_plan || {};
@@ -379,6 +396,11 @@ function wireCommon() {
     });
     const sel = acts.querySelector("select");
     if (sel) sel.onchange = async () => { if (!sel.value) return; try { await correct({ what: "group", value: sel.value, ...mailBody() }); show(); } catch (e) { notice(e.message); } };
+  });
+  document.querySelectorAll("[data-ratings]").forEach((b) => b.onclick = async () => {
+    b.disabled = true; b.textContent = "…";
+    try { const got = await api(`/api/myday?view=ratings&ids=${encodeURIComponent(b.dataset.ratings)}`); b.outerHTML = got.ratings.length ? `<span>${stars(got.ratings)}</span>` : '<span class="muted">No ratings found</span>'; }
+    catch (e) { notice(e.message); b.disabled = false; b.textContent = "Ratings"; }
   });
   document.querySelectorAll("[data-out]").forEach((b) => b.onclick = async () => {
     try { await correct({ what: "not_trip", key: b.dataset.out, title: b.dataset.outtitle, kind: "booking" }); show(); } catch (e) { notice(e.message); }

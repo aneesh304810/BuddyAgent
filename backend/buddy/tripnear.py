@@ -99,6 +99,37 @@ def sync(memory: Memory, trip: dict, advice: dict, geocode=None) -> int:
     return looked
 
 
+LEAVE_KEY = "tripnear:left"
+
+
+def leave_nudge(memory: Memory, now: datetime | None = None) -> str | None:
+    """"Leave by 7:20 for the Giza Pyramids": 15 minutes before the day plan's time to leave, once."""
+    from . import myday  # noqa: PLC0415
+    now = now or local_now()
+    trip = next((t for t in myday.trips(memory, now.date()) if t["status"] == "now"), None)
+    row = memory.db.execute("SELECT data FROM trip_advice WHERE trip = ?", (trip["key"],)).fetchone() if trip else None
+    if row is None:
+        return None
+    day = next((d for d in json.loads(row["data"]).get("days_plan") or [] if d["day"] == now.date().isoformat()), None)
+    try:
+        said = set(json.loads(memory.get(LEAVE_KEY) or "[]"))
+    except ValueError:
+        said = set()
+    mins = now.hour * 60 + now.minute
+    for s in (day or {}).get("sights") or []:
+        if not s.get("leave_by"):
+            continue
+        h, m = map(int, s["leave_by"].split(":"))
+        key = f"{now.date().isoformat()}|{s['title']}"
+        if key not in said and h * 60 + m - 15 <= mins <= h * 60 + m:
+            memory.set(LEAVE_KEY, json.dumps(sorted(said | {key})[-40:]))
+            why = f" ({s['why_time']})" if s.get("why_time") else ""
+            opens = ", when it opens" if s.get("at_opening") else ""
+            return (f"Leave by {s['leave_by']} for {s['title']}: about {s['travel_min']} min {s['how']}, to be there "
+                    f"at {s['arrive']}{opens}{why}.")
+    return None
+
+
 def nudge(memory: Memory, now: datetime | None = None, geocode=None, here: dict | None = None) -> str | None:
     """The one good place to mention now, if the owner is near it on a trip day."""
     from . import myday  # noqa: PLC0415

@@ -160,6 +160,40 @@ Buddy downloads the whole US catalog (about 360 cards) once a week, at most 60 c
 and see the best new card for your spending and the catalog's 0% offers in your debt comparisons.
 `BUDDY_CARDAPI_COUNTRY=CA` switches to the Canadian catalog.
 
+## 5e. Google Places and Routes (restaurant and sight ratings, opening hours, times to leave)
+One Google key does both: Places (ratings, number of reviews, price level, opening hours, where a place is) and
+Routes (how long it takes from where you stay to a sight, with traffic).
+1. Chrome → **console.cloud.google.com** → sign in → the project menu at the top → **New project** (e.g. "Buddy")
+   → **Create**, and make sure it's the selected project.
+2. **Billing** (left menu) → link a billing account (a card). Google gives a free monthly allowance for each kind of
+   request (see the Google Maps Platform pricing page); Buddy keeps under a small daily number (150 Places and 80
+   Routes requests a day at most) and, as Google's terms ask, keeps only each place's ID (and where it is, 30 days).
+3. **APIs & Services → Library** → search **Places API (New)** → **Enable**; then search **Routes API** →
+   **Enable**.
+4. **APIs & Services → Credentials → Create credentials → API key** → copy it.
+5. On that key: **Edit API key** →
+   - *Application restrictions:* **IP addresses** → add your server's public IPv4 (DigitalOcean → your Droplet →
+     ipv4), so the key works only from your server;
+   - *API restrictions:* **Restrict key** → tick **Places API (New)** and **Routes API** → **Save**.
+6. `sudo bash /opt/buddy/deploy/set.sh BUDDY_GOOGLE_PLACES_KEY` → paste (hidden).
+7. Optional but wise: **Billing → Budgets & alerts → Create budget** (e.g. $10 a month) so Google emails you before
+   any real cost.
+8. Test: `sudo bash /opt/buddy/deploy/keys.sh` (or the Test button for Google Places and Google Routes in the app's
+   Security → Connections).
+
+## 5f. Tripadvisor and Yelp (more ratings on trips; both optional)
+- **Tripadvisor:** Chrome → **tripadvisor.com/developers** → sign in → **Content API** → create an API key; in its
+  settings, restrict it to your server's IP. `sudo bash /opt/buddy/deploy/set.sh BUDDY_TRIPADVISOR_KEY`.
+  It has a free monthly allowance; as its caching policy asks, Buddy keeps only each place's Tripadvisor ID.
+- **Yelp:** Chrome → **yelp.com/developers** → **Create app** → copy the **API Key** (Yelp now charges for its API
+  plans after a trial; strong in the US and Canada, few places elsewhere).
+  `sudo bash /opt/buddy/deploy/set.sh BUDDY_YELP_KEY`. Buddy keeps Yelp's answers 24 hours at most (its terms).
+
+With any of them set, a trip's plan picks the cheapest well-reviewed lunch near each day's sights and dinner near
+your stay from their ratings, and works out the time to leave for each sight (its opening time or the best time to
+be there, and the travel time). Each place has its sources' links, and **Ratings** reads today's ratings live. Without them, the advice uses Claude's
+web search only and the travel time is estimated from the distance.
+
 ## 5c. Travel (flights and hotels)
 
 ```

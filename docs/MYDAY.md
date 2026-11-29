@@ -79,6 +79,23 @@ private appointment. For each trip:
   days, again whenever its bookings change, refreshed weekly ahead of it and every 3 days in its last two weeks
   and during it (advisories, openings and events change). Claude is told the places, dates and bookings; never
   confirmation numbers or travellers' names.
+- **Ratings and times to leave** (with a Google Places key, and Tripadvisor or Yelp if set: KEYS.md 5e and 5f;
+  official APIs only): each guide pick and food place has its sources' links, and **Ratings** reads today's
+  ratings live from each, side by side (Google 4.7 (180,000) · Tripadvisor 4.5, #1 of 400 things to do in Giza),
+  each with its own name and link. Each day with
+  sights gets a plan: the time to be at each sight (its opening time, or the best time reviews give: before the
+  crowds and the heat), the travel time from your stay (Google Routes with traffic, else estimated from the
+  distance) and the **time to leave**; then the next sight after the visit. **Lunch near the sights** and **dinner
+  near your stay**: the cheapest places reviews rate well (4.2 or more on 100 or more reviews), every source merged.
+  On the day, 15 minutes before: "Leave by 07:15 for Giza Pyramids: about 35 min by car with traffic, to be there
+  at 08:00, when it opens." Only public names and the places' own locations go to these services; your stay's
+  location goes rounded (about 100 m for travel times, about 1 km for dinner nearby); never your phone's position.
+  The ratings and opening hours are read live when the plan is made and when you tap Ratings; what's kept follows
+  each source's terms: Google, a place's ID (and where it is, 30 days); Tripadvisor, a place's ID; Yelp, its answers
+  for 24 hours. X/Twitter isn't used: its
+  official search API is paid monthly; Claude's web search still sees public posts search engines show.
+- Tapping **Refresh the advice** or **Plan my day** is your own request, so it runs even while Buddy's background
+  AI work is paused for the month's pace.
 - **Near a good place:** on a trip day, when your phone is within about 600 m of one of the guide's places (food
   around mealtimes, sights and things to do from 8 am to 10 pm), Buddy tells you: "Hungry? You're 150 m from
   Koshary Abou Tarek (4.5 on reviews, EGP 80): the classic." Each place once a trip, at most one an hour and 5 a

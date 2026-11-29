@@ -17,12 +17,14 @@ flowchart LR
         daytalk_py["daytalk.py<br/>Talking to Buddy about the day's health: water, meals, weight and…"]
         msgplans_py["msgplans.py<br/>sessions, classes, appointments and meet-ups ('Neha or Aneesh meets…"]
         tripnear_py["tripnear.py<br/>when the owner's phone is close to one of the trip guide's places…"]
+        placereviews_py["placereviews.py<br/>Reviews and timing for the places on a trip, from official APIs only…"]
     end
     you --> t_my_day
     t_my_day --> myday_py
     myday_py --> daymeals_py
     myday_py --> msgplans_py
     myday_py --> mydaylearn_py
+    myday_py --> placereviews_py
     mydaylearn_py --> msgplans_py
     mydaylearn_py --> myday_py
     daymeals_py --> daytalk_py
@@ -32,23 +34,33 @@ flowchart LR
     msgplans_py --> daytalk_py
     msgplans_py --> myday_py
     tripnear_py --> myday_py
-    db[("Your database<br/>msg_plans, myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_places and more")]
+    placereviews_py --> myday_py
+    db[("Your database<br/>msg_plans, myday_done, myday_feedback, myday_marks, myday_rules, place_reviews, trip_advice, trip_items and more")]
     myday_py --> db
     mydaylearn_py --> db
     daymeals_py --> db
     msgplans_py --> db
     tripnear_py --> db
-    o_0["Claude"]
+    placereviews_py --> db
+    s_google_places["Google Places (restaurants)<br/>(public data only)"]
+    placereviews_py --> s_google_places
+    s_google_routes["Google Routes (travel times)<br/>(may see personal data)"]
+    placereviews_py --> s_google_routes
+    s_tripadvisor["Tripadvisor (reviews)<br/>(public data only)"]
+    placereviews_py --> s_tripadvisor
+    s_yelp["Yelp (reviews)<br/>(public data only)"]
+    placereviews_py --> s_yelp
+    o_0["Buddy Connect"]
     myday_py -. uses .-> o_0
-    o_1["Email, messages and apps"]
+    o_1["Claude"]
     myday_py -. uses .-> o_1
-    o_2["Home and health"]
+    o_2["Email, messages and apps"]
     myday_py -. uses .-> o_2
-    o_3["Memory"]
+    o_3["Home and health"]
     myday_py -. uses .-> o_3
-    o_4["Money"]
+    o_4["Memory"]
     myday_py -. uses .-> o_4
-    o_5["Security and privacy"]
+    o_5["Money"]
     myday_py -. uses .-> o_5
 ```
 
@@ -99,7 +111,7 @@ The assistant  priorities for the day (overdue first, then what has a time, then
 ```
 
 - Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
-- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, placereviews.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
 
 ### mydaylearn.py
 
@@ -238,8 +250,38 @@ quiet them (attention.py).
 - Tables: `trip_places`
 - Uses: connect.py, location.py, memory.py, myday.py, tools.py
 
+### placereviews.py
+
+```text
+Reviews and timing for the places on a trip, from official APIs only (Buddy never scrapes):
+
+  Google Places   rating, number of reviews, price level, opening hours, where it is (BUDDY_GOOGLE_PLACES_KEY)
+  Tripadvisor     rating, review count, its ranking ("#12 of 3,400 restaurants in Cairo") (BUDDY_TRIPADVISOR_KEY)
+  Yelp            rating and review count; strong in the US and Canada, thin elsewhere (BUDDY_YELP_KEY)
+  Google Routes   how long it takes from the stay to a sight, with traffic, for the time to leave (the Google key)
+  Web search      the trip's advice already reads public review pages, forums and posts (Claude, no key)
+
+When a trip's advice is made, the ratings and opening hours are read live and used to pick and time things:
+- each day with sights gets a plan: the time to be at each one (its opening time, or the best time reviews and the
+  advice give: before the crowds and the heat), how long it takes from the stay (Google Routes with traffic, else
+  an estimate from the distance), and the time to leave; then the next sight after the visit;
+- lunch near the day's first sight and dinner near the stay: the cheapest places that reviews rate well (4.2 or
+  more on 100 or more reviews), every source merged.
+What's kept follows each source's terms: Google, a place's ID (and where it is, 30 days); Tripadvisor, a place's ID;
+Yelp, its answers for 24 hours. So the plan keeps Buddy's own picks and times with each place's IDs and links, and
+the ratings are read again, live, when the owner taps a place ("today's ratings"), each with its source's name and
+link. Only public names, cities and the places' own locations go to these services; the stay's location, rounded
+to about 100 m, goes to Google Routes, and to about 1 km for "dinner near the stay"; never the phone's position.
+Each source has a daily cap.
+```
+
+- Tables: `place_reviews`
+- Outside services: Google Places (restaurants), Google Routes (travel times), Tripadvisor (reviews), Yelp (reviews)
+- Settings: `BUDDY_GOOGLE_PLACES_KEY`, `BUDDY_TRIPADVISOR_KEY`, `BUDDY_YELP_KEY`
+- Uses: gateway.py, memory.py, myday.py, tools.py
+
 ## How it connects
 
-- Relies on: Claude: the brain; Email, messages and apps; Home and health; Memory; Money; Security and privacy; Travel and getting around
+- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Home and health; Memory; Money; Security and privacy; Travel and getting around
 - Relied on by: Claude: the brain; Memory; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

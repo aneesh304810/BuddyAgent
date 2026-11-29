@@ -1456,7 +1456,7 @@ async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_
 
 
 @app.get("/api/myday", dependencies=[Depends(require_admin)])
-async def api_myday(view: str = "today", month: str = "", trip: str = "", start: str = "") -> dict:
+async def api_myday(view: str = "today", month: str = "", trip: str = "", start: str = "", ids: str = "") -> dict:
     """MyDay: today (the assistant's hand-over), week, month (YYYY-MM), trips, trip (key), email (needs you)."""
     from . import myday  # noqa: PLC0415
     try:
@@ -1478,6 +1478,19 @@ async def api_myday(view: str = "today", month: str = "", trip: str = "", start:
         if view == "learn":
             from . import mydaylearn  # noqa: PLC0415
             return await asyncio.to_thread(mydaylearn.view, memory)
+        if view == "ratings":  # one place's ratings today, live from each source by its kept ID (their terms)
+            from . import placereviews  # noqa: PLC0415
+            try:
+                wanted = json.loads(ids or "{}")
+            except ValueError:
+                wanted = {}
+            wanted = {k: str(v)[:120] for k, v in (wanted if isinstance(wanted, dict) else {}).items()
+                      if k in ("google", "tripadvisor", "yelp") and v}
+            mark = usage.current_turn.set("owner:myday ratings")  # the owner tapped
+            try:
+                return {"ratings": await asyncio.to_thread(placereviews.ratings, memory, wanted)}
+            finally:
+                usage.current_turn.reset(mark)
         if view == "body":  # meals and water: by code from Oura and the day, never given to an AI model
             from . import daymeals  # noqa: PLC0415
             return await asyncio.to_thread(daymeals.view, memory)
@@ -1488,6 +1501,16 @@ async def api_myday(view: str = "today", month: str = "", trip: str = "", start:
 
 @app.post("/api/myday", dependencies=[Depends(require_admin)])
 async def api_myday_act(body: dict) -> dict:
+    """The owner's taps in MyDay (see _myday_act). A tap is the owner asking: the pace hold is for background work,
+    so "Refresh the advice" or "Plan my day" runs even while background AI work is paused."""
+    mark = usage.current_turn.set(f"owner:myday {str(body.get('action') or '')[:20]}")
+    try:
+        return await _myday_act(body)
+    finally:
+        usage.current_turn.reset(mark)
+
+
+async def _myday_act(body: dict) -> dict:
     """done (key, done), advise (trip), plan (scope: day|tomorrow|week; Claude writes it as a personal assistant),
     refresh (read new booking emails), approve / reject (who: a forwarder), pin / unpin (who), home (who).
     The owner's feedback: correct (what: done|hide|not_trip|not_urgent|group, key, title, value, sender, kind) one
