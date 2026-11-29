@@ -61,6 +61,16 @@ private appointment. For each trip:
   - **Guide:** what to see, eat and do in the free time and around each stay, fitted to your taste, by day and city.
   - **Safety and security:** the advisory level, emergency numbers, the embassy, scams, areas or times to avoid,
     tips for each place on the itinerary, health precautions (public advice).
+  - **Getting around:** for each airport arrival and city, the cheapest option travellers' reviews rate well
+    (metro, bus, train, a ride-hailing app that works there, an official taxi), its typical price in the local
+    money and in dollars, and a tip (how to pay, touts and unmetered taxis to avoid).
+  - **Food adviser:** the local dishes to try, the cheapest well-reviewed places to eat them in each city (rating,
+    price per person, area), and food and water tips.
+  - **Money plan:** today's rate; the cheapest way to get cash (change dollars in the US, change cash there, or
+    an ATM there with your debit card), each with what it really costs and a verdict; which of your cards to pay
+    with (no foreign transaction fee, from the card catalog) and which bank's card to use at ATMs; always pay in
+    the local money (say no to "pay in dollars?"); how much cash to carry. Your card and bank names and their
+    published fees go to Claude, never numbers, balances or limits.
   - **Money and customs,** and a **packing list** for the forecast and the activities (tick as you pack).
   - **What research says:** the strongest papers in your research library for travellers (jet lag, staying
     well), picked by code and cited; the health advice rests on them.
@@ -69,6 +79,11 @@ private appointment. For each trip:
   days, again whenever its bookings change, refreshed weekly ahead of it and every 3 days in its last two weeks
   and during it (advisories, openings and events change). Claude is told the places, dates and bookings; never
   confirmation numbers or travellers' names.
+- **Near a good place:** on a trip day, when your phone is within about 600 m of one of the guide's places (food
+  around mealtimes, sights and things to do from 8 am to 10 pm), Buddy tells you: "Hungry? You're 150 m from
+  Koshary Abou Tarek (4.5 on reviews, EGP 80): the classic." Each place once a trip, at most one an hour and 5 a
+  day. Where you are stays on your server; places without a location in the advice are looked up once on
+  OpenStreetMap by their public name only.
 - **Documents (in your vault):** the tickets and vouchers attached to the trip's booking emails are kept
   encrypted in your library's vault (with travel documents life memory already files: visas, insurance). **Open**
   is your yes to unlock one; it opens in the phone's browser for 10 minutes.

@@ -16,6 +16,7 @@ flowchart LR
         daymeals_py["daymeals.py<br/>breakfast, lunch and dinner for the day and how much to drink, worked…"]
         daytalk_py["daytalk.py<br/>Talking to Buddy about the day's health: water, meals, weight and…"]
         msgplans_py["msgplans.py<br/>sessions, classes, appointments and meet-ups ('Neha or Aneesh meets…"]
+        tripnear_py["tripnear.py<br/>when the owner's phone is close to one of the trip guide's places…"]
     end
     you --> t_my_day
     t_my_day --> myday_py
@@ -30,11 +31,13 @@ flowchart LR
     daytalk_py --> msgplans_py
     msgplans_py --> daytalk_py
     msgplans_py --> myday_py
-    db[("Your database<br/>msg_plans, myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads and more")]
+    tripnear_py --> myday_py
+    db[("Your database<br/>msg_plans, myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_places and more")]
     myday_py --> db
     mydaylearn_py --> db
     daymeals_py --> db
     msgplans_py --> db
+    tripnear_py --> db
     o_0["Claude"]
     myday_py -. uses .-> o_0
     o_1["Email, messages and apps"]
@@ -215,6 +218,25 @@ Kept 400 days.
 
 - Tables: `msg_plans`
 - Uses: activity.py, brain.py, config.py, daytalk.py, memory.py, myday.py, oura.py, tools.py
+
+### tripnear.py
+
+```text
+Near a good place on a trip: when the owner's phone is close to one of the trip guide's places (the cheapest
+well-reviewed food, the sights and things to do Buddy picked for that city), Buddy says so.
+
+  "You're 350 m from Koshary Abou Tarek (4.5 on reviews, about 80 EGP): Egypt's classic koshary."
+
+Where the places are: the latitude and longitude the trip's advice gave, else looked up once by the place's name
+and city on OpenStreetMap's Nominatim (its public search, at most one request a second, with Buddy's name; only the
+public place name is sent, never where the owner is). Where the owner is stays on the server: the distance is
+worked out here. Said only on a trip day, while awake (8 am to 10 pm), food around meal times (11:30 to 2:30, 6 to
+9:30), within 600 m, each place once a trip, at most one an hour and 5 a day. The owner's thumbs on these messages
+quiet them (attention.py).
+```
+
+- Tables: `trip_places`
+- Uses: connect.py, location.py, memory.py, myday.py, tools.py
 
 ## How it connects
 

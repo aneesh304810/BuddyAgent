@@ -304,6 +304,21 @@ async function showTrip(key) {
       ${s.embassy && s.embassy.name ? `<p class="grp">Embassy</p><p style="margin:0">${link(s.embassy.link, s.embassy.name)}<br><span class="muted">${esc(s.embassy.phone)} · ${esc(s.embassy.address)}</span></p>` : ""}
       ${[["Scams to avoid", s.scams], ["Avoid", s.avoid], ["Stay safe", s.tips], ["Health", s.health]].filter(([, v]) => v && v.length).map(([h, v]) => `<p class="grp">${h}</p><ul class="plain">${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join("")}`,
       "From official sources (the government's travel advisory, the embassy, health notices); check them again before you go."));
+    if ((a.transport || []).length) parts.push(card("🚇 Getting around (cheapest well-reviewed)", a.transport.map((x) => `<div class="slot"><span class="t">${esc(x.city)}</span><span class="what"><b>${esc(x.route || x.city)}</b>: ${link(x.link, x.how)}<small>${[x.price, x.rating].filter(Boolean).map(esc).join(" · ")}</small>${x.tip ? `<small>💡 ${esc(x.tip)}</small>` : ""}</span></div>`).join(""),
+      "From what travellers' reviews say; prices change, so check before you go."));
+    const f = a.food || { dishes: [], places: [], tips: [] };
+    if (f.dishes.length || f.places.length) parts.push(card("🍽️ Food adviser", (f.dishes.length ? `<p class="grp">Try</p><ul class="plain">${f.dishes.map((d) => `<li><b>${esc(d.name)}</b>: ${esc(d.what)}</li>`).join("")}</ul>` : "")
+      + (f.places.length ? `<p class="grp">Cheap and well reviewed</p>${f.places.map((p) => `<div class="slot"><span class="t">${esc(p.city)}</span><span class="what">${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}<small>${[p.rating, p.price].filter(Boolean).map(esc).join(" · ")}</small><small>${esc(p.why)}</small></span></div>`).join("")}` : "")
+      + (f.tips.length ? `<p class="grp">Food and water</p><ul class="plain">${f.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""),
+      "When you're near one of these at a mealtime, Buddy tells you."));
+    const m = a.money_plan || {};
+    if (m.verdict || (m.options || []).length) parts.push(card("💵 Money plan", `${m.currency || m.rate ? `<p class="muted" style="margin:0 0 6px">${esc([m.currency, m.rate].filter(Boolean).join(" · "))}</p>` : ""}
+      ${m.verdict ? `<p style="margin:0 0 8px"><b>${esc(m.verdict)}</b></p>` : ""}
+      ${(m.options || []).map((o) => `<div class="slot"><span class="what">${esc(o.option)}<small>${esc(o.cost)}</small><small>${esc(o.why)}</small></span></div>`).join("")}
+      ${(m.cards || []).length ? `<p class="grp">Your cards</p>${m.cards.map((c) => `<div class="slot"><span class="what"><b>${esc(c.card)}</b>: ${esc(c.use_for)}<small>${esc(c.why)}</small></span></div>`).join("")}` : ""}
+      ${m.cash ? `<p class="grp">Cash</p><p style="margin:0">${esc(m.cash)}</p>` : ""}
+      ${(m.tips || []).length ? `<ul class="plain">${m.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`,
+      "From your cards' published fees (names only went to Claude, never numbers) and today's rates found on the web."));
     if (a.money.length) parts.push(card("Money and customs", `<ul class="plain">${a.money.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`));
     if (a.packing.length) parts.push(card("Packing list", a.packing.map((x) => `<div class="check${x.done ? " done" : ""}"><input type="checkbox" data-done="${esc(x.key)}" ${x.done ? "checked" : ""} aria-label="Packed"><span class="what">${esc(x.item)}${x.why ? `<small>${esc(x.why)}</small>` : ""}</span></div>`).join("")));
   }

@@ -843,6 +843,7 @@ or the venue's own link.
 The trip: {trip}
 Day by day: {days}
 Their taste: {taste}
+Their cards and banks (names and published fees only): {cards}
 {weather}
 {research}
 
@@ -850,17 +851,34 @@ Give:
 - agent: what still needs booking or arranging, by when (transfers from airports, nights with no stay, internal \
 travel, tickets that sell out, visas and entry forms), each with why.
 - guide: for the free time and around each stay, the best things to see, eat and do, by day and city, fitted to \
-their taste, with the place's own or official link.
+their taste, with the place's own or official link, and its latitude and longitude when you know them.
 - safety: the advisory level and what it says, emergency numbers, the embassy (name, phone, address), common \
 scams to avoid, areas or times to avoid, transport safety, health precautions (public advice, nothing about them), \
 and how to stay safe at each place on the itinerary.
-- money: currency, cash vs cards, tipping, costs to expect.
+- transport: getting around cheaply, from what travellers' reviews say (name where the reviews are): for each \
+airport arrival and each city, the cheapest option that reviews rate well (metro, bus, train, a ride-hailing app \
+that works there, an official taxi), its typical price in the local currency and in dollars, and a tip (how to \
+pay, what to avoid: touts, unmetered taxis).
+- food: a food adviser from reviews: the local dishes to try (what each is), and for each city the cheapest \
+well-reviewed places to eat them (rating and where it's from, typical price per person, why, the area), plus \
+food and water tips for there. Give each place's latitude and longitude when you know them.
+- money_plan: the currency and today's rate (with its source); the cheapest way to get cash: changing dollars in \
+the US before leaving, changing cash there, or an ATM there with their own debit card, each with what it really \
+costs (the exchange markup, the ATM's fee, their bank's foreign ATM fee), and the verdict; which of their cards to \
+pay with (no foreign transaction fee first) and which bank's card to use at ATMs; always pay in the local \
+currency (say no to "pay in dollars?"); how much cash to carry and where cards aren't taken; tipping.
+- money: currency, cash vs cards, tipping, costs to expect (short lines).
 - packing: a packing list for the forecast (or the usual weather for those dates) and the activities booked.
 - weather: one sentence for those dates.
 End with one line of JSON, exactly this shape:
 {{"weather": "...", "agent": [{{"title": "...", "why": "...", "by": "YYYY-MM-DD", "link": "https://..."}}], \
 "guide": [{{"day": "YYYY-MM-DD or ''", "city": "...", "title": "...", "why": "...", "kind": "see|eat|do|shop", \
-"link": "https://..."}}], "safety": {{"advisory": "...", "source": "https://...", "emergency": [{{"what": "...", \
+"link": "https://...", "lat": 0.0, "lng": 0.0}}], "transport": [{{"city": "...", "route": "...", "how": "...", \
+"price": "...", "rating": "...", "tip": "...", "link": "https://..."}}], "food": {{"dishes": [{{"name": "...", \
+"what": "..."}}], "places": [{{"city": "...", "name": "...", "area": "...", "price": "...", "rating": "...", \
+"why": "...", "link": "https://...", "lat": 0.0, "lng": 0.0}}], "tips": ["..."]}}, "money_plan": {{"currency": \
+"...", "rate": "...", "verdict": "...", "options": [{{"option": "...", "cost": "...", "why": "..."}}], "cards": \
+[{{"card": "...", "use_for": "...", "why": "..."}}], "cash": "...", "tips": ["..."]}}, "safety": {{"advisory": "...", "source": "https://...", "emergency": [{{"what": "...", \
 "number": "..."}}], "embassy": {{"name": "...", "phone": "...", "address": "...", "link": "https://..."}}, \
 "scams": ["..."], "avoid": ["..."], "tips": ["..."], "health": ["..."]}}, "money": ["..."], \
 "packing": [{{"item": "...", "why": "..."}}], "sources": ["https://..."]}}"""
@@ -954,6 +972,68 @@ def _https(v) -> str:
     return v if v.startswith("https://") else ""
 
 
+def _where(x: dict) -> dict:
+    """A place's latitude and longitude, when given and real."""
+    try:
+        lat, lng = float(x.get("lat")), float(x.get("lng"))
+    except (TypeError, ValueError):
+        return {}
+    return {"lat": round(lat, 5), "lng": round(lng, 5)} if -90 <= lat <= 90 and -180 <= lng <= 180 and \
+        (lat, lng) != (0.0, 0.0) else {}
+
+
+def _clean_food(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    return {"dishes": [{"name": str(d.get("name"))[:80], "what": str(d.get("what") or "")[:240]}
+                       for d in raw.get("dishes") or [] if isinstance(d, dict) and d.get("name")][:12],
+            "places": [{**{k: (str(p.get(k) or "")[:200] if k != "link" else _https(p.get(k)))
+                           for k in ("city", "name", "area", "price", "rating", "why", "link")}, **_where(p)}
+                       for p in raw.get("places") or [] if isinstance(p, dict) and p.get("name")][:24],
+            "tips": [str(t)[:240] for t in raw.get("tips") or [] if str(t).strip()][:8]}
+
+
+def _clean_money(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    return {**{k: str(raw.get(k) or "")[:400] for k in ("currency", "rate", "verdict", "cash")},
+            "options": [{k: str(o.get(k) or "")[:300] for k in ("option", "cost", "why")}
+                        for o in raw.get("options") or [] if isinstance(o, dict) and o.get("option")][:6],
+            "cards": [{k: str(c.get(k) or "")[:200] for k in ("card", "use_for", "why")}
+                      for c in raw.get("cards") or [] if isinstance(c, dict) and c.get("card")][:8],
+            "tips": [str(t)[:240] for t in raw.get("tips") or [] if str(t).strip()][:8]}
+
+
+def money_context(memory: Memory) -> str:
+    """The owner's cards (with the catalog's published foreign transaction fee) and banks, by name only, for the
+    trip's money plan: never numbers, balances or limits."""
+    out = []
+    try:
+        from .finance import Finance  # noqa: PLC0415
+        try:
+            from . import cardapi  # noqa: PLC0415
+        except Exception:  # noqa: BLE001
+            cardapi = None
+        for c in Finance(memory).cards():
+            fee = None
+            if cardapi is not None:
+                try:
+                    fee = (cardapi.published(memory, c["id"]) or {}).get("foreign_transaction_fee")
+                except Exception:  # noqa: BLE001
+                    fee = None
+            out.append(f"{c['name']} (credit card" + (f", foreign transaction fee {fee}" if fee not in (None, "")
+                                                      else ", foreign fee not known") + ")")
+    except Exception:  # noqa: BLE001
+        pass
+    banks = set()
+    for q in ("SELECT DISTINCT institution FROM plaid_items", "SELECT DISTINCT institution FROM bank_accounts"):
+        try:
+            banks |= {r[0] for r in memory.db.execute(q) if r[0]}
+        except Exception:  # noqa: BLE001
+            pass
+    if banks:
+        out.append("banks for a debit card: " + ", ".join(sorted(banks)))
+    return "; ".join(out) or "not known: say what to check on their own cards"
+
+
 def _clean_advice(raw: dict) -> dict:
     s = raw.get("safety") if isinstance(raw.get("safety"), dict) else {}
     emb = s.get("embassy") if isinstance(s.get("embassy"), dict) else {}
@@ -964,7 +1044,7 @@ def _clean_advice(raw: dict) -> dict:
                    "link": _https(a.get("link"))} for a in raw.get("agent") or [] if isinstance(a, dict) and a.get("title")][:12],
         "guide": [{"day": _day(g.get("day")), "city": str(g.get("city") or "")[:60], "title": str(g.get("title"))[:160],
                    "why": str(g.get("why") or "")[:300], "kind": g.get("kind") if g.get("kind") in ("see", "eat", "do", "shop")
-                   else "do", "link": _https(g.get("link"))} for g in raw.get("guide") or []
+                   else "do", "link": _https(g.get("link")), **_where(g)} for g in raw.get("guide") or []
                   if isinstance(g, dict) and g.get("title")][:30],
         "safety": {"advisory": str(s.get("advisory") or "")[:400], "source": _https(s.get("source")),
                    "emergency": [{"what": str(e.get("what"))[:60], "number": str(e.get("number"))[:30]}
@@ -974,6 +1054,11 @@ def _clean_advice(raw: dict) -> dict:
                    "scams": lst(s.get("scams")), "avoid": lst(s.get("avoid")), "tips": lst(s.get("tips")),
                    "health": lst(s.get("health"))},
         "money": lst(raw.get("money")),
+        "transport": [{k: (str(x.get(k) or "")[:200] if k != "link" else _https(x.get(k)))
+                       for k in ("city", "route", "how", "price", "rating", "tip", "link")}
+                      for x in raw.get("transport") or [] if isinstance(x, dict) and x.get("how")][:16],
+        "food": _clean_food(raw.get("food")),
+        "money_plan": _clean_money(raw.get("money_plan")),
         "packing": [{"item": str(p.get("item"))[:80], "why": str(p.get("why") or "")[:160]}
                     for p in raw.get("packing") or [] if isinstance(p, dict) and p.get("item")][:40],
         "sources": [u for u in (_https(x) for x in raw.get("sources") or []) if u][:20]}
@@ -1012,9 +1097,11 @@ async def advise(memory: Memory, key: str, today: date | None = None, ask=None, 
                      "cite them by title and year): " + "; ".join(f"{r['title']} ({r['year']}, {r['kind']})"
                                                                 for r in research)) if research else ""
     from .config import settings  # noqa: PLC0415
+    taste += "; on a budget: for transport and food, the cheapest options that reviews rate well"
     raw = await (ask or _ask_advice)(memory, ADVICE_PROMPT.format(today=today.isoformat(), user=settings.user_name,
                                                                    trip=head, days=days, taste=taste, weather=weather,
-                                                                   research=research_text))
+                                                                   research=research_text,
+                                                                   cards=money_context(memory)))
     if not raw:
         raise ToolError("I couldn't put the trip's advice together just now; try again in a little while.")
     data = {**_clean_advice(raw), "made": today.isoformat(), "forecast": weather, "research": research}

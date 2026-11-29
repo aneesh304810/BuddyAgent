@@ -556,6 +556,10 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                     from . import msgplans  # noqa: PLC0415  plans in messages: whose, reminders, did you go
                     for kind, text in await asyncio.to_thread(msgplans.round_, memory):
                         await deliver(kind, text, topic="plans")
+                    from . import tripnear  # noqa: PLC0415  on a trip, near a good place from the guide
+                    text = await asyncio.to_thread(tripnear.nudge, memory)
+                    if text:
+                        await deliver("travel", text, topic="nearby")
             except Exception:
                 log.exception("water reminder failed")
             try:  # the brain connects: plans in new emails, notifications and uploads; upcoming flights tracked
