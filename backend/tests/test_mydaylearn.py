@@ -157,3 +157,10 @@ def test_chat_feedback_keeps_health_private(mem):
     assert out["asks"] and all(q["said"] == "A question about a private item: answer it in MyDay." for q in out["asks"])
     rows = mem.db.execute("SELECT source, note FROM myday_feedback").fetchall()
     assert rows[0]["source"] == "chat" and "Optum" in rows[0]["note"]  # kept on the server
+
+
+def test_chat_correct_makes_the_item_now_and_asks_the_rule(mem):
+    a = mail(mem, 9, "Chase <no.reply.alerts@chase.com>", "Your statement is ready")
+    out = json.loads(asyncio.run(myday.run_tool(mem, {"action": "correct", "what": "not_urgent", "key": f"mail:{a}"})))
+    assert out["said"] == "Not urgent." and a not in shown(mem)
+    assert out["ask"]["said"].startswith("Treat emails from chase.com that say “your statement is ready”")

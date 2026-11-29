@@ -1438,6 +1438,28 @@ PRIORITY = {"bill": 0, "todo": 2, "trip": 1, "appointment": 1, "event": 2, "prom
 WORK_FROM, WORK_TO = 8, 21     # the hours suggestions are placed in
 
 
+def _title_of(memory: Memory, key: str) -> tuple[str, str, str]:
+    """An item's own title and sender, for the rule a correction might teach (the model may only know a private
+    item as "a private appointment")."""
+    today = local_now().date()
+    try:
+        for d in agenda(memory, today - timedelta(days=1), today + timedelta(days=31), today)["days"]:
+            for i in d["items"]:
+                if i["key"] == key:
+                    return i["title"], "", i["kind"]
+        for t in trips(memory, today):
+            for x in t["items"]:
+                if x["id"] == key:
+                    return x["title"], "", x["kind"]
+        for g in attention(memory)["groups"]:
+            for m in g["emails"]:
+                if m["key"] == key:
+                    return m["subject"], m.get("address", ""), "email"
+    except Exception:  # noqa: BLE001
+        pass
+    return "", "", ""
+
+
 def mydaylearn_view(memory: Memory, now: datetime) -> dict:
     from . import mydaylearn  # noqa: PLC0415
     return mydaylearn.view(memory, now)
@@ -1728,6 +1750,8 @@ TOOL = {
     "Finance, Home, Kids & school, Travel, Health; done (key) clears one. pin (who) / unpin (who): always show this "
     "person's or sender's email (\"always show Suvro's email\", \"1800WHK Updates\"). home (who = an airport or city, "
     "empty to work it out again): where the owner lives, so trips start and end there (\"my home airport is EWR\"). "
+    "correct (what = done|hide|not_trip|not_urgent|group, key from today/trip/email, value = a group): the owner "
+    "said it about this item, so it's made now (a rule it might teach is asked back, never used without their yes). "
     "feedback (text = the owner's own words about MyDay: \"the Optum one isn't travel\", \"Chase payment emails "
     "aren't urgent\", \"Neha is family\"): Buddy finds the items and suggests corrections and rules; each waits "
     "for the owner's yes. asks: the questions waiting (id, said). answer (id, yes): the owner's yes or no to one, "
@@ -1737,7 +1761,10 @@ TOOL = {
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["today", "week", "month", "trips", "trip", "advise", "plan", "done",
                                               "refresh", "forwards", "approve", "reject", "email", "pin", "unpin",
-                                              "home", "feedback", "asks", "answer", "learned", "undo_rule"]},
+                                              "home", "feedback", "asks", "answer", "learned", "undo_rule",
+                                              "correct"]},
+        "what": {"type": "string", "enum": ["done", "hide", "not_trip", "not_urgent", "group"]},
+        "value": {"type": "string"},
         "text": {"type": "string"}, "id": {"type": "integer"}, "yes": {"type": "boolean"},
         "trip": {"type": "string"}, "month": {"type": "string"}, "scope": {"type": "string",
                                                                           "enum": ["day", "tomorrow", "week"]},
@@ -1799,9 +1826,13 @@ async def run_tool(memory: Memory, args: dict) -> str:
         return dump({"waiting": held(memory)})
     if a == "home":
         return set_home(memory, str(args.get("who") or ""))
-    if a in ("feedback", "asks", "answer", "learned", "undo_rule"):
+    if a in ("feedback", "asks", "answer", "learned", "undo_rule", "correct"):
         from . import mydaylearn  # noqa: PLC0415
-        if a == "feedback":
+        if a == "correct":
+            title, sender, kind = _title_of(memory, str(args.get("key") or ""))
+            got = mydaylearn.act(memory, str(args.get("what") or ""), str(args.get("key") or ""), title,
+                                 str(args.get("value") or ""), sender, kind, source="chat")
+        elif a == "feedback":
             got = await mydaylearn.review(memory, str(args.get("text") or ""), source="chat")
         elif a == "answer":
             got = mydaylearn.answer(memory, int(args.get("id") or 0), bool(args.get("yes")))

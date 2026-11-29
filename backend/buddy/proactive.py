@@ -550,6 +550,9 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                     text = await asyncio.to_thread(daymeals.reminder, memory)
                     if text:
                         await deliver("health", text, topic="water")
+                    text = await asyncio.to_thread(daymeals.meal_question, memory)
+                    if text:  # "Did you have lunch?": answered by voice, read by code (daytalk.py)
+                        await deliver("health", text, topic="meals")
             except Exception:
                 log.exception("water reminder failed")
             try:  # the brain connects: plans in new emails, notifications and uploads; upcoming flights tracked

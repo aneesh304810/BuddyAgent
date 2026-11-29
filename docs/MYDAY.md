@@ -98,6 +98,25 @@ your cuisines); no AI model sees any of it. Not medical advice.
   day. Buddy learns when you want them: three in a row without a glass after them and it waits 3 hours; an hour
   of the day where the last three went unanswered gets none. Your thumbs on them quiet them too.
 
+## Just tell Buddy
+Water, meals, weight and blood pressure can be said instead of tapped. Buddy's own code reads these words before
+any AI model would, and logs them where the pages do. The words aren't kept in the conversation that later turns
+send to Claude.
+- **Water:** "hey, I drank water" (a glass, 250 ml), "two glasses", "a bottle", "750 ml", "1.5 liters"; "how much
+  water have I had?"; "undo the last water"; "stop / start the water reminders". When Buddy reminds you ("Tell me
+  when you've had it"), a plain **yes** or **done** in the next hour logs a glass; **not yet** leaves it.
+- **Meals:** "I had the suggested lunch"; "I ate oatmeal and eggs for breakfast" (each food with its usual numbers
+  if you taught it with Scan food, else the diet plan's USDA dish, else just the name); "I had dinner" (Buddy asks
+  what); "skipped lunch"; "what should I eat for dinner?". About an hour after each meal's time, if nothing is
+  logged and you're not in a meeting, Buddy asks once: "Did you have lunch?". Answer "yes, the suggested one" or
+  name the foods. A meal whose last three questions went unanswered isn't asked about again until you say "ask me
+  about meals again"; "stop asking about meals" stops them all.
+- **Body:** "I weigh 82 kg" (or 180 lb), "my blood pressure is 128 over 82, pulse 70" go to Health's body log; a
+  very high reading gets the American Heart Association's advice at once.
+- **Everything else in MyDay** works in conversation too: "I paid the Cloudflare bill", "the Optum one isn't
+  travel", "Chase emails go in Finance", "my home airport is EWR", "plan my day", "what needs my attention".
+  Something you say about one item is made at once; a rule it could teach is still asked first.
+
 ## Your feedback, and what Buddy learns from it
 Every item has a tick (done) and **⋯**: Hide, Not part of a trip (bookings), and for email Not urgent, Hide, Move
 to another group, Always show this sender. A trip's bookings have **Not part of this trip**. The item changes at

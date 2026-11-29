@@ -14,13 +14,16 @@ flowchart LR
         myday_py["myday.py<br/>Buddy as the owner's personal manager and assistant"]
         mydaylearn_py["mydaylearn.py<br/>MyDay learns from the owner's feedback, and asks before each rule"]
         daymeals_py["daymeals.py<br/>breakfast, lunch and dinner for the day and how much to drink, worked…"]
+        daytalk_py["daytalk.py<br/>Talking to Buddy about the day's health: water, meals, weight and…"]
     end
     you --> t_my_day
     t_my_day --> myday_py
     myday_py --> daymeals_py
     myday_py --> mydaylearn_py
     mydaylearn_py --> myday_py
+    daymeals_py --> daytalk_py
     daymeals_py --> myday_py
+    daytalk_py --> daymeals_py
     db[("Your database<br/>myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads, water_log and more")]
     myday_py --> db
     mydaylearn_py --> db
@@ -45,7 +48,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 
 | Tool | What it is for | Actions | Module |
 |---|---|---|---|
-| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin, home, feedback, asks, answer, learned, undo_rule | myday.py |
+| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin, home, feedback, asks, answer, learned, undo_rule, correct | myday.py |
 
 ## Technical design, module by module
 
@@ -151,7 +154,31 @@ Reminders  only when the owner is 400 ml or more behind the day's pace, in their
 ```
 
 - Tables: `water_log`, `water_nudges`
-- Uses: dietplan.py, memory.py, myday.py, oura.py, prevention.py, tools.py, weather.py
+- Uses: coach.py, daytalk.py, dietplan.py, memory.py, myday.py, oura.py, prevention.py, tools.py, weather.py
+
+### daytalk.py
+
+```text
+Talking to Buddy about the day's health: water, meals, weight and blood pressure, read by Buddy's code before any
+AI model sees the words (the Privacy Gateway: health goes to no model), and logged in the same places as the pages.
+
+  "I drank water" / "had two glasses" / "a bottle of water" / "500 ml"      -> the water log (a glass is 250 ml)
+  "how much water have I had?" / "undo the last water" / "stop the water reminders" / "start the water reminders"
+  "I had the suggested lunch" / "yes, the suggested one"                    -> MyDay's meal, with its USDA numbers
+  "I ate oatmeal and eggs for breakfast" / "had chicken biryani"            -> each food: its usual numbers (taught
+                                                                                with Scan food), else the diet
+                                                                                plan's USDA dishes, else the name
+  "I had lunch" -> Buddy asks what; "skipped lunch" -> noted
+  "what should I eat for dinner?"                                           -> MyDay's suggestion and why
+  "stop asking about meals" / "ask me about meals again"
+  "I weigh 82 kg" / "180 lb"; "my blood pressure is 128 over 82"             -> Health's body log
+
+Buddy asks too: a water reminder ("Tell me when you've had it") or a meal question ("Did you have lunch?"); for the
+next hour a plain "yes", "done" or "no" answers it. In the conversation that later turns send to Claude, these
+exchanges are kept only as a placeholder.
+```
+
+- Uses: bodylog.py, coach.py, daymeals.py, dietfoods.py, dietplan.py, memory.py, platefoods.py, tools.py
 
 ## How it connects
 

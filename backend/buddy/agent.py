@@ -329,6 +329,18 @@ class Conversation:
         self.cards = cards.CardBox()
         cards.current.set(self.cards)
         from . import privacygate  # noqa: PLC0415
+        if via == "user":  # water, meals, weight, blood pressure: read and logged by Buddy's code, before any model
+            from . import daytalk  # noqa: PLC0415
+            try:
+                said = await asyncio.to_thread(daytalk.handle, self.memory, user_text)
+            except Exception:  # noqa: BLE001 - never in the way of the conversation
+                log.exception("daytalk failed")
+                said = None
+            if said:
+                await say(said)
+                self._note_exchange("[About water, meals or a body reading: read and logged by Buddy's code, kept "
+                                    "from every AI model]", "[Logged in MyDay and Health.]")
+                return
         if privacygate.health(user_text):
             # The Privacy Gateway: a message about the owner's own health is answered here, by Buddy itself. It is
             # not sent to any model and its words are not kept in the conversation that later turns send.

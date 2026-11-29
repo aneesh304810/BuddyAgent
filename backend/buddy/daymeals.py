@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS water_nudges (
 );
 """
 LIMIT_KEY = "water:limit_ml"          # a fluid limit from the owner's doctor, in ml a day
+REMINDERS_OFF = "water:reminders_off"  # "1": the owner said stop the water reminders
+ASK_OFF = "meals:ask_off"              # "1": the owner said stop asking about meals
+IGNORED = "meals:ignored"              # {slot: questions in a row without an answer}
+SLOT = {"b": "breakfast", "l": "lunch", "d": "dinner", "s": "snack"}
 KEEP_DAYS = 90
 GLASS, BOTTLE = 250, 500
 BASE_ML = {"male": 3000, "female": 2200, "": 2500}   # National Academies: total water 3.7 / 2.7 L, about 80% drinks
@@ -304,7 +308,7 @@ def meals(memory: Memory, now: datetime | None = None, body: dict | None = None,
         out.append({"meal": m["meal"], "name": m["name"], "time": _clock(when[m["meal"]]),
                     "items": [{"name": i["name"], "amount": i["amount"]} for i in m["items"]],
                     "kcal": round(m["totals"]["kcal"]), "protein_g": round(m["totals"]["protein_g"]),
-                    "why": why[m["meal"]]})
+                    "why": why[m["meal"]], "totals": m["totals"]})
     return {"meals": sorted(out, key=lambda x: x["time"]), "tips": tips + menu.get("tips", []),
             "signals": body["said"], "oura": body["oura"], "calories": menu["targets"]["calories"]["value"],
             "scale": scale, "caffeine_by": caffeine, "notes": menu["targets"].get("notes", []),
@@ -426,7 +430,7 @@ def reminder(memory: Memory, now: datetime | None = None) -> str | None:
     today = now.date().isoformat()
     body, day = body_signals(memory, now), day_signals(memory, now)
     w = water(memory, now, body, day)
-    if not w["reminders"] or w["behind_ml"] < BEHIND_ML:
+    if not w["reminders"] or w["behind_ml"] < BEHIND_ML or memory.get(REMINDERS_OFF) == "1":
         return None
     times = usual_times(memory, now.date())
     mins = now.hour * 60 + now.minute
@@ -458,8 +462,64 @@ def reminder(memory: Memory, now: datetime | None = None) -> str | None:
         why = " You've been active today."
     elif day["flight"]:
         why = " You're flying today."
+    from . import daytalk  # noqa: PLC0415
+    daytalk.asked(memory, "water")
     return (f"Time for a glass of water: {w['had_ml'] / 1000:.2f} of {w['target_ml'] / 1000:.1f} L so far.{why} "
-            "Log it in MyDay.")
+            "Tell me when you've had it.")
+
+
+# --- meals by voice: Buddy asks once after each meal's time, and learns which questions are wanted ----------------------
+def logged(memory: Memory, day: date, slot: str) -> bool:
+    try:
+        from . import coach  # noqa: PLC0415
+        coach._ready(memory)
+        return bool(memory.db.execute("SELECT 1 FROM coach_meals WHERE day = ? AND slot = ?",
+                                      (day.isoformat(), slot)).fetchone())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ignored(memory: Memory) -> dict:
+    try:
+        got = json.loads(memory.get(IGNORED) or "{}")
+    except ValueError:
+        got = {}
+    return got if isinstance(got, dict) else {}
+
+
+def answered(memory: Memory, slot: str) -> None:
+    got = _ignored(memory)
+    if got.get(slot):
+        got[slot] = 0
+        memory.set(IGNORED, json.dumps(got))
+
+
+def meal_question(memory: Memory, now: datetime | None = None) -> str | None:
+    """"Did you have lunch?": an hour after the meal's time (up to three hours), once a day per meal, not during a
+    meeting, only when nothing is logged for it, and not for a meal whose last three questions went unanswered."""
+    now = now or local_now()
+    if memory.get(ASK_OFF) == "1" or not 8 <= now.hour < 23:
+        return None
+    mins = now.hour * 60 + now.minute
+    body, day = body_signals(memory, now), day_signals(memory, now)
+    if any(e["start"] <= mins < e["end"] for e in day["events"]):
+        return None
+    ignored = _ignored(memory)
+    for m in meals(memory, now, body, day)["meals"]:
+        slot, t = SLOT[m["meal"]], _hm(m["time"])
+        if m["meal"] == "s" or t is None or not t + 60 <= mins <= t + 180:
+            continue
+        key = f"meals:asked:{now.date().isoformat()}:{slot}"
+        if memory.get(key) or logged(memory, now.date(), slot) or int(ignored.get(slot) or 0) >= 3:
+            continue
+        memory.set(key, now.isoformat())
+        ignored[slot] = int(ignored.get(slot) or 0) + 1  # until answered
+        memory.set(IGNORED, json.dumps(ignored))
+        from . import daytalk  # noqa: PLC0415
+        daytalk.asked(memory, "meal", slot)
+        names = ", ".join(i["name"].split(",")[0].lower() for i in m["items"][:3])
+        return f"Did you have {slot}? Tell me what you ate, or say “the suggested one” ({names})."
+    return None
 
 
 def view(memory: Memory, now: datetime | None = None) -> dict:
