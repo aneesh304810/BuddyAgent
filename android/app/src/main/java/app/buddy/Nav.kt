@@ -460,6 +460,7 @@ fun MoreScreen(onNavigate: (Screen) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         MoreGroup("YOU") {
             MoreRow(Glyph.PULSE, "Health", "Your ring and phone numbers, your plan, habits and meals") { onNavigate(Screen.Health) }
+            MoreRow(Glyph.CALENDAR, "MyDay", "Your day, week and month, trips, and email that needs you") { onNavigate(Screen.MyDay) }
         }
         MoreGroup("HOW BUDDY RUNS") {
             MoreRow(Glyph.MAESTRO, "Maestro", "AI models, who may see what, and AI spending") { onNavigate(Screen.Maestro) }

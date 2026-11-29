@@ -5,13 +5,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The redesign's five destinations (migration step 4): every screen still has a home, in both layouts. */
+/** The redesign's destinations (migration step 4, and MyDay below Health): every screen still has a home, in both
+ * layouts. */
 class NavTest {
     private val all = listOf(
         Screen.Talk, Screen.Settings, Screen.Reports, Screen.Insights, Screen.Library, Screen.Dashboard, Screen.News,
         Screen.Investments, Screen.Deals, Screen.Alerts, Screen.Security, Screen.Health, Screen.Intelligence,
         Screen.Maestro, Screen.Trips, Screen.Discover, Screen.More, Screen.Travel, Screen.Connections, Screen.Explore,
-        Screen.Profile, Screen.Email, Screen.LibraryItem("x"), Screen.Card("{}"), Screen.Report(1),
+        Screen.Profile, Screen.Email, Screen.MyDay, Screen.Groceries, Screen.LibraryItem("x"), Screen.Card("{}"),
+        Screen.Report(1),
     )
 
     @After
@@ -40,8 +42,10 @@ class NavTest {
     @Test
     fun theRedesignsDestinations() {
         NavLayout.v2 = true
-        assertEquals(listOf("Home", "Health", "Money", "Explore", "Profile"), places().map { it.label })
+        assertEquals(listOf("Home", "Health", "MyDay", "Money", "Explore", "Profile"), places().map { it.label })
         assertEquals(Place.HEALTH, placeOf(Screen.Health))
+        assertEquals(Place.MYDAY, placeOf(Screen.MyDay))
+        assertEquals(Screen.MyDay, homeOf(Place.MYDAY))
         assertEquals(Place.EXPLORE, placeOf(Screen.Deals))
         assertEquals(Place.EXPLORE, placeOf(Screen.Report(1)))
         assertEquals(Place.PROFILE, placeOf(Screen.Email))
@@ -72,6 +76,7 @@ class NavTest {
         NavLayout.v2 = false
         assertEquals(listOf("Buddy", "Money", "Trips & Deals", "Discover", "More"), places().map { it.label })
         assertEquals(Place.MORE, placeOf(Screen.Health))
+        assertEquals(Place.MORE, placeOf(Screen.MyDay))  // the earlier layout reaches it from More
         assertEquals(Screen.More, settingsParent())
     }
 }
