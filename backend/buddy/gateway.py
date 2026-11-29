@@ -94,6 +94,12 @@ CATALOG: dict[str, dict] = {
                "health": {"path": "/v2/stocks/snapshots?symbols=SPY", "headers_from": {
                    "APCA-API-KEY-ID": "BUDDY_ALPACA_KEY_ID", "APCA-API-SECRET-KEY": "BUDDY_ALPACA_SECRET"}},
                "moved": True},
+    # Debt & Interest (debt.py): the CFPB's public card-terms survey, twice a year; nothing about the owner goes out.
+    "cfpb": {"group": "Finance & markets", "title": "CFPB card-terms survey (public credit card offers)",
+             "hosts": ["https://www.consumerfinance.gov", "https://files.consumerfinance.gov"],
+             "auth": {"type": "none"}, "cost": 0.0, "per_minute": 6, "privacy": "public", "no_backup": True,
+             "used_for": "the 0% balance transfer and purchase offers in the CFPB's Terms of Credit Card Plans survey "
+                         "(its page and data file only)", "moved": True},
     # Market school (market_school.py): free official data; only series names and tickers go out.
     "fred": {"group": "Finance & markets", "title": "FRED (rates and inflation)", "hosts": ["https://api.stlouisfed.org"],
              "auth": {"type": "param", "secret": "BUDDY_FRED_KEY"}, "cost": 0.0, "per_minute": 60, "privacy": "public",

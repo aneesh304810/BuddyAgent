@@ -501,6 +501,11 @@ class Plaid:
                             statement_balance=c.get("last_statement_balance"), minimum_due=c.get("minimum_payment_amount"),
                             credit_limit=bal.get("limit"), apr=apr, currency=(bal.get("iso_currency_code") or "USD")[:3],
                             source=f"plaid:{item['item_id']}")
+            try:  # every rate (purchase, transfer, cash, promotional), its balance and interest: debt.py
+                from . import debt  # noqa: PLC0415
+                debt.from_plaid(self.memory, card["id"], c, bal.get("current"))
+            except Exception:  # noqa: BLE001 - the card calendar still updates
+                log.exception("plaid: debt rates for a card failed")
             if due and c.get("last_statement_balance"):
                 paid = c.get("last_payment_date") and stmt and c["last_payment_date"] >= stmt and \
                     (c.get("last_payment_amount") or 0) >= c["last_statement_balance"]

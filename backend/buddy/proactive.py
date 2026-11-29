@@ -445,6 +445,15 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                         await deliver("money", said)
             except Exception:
                 log.exception("research library round failed")
+            try:  # Debt & Interest (code only): interest avoided, the month's public offers and averages, promotions ending
+                from . import debt  # noqa: PLC0415
+                today_s = local_now().date().isoformat()
+                if memory.get("debt:nightly") != today_s and 9 <= local_now().hour < 21:
+                    memory.set("debt:nightly", today_s)
+                    for said in await asyncio.to_thread(debt.nightly, memory):
+                        await deliver("money", said)
+            except Exception:
+                log.exception("debt round failed")
             try:  # the Buddy Intelligence Platform: its nightly collection, convergences and formations
                 from . import bip  # noqa: PLC0415
                 if bip.due(memory):

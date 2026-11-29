@@ -44,6 +44,60 @@ or `sudo bash /opt/buddy/deploy/set.sh BUDDY_SIMPLEFIN_URL` and press Enter on a
 
 If one of these opens personal access, Buddy's agent builder can connect it.
 
+## Debt & interest (`debt.py`)
+
+One of Buddy Finance's core engines, beside card benefits, spending and goals. Every number is worked out by
+Buddy's tested code from your own records; an AI model never does the arithmetic, and only Claude sees any of it
+(to put the finished numbers into words). Buddy never applies for a card or a loan, moves a balance, pays, or calls
+a bank: it calculates, recommends and asks; you act, and it then checks your bank feed.
+
+- **Every rate on every card:** purchase, balance transfer, cash advance, penalty and promotional (with the day it
+  ends), each with the balance it applies to and the interest it charged. They come from the weekly bank feed
+  (Plaid Liabilities), a statement you share (Claude reads it once, card numbers masked) or what you say ("my
+  Slate is 0% until June 1"). A rate Buddy hasn't seen is shown as **unknown**, never assumed: share a statement
+  or say the APR. Rate changes are kept.
+- **Interest:** charged daily (APR ÷ 365, compounded over an average month). The interest actually charged each
+  month comes from the bank feed or the statement (else the interest charges in the card's transactions).
+- **Payoff plans:** a monthly budget ("$600 a month for my debts"): every minimum first (the statement's, then the
+  usual 1% plus interest, at least $25), then the rest to the highest rate (avalanche), the smallest balance
+  (snowball) or your own order. Months, total interest, debt-free month and a schedule; the forecast also shows
+  minimums only. "How do I pay this off" in the money advisor uses the same engine, so the numbers never conflict.
+- **0% balance transfers:** old plan cost (the old card's interest) against transfer plan cost (the fee, interest
+  during and after the promotion, the new card's annual fees, and interest left on the old card), with the same
+  monthly payment; net savings is the difference. The new card's credit limit is never assumed: it's worked out at
+  the full balance and at $2,500, $5,000 and $10,000, or exactly what a limit you were approved for allows (the fee
+  goes on the new card too). Same-bank transfers, approval, the hard inquiry and the transfer deadline are flagged.
+- **Consolidation loans:** the whole cost (origination fee plus interest, amortised over the term) against the
+  cards paid with the same monthly payment, or, when the loan's payment is below the cards' minimums, paid off in
+  the same number of months. Never judged by the monthly payment alone.
+- **0% purchases:** the monthly payment that clears it in time, and what deferred interest (store cards) would
+  cost if anything is left. A purchase promotion doesn't make an old balance interest-free.
+- **Credit use:** per card and overall, now and after a transfer (a new card's limit unknown: the least that
+  allows it). No score change is promised.
+- **Offers:** 0% transfer and purchase offers from the CFPB's public Terms of Credit Card Plans survey (twice a
+  year; checked monthly), the issuers' own pages (with their address and date) and offers you received (an email,
+  a screenshot, or say it). Buddy finds the survey file's columns by their names; if the layout isn't recognised,
+  nothing is guessed and that source is skipped until Buddy is updated. National average rates for cards and
+  24-month personal loans come from FRED (the Federal Reserve) when its key is set.
+- **Asking for a lower rate:** which cards are worth asking about (a rate of 20% or more, or above the national
+  average) and what 3, 5 or 10 points lower would save in a year; a call script with your own numbers. You call the
+  number on the back of your card; tell Buddy what they said ("Chase lowered my Freedom to 19.99%") and it records it.
+- **Interest avoided:** from a lower rate or a transfer you made, month by month, against the old rate, with a
+  transfer fee counted once. **Verified** once the bank feed or a statement shows the new rate or the balance on
+  the new card; **reported** until then; offers on file are only **possible**, never counted as saved.
+- **Promotions ending:** a message in the app 60, 30 and 7 days before a promotional rate ends, with what's left,
+  the monthly payment that clears it, and what it costs after.
+- **Where to save first:** one ranked list across debt, subscriptions, fees, price rises and rewards (net yearly
+  impact × confidence). Each says the situation, the action, the impact, how it was worked out, the assumptions,
+  the sources, the risks, eligibility, confidence, what it needs from you and how Buddy checks it happened. Interest
+  on a card carrying a balance comes before that card's rewards. "I'll do it", "Not now" and "No" are kept as your
+  record of decisions.
+- **Where:** the Money page's **Debt & interest** and **Where to save first** cards; in conversation, "how much
+  interest am I paying", "compare a balance transfer", "should I take this loan", "help me ask for a lower rate".
+  API: `GET /api/debt?view=overview|plan|offers|transfers|negotiate|savings|opportunities|decisions` and
+  `POST /api/debt` (set_budget, set_apr, add_loan, add_offer, transfer, loan, purchase, record_negotiation,
+  record_transfer, decide).
+
 ## What the research says, and ideas from research
 
 - **Research** beside a recommendation: Ways to save, Waste and leaks, the credit card (limits used), each strategy

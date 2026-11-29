@@ -27,6 +27,7 @@ flowchart LR
         refunds_py["refunds.py<br/>every refund and statement credit on the owner's cards, refunds…"]
         ledger_py["ledger.py<br/>Money in and money out for each card and bank account, from what the…"]
         advisor_py["advisor.py<br/>the money advisor"]
+        debt_py["debt.py<br/>a core part of Buddy Finance, beside card benefits, spending and goals"]
         credit_py["credit.py<br/>the score over time, and an alert for anything new on the report"]
         card_optimizer_py["card_optimizer.py<br/>the user's card benefits organized like a benefits tracker, and which…"]
         finops_py["finops.py<br/>what running Buddy costs, all in, this month"]
@@ -61,9 +62,11 @@ flowchart LR
     money_py --> refunds_py
     bankfeed_py --> money_py
     plaid_py --> bankfeed_py
+    plaid_py --> debt_py
     plaid_py --> finance_py
     plaid_py --> money_py
     finance_py --> cancelling_py
+    finance_py --> debt_py
     finance_py --> money_py
     finance_py --> plaid_py
     refunds_py --> money_py
@@ -71,6 +74,8 @@ flowchart LR
     advisor_py --> benefits_py
     advisor_py --> finance_py
     advisor_py --> review_py
+    debt_py --> finance_py
+    debt_py --> review_py
     credit_py --> benefits_py
     credit_py --> finance_py
     card_optimizer_py --> benefits_py
@@ -92,12 +97,15 @@ flowchart LR
     finance_py --> db
     refunds_py --> db
     advisor_py --> db
+    debt_py --> db
     credit_py --> db
     benefits_py --> db
     cancelling_py --> db
     subcancel_py --> db
     merchants_py --> db
     review_py --> db
+    s_cfpb["CFPB card-terms survey (public credit card offers)<br/>(public data only)"]
+    debt_py --> s_cfpb
     o_0["Buddy Connect"]
     money_py -. uses .-> o_0
     o_1["Claude"]
@@ -108,7 +116,7 @@ flowchart LR
     money_py -. uses .-> o_3
     o_4["Home and health"]
     money_py -. uses .-> o_4
-    o_5["Making and doing things"]
+    o_5["Learning"]
     money_py -. uses .-> o_5
 ```
 
@@ -128,6 +136,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `refunds` | Money back on the user's cards | list, expect, owed, received, cancel | refunds.py |
 | `accounts_in_out` | Money in and money out for each linked card and bank account (this_month or last_month): on a card, charged, refunds and credits, payments received; on a bank a | - | ledger.py |
 | `money_advisor` | Advice from the user's own numbers (worked out on the server; you word it, briefly, and never move money) | advice, best_card, rewards, set_reward, confirm_rewards, payoff, payday, income, autopay, goal_add, goal_update, goal_remove, goals, monthly, review, label_transfer | advisor.py |
+| `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide | debt.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
 | `cost_report` | What running Buddy costs this month, all in, service by service: Claude, the server (DigitalOcean), Zapier, Plaid (banks connected and calls), speech to text an | - | finops.py |
 | `card_benefits` | The user's credit card credits and perks that expire (store, travel, dining, streaming credits...) and their wish list | add, list, used, remove, wish_add, wishes, wish_remove, plan, lookup, lookup_all, setup, add_from_catalog, deals, cards, name_card | benefits.py |
@@ -200,7 +209,7 @@ same address added under Allowed redirect URIs in the Plaid dashboard.
 
 - Tables: `fin_income`, `fin_loans`, `fin_transfers`, `plaid_accounts`, `plaid_items`
 - Settings: `BUDDY_PLAID_CLIENT_ID`, `BUDDY_PLAID_COST_PER_BALANCE_CALL_USD`, `BUDDY_PLAID_ENV`, `BUDDY_PLAID_REDIRECT_URI`, `BUDDY_PLAID_SECRET`
-- Uses: bankfeed.py, finance.py, gateway.py, memory.py, money.py, tools.py, travel.py
+- Uses: bankfeed.py, debt.py, finance.py, gateway.py, memory.py, money.py, tools.py, travel.py
 
 ### finance.py
 
@@ -227,7 +236,7 @@ yearly renewal in two weeks, a charge after the user cancelled, a card due in fi
 
 - Tables: `fin_cards`, `fin_subscriptions`
 - Settings: `BUDDY_MONEY_WEEKLY`
-- Uses: agent.py, cancelling.py, config.py, jobs.py, library.py, memory.py, money.py, plaid.py, privacy.py, tools.py, usage.py
+- Uses: agent.py, cancelling.py, config.py, debt.py, jobs.py, library.py, memory.py, money.py, plaid.py, privacy.py, tools.py, usage.py
 
 ### refunds.py
 
@@ -286,6 +295,52 @@ puts the finished numbers into words. Advice only: Buddy never moves money, pays
 - Tables: `fin_goals`, `fin_rewards`
 - Settings: `BUDDY_MONEY_MONTHLY`
 - Uses: benefits.py, finance.py, jobs.py, memory.py, researchlib.py, review.py, taste.py, tools.py
+
+### debt.py
+
+```text
+Debt & Interest Intelligence: a core part of Buddy Finance, beside card benefits, spending and goals. Every number
+is worked out here, in tested code, from the owner's own records; an AI model never does the arithmetic, and Claude is
+the only model that sees any of it (it puts the finished numbers into words). Advice only: Buddy never applies for a
+card or a loan, moves a balance, pays, or calls a bank for the owner. It calculates, recommends, asks, and then checks
+the bank feed to see what really happened.
+
+What it keeps (fin_debt_* tables, beside the cards in finance.py)
+  APRs        every rate on every card: purchase, balance transfer, cash advance, penalty and promotional (with the
+              day it ends), each with the balance it applies to and the interest it charged, from the bank feed
+              (Plaid Liabilities, weekly), a statement Claude read once, or the owner. A rate never seen is unknown
+              (never assumed): Buddy asks for a statement or the rate. Changes are kept (fin_debt_apr_history)
+  balances    what each debt owed, a row a week (the bank feed) or when the owner says; interest actually charged,
+              by month (the bank feed's figure, else the interest charges in the card's transactions)
+  other debt  loans the owner adds (personal, auto, other); mortgages and student loans come from Plaid (fin_loans)
+  offers      0% balance transfers and 0% purchases from the CFPB's public card-terms survey (twice a year) and the
+              issuers' own pages, and offers the owner received (email, screenshot, said), each with its source and
+              date; national averages for card and 24-month personal loan rates from FRED (the Federal Reserve)
+  outcomes    APR requests the owner made (asked, got), transfers the owner did, and the interest they avoided:
+              verified once the bank feed shows the new rate or balance, else reported; projections are never
+              counted as saved
+  decisions   every recommendation the owner said yes, not now, or done to (the approval record)
+
+Calculations (all here)
+  interest    APR / 365 a day, compounded over an average month ((1 + APR/36500)^(365/12) - 1)
+  minimum     the statement's minimum this month, then the usual rule: 1% of the balance plus the month's interest,
+              at least $25 (or the whole balance when less)
+  payoff      a monthly budget: every minimum first, the rest to the highest rate (avalanche), the smallest balance
+              (snowball) or the owner's own order; months, total interest, debt-free month, a schedule
+  forecast    minimums only vs the budget: interest in the next 12 months, total interest and debt-free month
+  transfer    Old plan cost (interest on the old card) vs transfer plan cost (fee + interest during and after the 0%
+              + the new card's annual fees + interest left on the old card), with the same monthly payment;
+              net savings = old - transfer. The credit limit is never assumed: it's worked out for several amounts
+  loan        a consolidation loan's whole cost (origination fee + interest over its term, amortised) vs the cards
+              with the same monthly payment: never judged by the monthly payment alone
+  purchase    a 0% purchase: the monthly payment that clears it in time, and deferred interest when it applies
+  utilisation per card and overall, now and after a transfer (a new card's limit unknown: the least it could be)
+  savings     one ranked list across debt, subscriptions, fees and rewards (review.py), by net yearly impact
+```
+
+- Tables: `fin_debt_apr_history`, `fin_debt_aprs`, `fin_debt_avoided`, `fin_debt_balances`, `fin_debt_decisions`, `fin_debt_interest`, `fin_debt_loans`, `fin_debt_negotiations`, `fin_debt_offers`, `fin_debt_transfers`
+- Outside services: CFPB card-terms survey (public credit card offers)
+- Uses: finance.py, gateway.py, market_school.py, memory.py, researchlib.py, review.py, tools.py
 
 ### credit.py
 
@@ -535,6 +590,6 @@ yearly dollar amount · a suggested monthly budget · the few things to do first
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Making and doing things; Memory; News, trends and research; Phone calls; Security and privacy; Travel and getting around
+- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Learning: the English and investing tutors; Making and doing things; Memory; News, trends and research; Phone calls; Security and privacy; Travel and getting around
 - Relied on by: Buddy Intelligence Platform; Claude: the brain; Email, messages and apps; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Investing: signals, research and practice; Learning: the English and investing tutors; Memory; News, trends and research; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app; Travel and getting around; Voice: Talk mode and Listen-in
 

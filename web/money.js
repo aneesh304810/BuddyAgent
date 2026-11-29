@@ -153,7 +153,7 @@ function render() {
       <span class="muted"> · ${esc(w.why)}</span>${rlink(w.research)}</span><span class="amt" style="color:var(--bad)">${money(w.amount)}</span></div>`).join("")));
   if (d.opportunities.length) parts.push(card(`Ways to save · ${money(d.possible_yearly_savings)} a year`,
     d.opportunities.map((o) => `<div class="save"><b>${money(o.yearly)}</b><span>${esc(o.do)}${rlink(o.research)}</span></div>`).join("")));
-  parts.push('<div id="ideas"></div><div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
+  parts.push('<div id="debt"></div><div id="saverank"></div><div id="ideas"></div><div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
   parts.push(card("Groceries", `<p class="muted" style="margin:0">This week's plan, coupons to clip, grocery deals and what you've saved.</p>
     <p style="margin:8px 0 0"><a href="groceries.html" style="color:var(--accent)">Open Groceries →</a></p>`));
   parts.push(card("Your email", `<p class="muted" style="margin:0">See the kinds of email you get, and choose what Buddy does with each.</p>
@@ -179,12 +179,145 @@ function render() {
   document.querySelectorAll("[data-merchant]").forEach((el) => el.onclick = () =>
     drill([{ label: el.dataset.merchant, q: { merchant: el.dataset.merchant } }]));
   document.querySelectorAll("[data-month]").forEach((el) => el.onclick = () => load(el.dataset.month));
+  loadDebt();
+  loadSaveRank();
   loadIdeas();
   loadCancels();
   loadInOut();
   loadMoneyBack();
   loadOffers();
   loadPayments();
+}
+
+// Debt & interest: every number from Buddy's tested calculator on the server (never an AI model's arithmetic).
+// Rates Buddy hasn't seen are shown as unknown, a new card's limit is never assumed, and Buddy never applies,
+// transfers or pays: you do, and it checks the bank feed.
+const pct = (v) => v == null ? "?" : `${Number(v).toFixed(2).replace(/\.?0+$/, "")}%`;
+const monthName = (ym) => ym ? new Date(ym + "-15T12:00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "–";
+async function loadDebt() {
+  const box = $("debt");
+  if (!box) return;
+  let ov;
+  try { ov = await api("/api/debt"); } catch { box.innerHTML = ""; return; }
+  if (!ov.debts.length) { box.innerHTML = ""; return; }
+  const f = ov.forecast, mine = f.your_budget, low = f.minimums_only;
+  const kpis = `<div class="kpis" style="margin-bottom:10px">
+    <div class="kpi"><span>Owed</span><b>${money(ov.owed)}</b></div>
+    <div class="kpi"><span>Average rate</span><b>${pct(ov.weighted_apr)}</b></div>
+    <div class="kpi"><span>Interest this month (est.)</span><b style="color:var(--bad)">${money(ov.interest_this_month_estimate)}</b></div>
+    <div class="kpi"><span>Interest paid, last 12 months</span><b>${money(ov.interest_last_12_months_actual)}</b></div>
+    <div class="kpi"><span>Debt-free${mine ? " (your budget)" : " (minimums only)"}${ov.need.length ? ", rates known" : ""}</span><b>${monthName((mine || low).debt_free)}</b></div></div>`;
+  const row = (a) => {
+    const others = Object.entries(a.aprs || {}).filter(([k]) => k !== "purchase" && k !== "promo")
+      .map(([k, v]) => `${{ balance_transfer: "transfers", cash_advance: "cash", penalty: "penalty" }[k] || k} ${pct(v.rate)}`).join(" · ");
+    const promo = a.promo ? `<span class="tag" style="color:var(--good)">${pct(a.promo.rate)} until ${shortDay(a.promo.ends)}</span> ` : "";
+    return `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">${esc(a.name)}
+      <small class="muted" style="display:block">${promo}${a.apr_known ? `APR ${pct(a.apr)}` : '<span style="color:var(--bad)">rate unknown</span>'}${others ? " · " + esc(others) : ""}${a.interest_last_month ? ` · interest last statement ${money(a.interest_last_month)}` : ""}</small></span>
+      <span class="amt">${money(a.balance)}</span></div>`;
+  };
+  const need = ov.need.length ? `<p style="color:var(--bad);margin:6px 0">${ov.need.map(esc).join("<br>")}</p>` : "";
+  const promos = ov.promotions.length ? `<p style="margin:8px 0 4px"><b>Promotions ending</b></p>` + ov.promotions.map((p) =>
+    `<div class="row" style="cursor:default"><span class="name" style="white-space:normal">${esc(p.card)}: ${pct(p.rate)} ends ${shortDay(p.ends)}
+      <small class="muted" style="display:block">Pay ${money(p.monthly_to_clear)} a month to clear ${money(p.balance)} in time${p.rate_after ? `; after, ${pct(p.rate_after)}` : ""}</small></span></div>`).join("") : "";
+  const plan = `<div class="f" style="gap:8px;margin:10px 0 4px;align-items:center"><label for="debtBudget">A month for debts</label>
+      <input id="debtBudget" type="number" min="0" step="10" inputmode="decimal" style="width:110px" value="${f.budget || ""}" placeholder="e.g. 600">
+      <button class="btn" id="debtPlan">Plan it</button></div><div id="debtPlanOut"></div>`;
+  box.innerHTML = card("Debt & interest", kpis + ov.debts.map(row).join("") + need + promos + plan
+      + '<div id="debtTransfers"></div><div id="debtAsk"></div><div id="debtSaved"></div>', esc(ov.note));
+  $("debtPlan").onclick = async () => {
+    const v = Number($("debtBudget").value);
+    try { await api("/api/debt", { action: "set_budget", monthly: v > 0 ? v : 0 }); showPlan(); } catch (e) { $("debtPlanOut").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  };
+  if (f.budget) showPlan();
+  loadTransfers(); loadAsk(); loadSaved();
+}
+
+async function showPlan() {
+  const out = $("debtPlanOut");
+  let p;
+  try { p = await api("/api/debt?view=plan"); } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  if (p.note || p.needs) { out.innerHTML = `<p class="muted">${esc(p.note || p.needs)}</p>`; return; }
+  const line = (label, x) => `<div class="row" style="cursor:default"><span class="name">${label}</span>
+    <span class="amt" style="white-space:nowrap;text-align:right">${monthName(x.debt_free)}<small style="display:block" class="muted">${money(x.total_interest)} interest</small></span></div>`;
+  out.innerHTML = line("Highest rate first", p.highest_rate_first) + line("Smallest balance first", p.smallest_balance_first)
+    + line("Minimums only", p.minimums_only)
+    + `<p class="muted" style="margin:4px 0">Highest rate first saves ${money(p.saves_with_highest_rate_first)}; your budget saves ${money(p.extra_saves)} against minimums only. Every minimum is paid first.</p>`;
+}
+
+async function loadTransfers() {
+  const out = $("debtTransfers");
+  let got;
+  try { got = await api("/api/debt?view=transfers"); } catch { out.innerHTML = ""; return; }
+  if (!got.cards.length) { out.innerHTML = ""; return; }
+  out.innerHTML = `<p style="margin:12px 0 4px"><b>0% balance transfers</b></p>` + got.cards.map((c) => c.best.map((b) =>
+    `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">${esc(c.card)} → ${esc(b.offer)}
+      <small class="muted" style="display:block">Fee ${money(b.fee)} · pay ${money(b.monthly)} a month · if you can move ${b.by_amount.map((x) => `${money(x.moved)}: saves ${money(x.net_savings)}`).join(", ")}</small>
+      <small class="muted" style="display:block">${b.yours ? "Your offer" : esc(b.source)}${b.as_of ? ", " + esc(b.as_of) : ""}${/^https:\/\//.test(b.url || "") ? ` · <a href="${esc(b.url)}" target="_blank" rel="noopener">terms</a>` : ""}</small></span>
+      <span class="amt" style="color:var(--good)">${money(b.net_savings_full_balance)}</span></div>`).join("")).join("")
+    + `<p class="muted" style="margin:4px 0">Net of the fee and interest after the 0%, with the same monthly payment. The new card's limit decides how much moves; approval is the issuer's call. You apply and transfer, then tell Buddy.</p>`;
+}
+
+async function loadAsk(cardName) {
+  const out = $("debtAsk");
+  let got;
+  try { got = await api("/api/debt?view=negotiate" + (cardName ? "&card=" + encodeURIComponent(cardName) : "")); } catch { out.innerHTML = ""; return; }
+  if (cardName) {
+    out.innerHTML = `<p style="margin:12px 0 4px"><b>Asking ${esc(got.card)} for a lower rate</b></p><p class="muted" style="margin:0 0 4px">Call ${esc(got.call)}.</p>`
+      + got.say.map((l) => `<p style="margin:4px 0">“${esc(l)}”</p>`).join("")
+      + `<ul class="muted" style="margin:4px 0 0 18px;padding:0">${got.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul><p class="muted">${esc(got.after)}</p>`
+      + '<button class="btn" id="askBack">Back</button>';
+    $("askBack").onclick = () => loadAsk();
+    return;
+  }
+  if (!got.worth_asking.length) { out.innerHTML = ""; return; }
+  out.innerHTML = `<p style="margin:12px 0 4px"><b>Worth asking for a lower rate</b></p>` + got.worth_asking.map((c, i) =>
+    `<div class="row" style="cursor:default"><span class="name" style="white-space:normal">${esc(c.card)} at ${pct(c.apr)}
+      <small class="muted" style="display:block">5 points lower saves about ${money(c.a_year_saved_if["5_points_lower"])} a year${c.national_average ? ` · national average ${pct(c.national_average)}` : ""}</small></span>
+      <button class="btn" data-ask="${i}">Script</button></div>`).join("");
+  out.querySelectorAll("[data-ask]").forEach((b) => b.onclick = () => loadAsk(got.worth_asking[+b.dataset.ask].card));
+}
+
+async function loadSaved() {
+  const out = $("debtSaved");
+  let s;
+  try { s = await api("/api/debt?view=savings"); } catch { out.innerHTML = ""; return; }
+  const v = s.verified, r = s.reported_not_yet_verified;
+  if (!v.interest_avoided && !r.interest_avoided && !s.possible_from_offers_on_file) { out.innerHTML = ""; return; }
+  out.innerHTML = `<p style="margin:12px 0 4px"><b>Interest avoided</b></p>
+    <div class="row" style="cursor:default"><span class="name">Verified by your bank feed (after fees)</span><span class="amt" style="color:var(--good)">${money(v.net)}</span></div>
+    ${r.interest_avoided ? `<div class="row" style="cursor:default"><span class="name">Reported, not yet in your bank feed</span><span class="amt">${money(r.net)}</span></div>` : ""}
+    ${s.possible_from_offers_on_file ? `<div class="row" style="cursor:default"><span class="name">Possible from offers on file (a projection)</span><span class="amt muted">${money(s.possible_from_offers_on_file)}</span></div>` : ""}
+    <p class="muted" style="margin:4px 0">${esc(s.note)}</p>`;
+}
+
+// Where to save first: one ranked list across debt, subscriptions, fees and rewards (net yearly impact × confidence),
+// each with how it was worked out, the assumptions, sources, risks and what it needs from you.
+async function loadSaveRank(body) {
+  const box = $("saverank");
+  if (!box) return;
+  let got;
+  try {
+    if (body) await api("/api/debt", body);
+    got = await api("/api/debt?view=opportunities");
+  } catch { box.innerHTML = ""; return; }
+  const ops = got.opportunities.slice(0, 8);
+  if (!ops.length) { box.innerHTML = ""; return; }
+  const CONF = { high: "var(--good)", medium: "var(--wants)", low: "var(--muted, #888)" };
+  box.innerHTML = card("Where to save first", ops.map((o, i) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">
+      <b>${esc(o.what)}</b> <span class="tag" style="color:${CONF[o.confidence] || ""}">${esc(o.confidence)} confidence</span>
+      <small style="display:block;margin-top:4px">${esc(o.action)}</small>
+      <details style="margin-top:4px"><summary class="muted">How Buddy worked it out</summary>
+        <small style="display:block">Now: ${esc(o.situation)}</small>
+        <small style="display:block">Method: ${esc(o.method)}</small>
+        ${o.assumptions.length ? `<small style="display:block">Assumes: ${o.assumptions.map(esc).join("; ")}</small>` : ""}
+        ${o.sources.length ? `<small style="display:block">Sources: ${o.sources.map(esc).join("; ")}</small>` : ""}
+        <small style="display:block">Risks: ${esc(o.risks)} · Eligibility: ${esc(o.eligibility)}</small>
+        <small style="display:block">Needs from you: ${esc(o.approval)} · Checked by: ${esc(o.verify)}</small></details>
+      <span class="f" style="gap:6px;margin-top:6px"><button class="btn" data-rank="${i}" data-a="yes">I'll do it</button><button class="btn" data-rank="${i}" data-a="not_now">Not now</button><button class="btn" data-rank="${i}" data-a="no">No</button></span></span>
+      <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">${o.impact == null ? "?" : money(o.impact)}<small class="muted" style="display:block">${esc(o.impact_per)}</small></span></div>`).join(""),
+    esc(got.note));
+  box.querySelectorAll("[data-rank]").forEach((b) => b.onclick = () =>
+    loadSaveRank({ action: "decide", what: ops[+b.dataset.rank].key, answer: b.dataset.a }));
 }
 
 // Ideas from research: once a month, Claude fits the strongest papers in your research library (money, investing,

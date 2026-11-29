@@ -1402,6 +1402,48 @@ async def api_subscription_cancels() -> dict:
     return await asyncio.to_thread(subcancel.status, memory)
 
 
+@app.get("/api/debt", dependencies=[Depends(require_admin)])
+async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_transfer") -> dict:
+    """Debt & Interest: overview (default), plan, offers (kind), transfers (the best offers for each card), negotiate
+    (card: the call script; none: the cards worth asking about), savings, opportunities (one ranked list), decisions."""
+    from . import debt  # noqa: PLC0415
+    views = {"overview": lambda: debt.overview(memory), "plan": lambda: debt.plan(memory),
+             "offers": lambda: {"offers": debt.offers(memory, kind if kind in ("balance_transfer", "purchase", "loan")
+                                                      else "balance_transfer"), "fed_averages": debt.fed_averages(memory)},
+             "transfers": lambda: {"cards": debt.best_transfers(memory)},
+             "negotiate": lambda: debt.script(memory, card[:80]) if card else
+             {"worth_asking": debt.negotiation_candidates(memory)},
+             "savings": lambda: debt.savings(memory), "opportunities": lambda: debt.opportunities(memory),
+             "decisions": lambda: {"decisions": debt.decisions(memory)}}
+    if view not in views:
+        raise HTTPException(status_code=404, detail="no such view")
+    try:
+        return await asyncio.to_thread(views[view])
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@app.post("/api/debt", dependencies=[Depends(require_admin)])
+async def api_debt_act(body: dict) -> dict:
+    """The debt tool's actions from the Money page (set_budget, set_apr, add_loan, add_offer, transfer, loan,
+    purchase, record_negotiation, record_transfer, decide); every number by Buddy's code."""
+    from . import debt  # noqa: PLC0415
+    action = str(body.get("action") or "")
+    if action not in ("set_budget", "set_apr", "add_loan", "add_offer", "transfer", "loan", "purchase",
+                      "record_negotiation", "record_transfer", "decide", "plan"):
+        raise HTTPException(status_code=400, detail="unknown action")
+    allowed = set(debt.TOOL["input_schema"]["properties"])
+    args = {k: v for k, v in body.items() if k in allowed}
+    try:
+        out = await asyncio.to_thread(debt.run_tool, memory, args)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    try:
+        return json.loads(out)
+    except (TypeError, ValueError):
+        return {"said": out}
+
+
 @app.get("/api/finance/subscriptions/{sub_id}/cancel", dependencies=[Depends(require_admin)])
 def api_finance_cancel_page(sub_id: int) -> dict:
     try:
