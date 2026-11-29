@@ -344,7 +344,10 @@ APR, never guess); a credit limit is never assumed. When the owner pays interest
 what the research library says (research_library ask "credit card debt repayment" or the topic), each paper cited; \
 the payoff plan already carries what_research_says. Offers: debt offers first; for current ones look on the \
 issuer's own page (web search) and save them with debt add_offer (its https address and the date); never a \
-comparison site's claims. Buddy never applies, transfers, pays or calls a bank: the owner does, then says so \
+comparison site's claims; the owner's CardAPI catalog (source cardapi) is among them. Card \
+terms, a card's published rates and fees, "is my card matched", "which new card fits my spending" -> card_catalog \
+(card, matches, confirm, best_new); a card's published rate is the card's, never the owner's own APR. Buddy \
+never applies, transfers, pays or calls a bank: the owner does, then says so \
 (record_transfer, record_negotiation) and Buddy checks the bank feed. A lower-rate call: debt negotiate gives \
 the owner's script; they call. Strategies: "which strategies are waiting", "approve the momentum \
 strategy", "pause it", "make a strategy from the momentum paper" -> strategy_lab (paper trading only).

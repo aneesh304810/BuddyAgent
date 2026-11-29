@@ -98,6 +98,34 @@ a bank: it calculates, recommends and asks; you act, and it then checks your ban
   `POST /api/debt` (set_budget, set_apr, add_loan, add_offer, transfer, loan, purchase, record_negotiation,
   record_transfer, decide).
 
+## Card catalog (CardAPI, `cardapi.py`)
+
+With your own CardAPI key (`BUDDY_CARDAPI_KEY`, the Free plan is enough), Buddy keeps a copy of the catalog of US
+credit cards: published rates (purchase, balance transfer, cash advance, penalty), fees, intro offers, earn rates
+by category, statement credits and point values. It downloads the **whole** catalog (a page of cards at a time,
+then each card's details), so CardAPI never learns which cards you have, what you spend or what you owe; everything
+below is matched and worked out on your server. At most 60 calls a day: the list once a week, each card's details
+every 14 days, point values once a month; when the quota is used up it stops until the next day. Affiliate links
+in the catalog are never kept or shown: the issuer's own page is.
+
+- **0% offers for your debt:** every card with an intro balance-transfer or purchase rate becomes an offer in the
+  Debt & Interest comparisons (source "cardapi"), beside the CFPB survey and offers you received. The rate after
+  the promotion is the card's published one; the issuer sets yours by credit, so it may be higher.
+- **Your cards:** each of your cards is matched to the catalog by its name and issuer. You confirm each match once
+  on the Money page's **Card catalog** card (or pick the right one of the close matches, or say no). A confirmed
+  card's earn rates (with its points valued in cents), annual fee and statement credits fill the card optimizer
+  and the money advisor; rates you set yourself are never overwritten. Its published rates are shown beside
+  yours, but a published rate is never taken as your own APR: that still comes from your bank feed or statement.
+- **Best new card for your spending:** catalog cards ranked by what they'd add a year on your last 12 months of
+  spending by kind (groceries, gas, dining, travel, transit, streaming, drugstores, everything else) over the best
+  of your own cards, after caps and the annual fee. Rates limited to one merchant, a travel portal, rotating or
+  chosen categories aren't counted on general spending. The welcome offer is shown apart (one time). While a card
+  carries interest, that comes first: the note says so and the ranked savings list leaves new cards out.
+- **Point values:** CardAPI's recommended cents per point for each reward currency (Membership Rewards, Ultimate
+  Rewards...) instead of a flat 1 cent, wherever Buddy values points.
+- In conversation: "what are the Citi Double Cash's terms", "which new card fits my spending", "is my Gold card
+  matched". API: `GET /api/cardapi?view=status|best|card&what=`, `POST /api/cardapi` (confirm, reject, refresh).
+
 ## What the research says, and ideas from research
 
 - **Research** beside a recommendation: Ways to save, Waste and leaks, the credit card (limits used), each strategy

@@ -100,6 +100,13 @@ CATALOG: dict[str, dict] = {
              "auth": {"type": "none"}, "cost": 0.0, "per_minute": 6, "privacy": "public", "no_backup": True,
              "used_for": "the 0% balance transfer and purchase offers in the CFPB's Terms of Credit Card Plans survey "
                          "(its page and data file only)", "moved": True},
+    # CardAPI (cardapi.py): the owner's own key; the whole catalog is downloaded, so nothing about the owner goes out.
+    "cardapi": {"group": "Finance & markets", "title": "CardAPI (credit card catalog)", "hosts": ["https://api.cardapi.dev"],
+                "auth": {"type": "header", "header": "Authorization", "prefix": "Bearer ", "secret": "BUDDY_CARDAPI_KEY"},
+                "cost": 0.0, "per_minute": 30, "privacy": "public", "no_backup": True,
+                "used_for": "the catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, "
+                            "point values), downloaded whole: never the owner's cards, spending or balances",
+                "health": {"path": "/v1/auth/usage"}, "moved": True},
     # Market school (market_school.py): free official data; only series names and tickers go out.
     "fred": {"group": "Finance & markets", "title": "FRED (rates and inflation)", "hosts": ["https://api.stlouisfed.org"],
              "auth": {"type": "param", "secret": "BUDDY_FRED_KEY"}, "cost": 0.0, "per_minute": 60, "privacy": "public",

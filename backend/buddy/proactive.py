@@ -450,6 +450,12 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                 today_s = local_now().date().isoformat()
                 if memory.get("debt:nightly") != today_s and 9 <= local_now().hour < 21:
                     memory.set("debt:nightly", today_s)
+                    from . import cardapi  # noqa: PLC0415  the card catalog first: today's offers
+                    try:
+                        if cardapi.configured():
+                            await asyncio.to_thread(cardapi.refresh, memory)
+                    except Exception:
+                        log.exception("card catalog round failed")
                     for said in await asyncio.to_thread(debt.nightly, memory):
                         await deliver("money", said)
             except Exception:

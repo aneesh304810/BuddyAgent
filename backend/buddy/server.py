@@ -1423,6 +1423,38 @@ async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+@app.get("/api/cardapi", dependencies=[Depends(require_admin)])
+async def api_cardapi(view: str = "status", what: str = "") -> dict:
+    """The CardAPI catalog: status (with the owner's card matches), best (new cards for their spending), card (what)."""
+    from . import cardapi  # noqa: PLC0415
+    try:
+        if view == "best":
+            return await asyncio.to_thread(cardapi.best_new, memory)
+        if view == "card":
+            return await asyncio.to_thread(cardapi.card_info, memory, what[:120])
+        return await asyncio.to_thread(cardapi.status, memory)
+    except ToolError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@app.post("/api/cardapi", dependencies=[Depends(require_admin)])
+async def api_cardapi_act(body: dict) -> dict:
+    """confirm (card_id, slug optional) or reject (card_id) a match; refresh (today's round within the budget)."""
+    from . import cardapi  # noqa: PLC0415
+    action = str(body.get("action") or "")
+    try:
+        if action in ("confirm", "reject"):
+            await asyncio.to_thread(cardapi.decide, memory, int(body.get("card_id") or 0),
+                                    "yes" if action == "confirm" else "no", str(body.get("slug") or "")[:120])
+            return await asyncio.to_thread(cardapi.status, memory)
+        if action == "refresh":
+            await asyncio.to_thread(cardapi.refresh, memory)
+            return await asyncio.to_thread(cardapi.status, memory)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    raise HTTPException(status_code=400, detail="unknown action")
+
+
 @app.post("/api/debt", dependencies=[Depends(require_admin)])
 async def api_debt_act(body: dict) -> dict:
     """The debt tool's actions from the Money page (set_budget, set_apr, add_loan, add_offer, transfer, loan,

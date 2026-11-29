@@ -28,6 +28,7 @@ flowchart LR
         ledger_py["ledger.py<br/>Money in and money out for each card and bank account, from what the…"]
         advisor_py["advisor.py<br/>the money advisor"]
         debt_py["debt.py<br/>a core part of Buddy Finance, beside card benefits, spending and goals"]
+        cardapi_py["cardapi.py<br/>the owner's own key to a catalog of US credit cards (published rates,…"]
         credit_py["credit.py<br/>the score over time, and an alert for anything new on the report"]
         card_optimizer_py["card_optimizer.py<br/>the user's card benefits organized like a benefits tracker, and which…"]
         finops_py["finops.py<br/>what running Buddy costs, all in, this month"]
@@ -74,8 +75,14 @@ flowchart LR
     advisor_py --> benefits_py
     advisor_py --> finance_py
     advisor_py --> review_py
+    debt_py --> cardapi_py
     debt_py --> finance_py
     debt_py --> review_py
+    cardapi_py --> advisor_py
+    cardapi_py --> benefits_py
+    cardapi_py --> card_optimizer_py
+    cardapi_py --> debt_py
+    cardapi_py --> finance_py
     credit_py --> benefits_py
     credit_py --> finance_py
     card_optimizer_py --> benefits_py
@@ -90,7 +97,7 @@ flowchart LR
     review_py --> credit_py
     review_py --> finance_py
     review_py --> plaid_py
-    db[("Your database<br/>bank_accounts, bills, fin_benefit_uses, fin_benefits, fin_cancel_jobs, fin_cancel_proofs, fin_card_catalog, fin_cards and more")]
+    db[("Your database<br/>bank_accounts, bills, cardapi_cards, cardapi_matches, fin_benefit_uses, fin_benefits, fin_cancel_jobs, fin_cancel_proofs and more")]
     money_py --> db
     bankfeed_py --> db
     plaid_py --> db
@@ -98,12 +105,15 @@ flowchart LR
     refunds_py --> db
     advisor_py --> db
     debt_py --> db
+    cardapi_py --> db
     credit_py --> db
     benefits_py --> db
     cancelling_py --> db
     subcancel_py --> db
     merchants_py --> db
     review_py --> db
+    s_cardapi["CardAPI (credit card catalog)<br/>(public data only)"]
+    cardapi_py --> s_cardapi
     s_cfpb["CFPB card-terms survey (public credit card offers)<br/>(public data only)"]
     debt_py --> s_cfpb
     o_0["Buddy Connect"]
@@ -137,6 +147,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `accounts_in_out` | Money in and money out for each linked card and bank account (this_month or last_month): on a card, charged, refunds and credits, payments received; on a bank a | - | ledger.py |
 | `money_advisor` | Advice from the user's own numbers (worked out on the server; you word it, briefly, and never move money) | advice, best_card, rewards, set_reward, confirm_rewards, payoff, payday, income, autopay, goal_add, goal_update, goal_remove, goals, monthly, review, label_transfer | advisor.py |
 | `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide | debt.py |
+| `card_catalog` | The owner's CardAPI catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, point values), kept on Buddy's server and matched ther | status, matches, confirm, reject, card, best_new, refresh | cardapi.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
 | `cost_report` | What running Buddy costs this month, all in, service by service: Claude, the server (DigitalOcean), Zapier, Plaid (banks connected and calls), speech to text an | - | finops.py |
 | `card_benefits` | The user's credit card credits and perks that expire (store, travel, dining, streaming credits...) and their wish list | add, list, used, remove, wish_add, wishes, wish_remove, plan, lookup, lookup_all, setup, add_from_catalog, deals, cards, name_card | benefits.py |
@@ -340,7 +351,36 @@ Calculations (all here)
 
 - Tables: `fin_debt_apr_history`, `fin_debt_aprs`, `fin_debt_avoided`, `fin_debt_balances`, `fin_debt_decisions`, `fin_debt_interest`, `fin_debt_loans`, `fin_debt_negotiations`, `fin_debt_offers`, `fin_debt_transfers`
 - Outside services: CFPB card-terms survey (public credit card offers)
-- Uses: finance.py, gateway.py, market_school.py, memory.py, researchlib.py, review.py, tools.py
+- Uses: cardapi.py, finance.py, gateway.py, market_school.py, memory.py, researchlib.py, review.py, tools.py
+
+### cardapi.py
+
+```text
+CardAPI (cardapi.dev): the owner's own key to a catalog of US credit cards (published rates, fees, intro offers,
+earn rates, statement credits, point values), used four ways, with every match and every number worked out here:
+
+  0% offers      cards with an intro balance-transfer or purchase rate become offers in the Debt & Interest engine
+                 (debt.py, source "cardapi"), beside the CFPB survey and the owner's own offers
+  your cards     each of the owner's cards is matched to the catalog on this server; once the owner confirms a match,
+                 its published earn rates, annual fee and credits fill the card optimizer and the money advisor, and
+                 its published rates (purchase range, cash advance, penalty) are shown beside the owner's own. A
+                 published rate is never taken as the owner's own rate: that stays the statement's or the bank's
+  best new card  catalog cards ranked by what they'd add a year on the owner's real spending (by kind, last 12
+                 months) over the best of their own cards, minus the annual fee; shown only to the owner, with the
+                 issuer's own page (never an affiliate link). While a card carries interest, that comes first
+  point values   CardAPI's recommended cents per point for each reward currency, instead of a flat 1 cent
+
+Privacy: the whole catalog is downloaded (a page of cards at a time, then each card's details), so CardAPI never
+learns which cards the owner has, what they spend or what they owe: it sees catalog requests with the owner's key.
+
+Budget (the Free plan: 100 calls a day, 3,000 a month): at most DAILY_CALLS a day, the list once a week, each card's
+details every DETAIL_DAYS days, point values once a month. A used-up quota (HTTP 429) stops for the day.
+```
+
+- Tables: `cardapi_cards`, `cardapi_matches`
+- Outside services: CardAPI (credit card catalog)
+- Settings: `BUDDY_CARDAPI_COUNTRY`, `BUDDY_CARDAPI_KEY`
+- Uses: advisor.py, benefits.py, card_optimizer.py, debt.py, finance.py, gateway.py, memory.py, tools.py
 
 ### credit.py
 

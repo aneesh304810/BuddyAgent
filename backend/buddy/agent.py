@@ -57,6 +57,7 @@ from .refunds import TOOL as REFUNDS_TOOL
 from .ledger import TOOL as LEDGER_TOOL
 from .researchlib import TOOL as RESEARCH_TOOL
 from .debt import TOOL as DEBT_TOOL
+from .cardapi import TOOL as CARD_CATALOG_TOOL
 from .labtool import TOOL as STRATEGY_LAB_TOOL
 from .scheduling import TOOL as CALENDAR_ADD_TOOL
 from .amazon import TOOL as AMAZON_TOOL
@@ -917,7 +918,7 @@ class Conversation:
         spending += [ROOM_TOOL] if self.room else []
         spending += [REPLY_STYLE_TOOL, transcripts.TRANSCRIPT_TOOL, READ_TOOL, MODE_TOOL, voiceprint.VOICE_TOOL,
                      prices.NOTE_PRICE_TOOL, rides.RIDE_TOOL, formfill.FORM_TOOL, seats.SEAT_TOOL, selfcode.CODE_TOOL,
-                     library.LIBRARY_TOOL, brain.BRAIN_TOOL, finance.FINANCE_TOOL, REFUNDS_TOOL, LEDGER_TOOL, RESEARCH_TOOL, STRATEGY_LAB_TOOL, DEBT_TOOL,
+                     library.LIBRARY_TOOL, brain.BRAIN_TOOL, finance.FINANCE_TOOL, REFUNDS_TOOL, LEDGER_TOOL, RESEARCH_TOOL, STRATEGY_LAB_TOOL, DEBT_TOOL, CARD_CATALOG_TOOL,
                      advisor.ADVISOR_TOOL, benefits.BENEFITS_TOOL, plaid.BANK_TOOL, travel.TRAVEL_TOOL,
                      compliance.COMPLIANCE_TOOL, MERCHANTS_TOOL, CUSTOMIZE_TOOL, CREDIT_TOOL, MARKETS_TOOL, ROUTING_TOOL, TRENDS_TOOL,
                      TRANSIT_TOOL, FLIGHT_TOOL, DECISION_TOOL, MAPS_TOOL,
@@ -1070,6 +1071,9 @@ class Conversation:
         if name == "strategy_lab":  # paper-trading strategies: waiting, approve (asks), make from a paper
             from . import labtool  # noqa: PLC0415
             return await labtool.run_tool(self.memory, args, self.thrift, self.deliver_later)
+        if name == "card_catalog":  # CardAPI's catalog, kept and matched on the server
+            from . import cardapi  # noqa: PLC0415
+            return await asyncio.to_thread(cardapi.run_tool, self.memory, args)
         if name == "debt":  # Debt & Interest: every number by Buddy's code; never applies, transfers or pays
             from . import debt  # noqa: PLC0415
             return await asyncio.to_thread(debt.run_tool, self.memory, args)

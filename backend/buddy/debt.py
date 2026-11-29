@@ -628,6 +628,11 @@ def accounts(memory: Memory, today: date | None = None) -> list[dict]:
         year = memory.db.execute("SELECT COALESCE(SUM(amount), 0) FROM fin_debt_interest WHERE debt = ? AND month >= ?",
                                  (f"card:{c['id']}", add_months(today, -12).isoformat()[:7])).fetchone()[0]
         recent = last is not None and last["month"] >= add_months(today, -2).isoformat()[:7] and last["amount"] > 0
+        try:  # the card's published rates (CardAPI, a confirmed match): shown beside, never taken as the owner's
+            from .cardapi import published  # noqa: PLC0415
+            pub = published(memory, c["id"])
+        except Exception:  # noqa: BLE001
+            pub = None
         out.append({"key": f"card:{c['id']}", "id": c["id"], "kind": "card", "name": c["name"], "issuer": c["issuer"],
                     "last4": c["last4"], "currency": c["currency"], "balance": round(balance, 2),
                     "limit": c["credit_limit"], "minimum": c["minimum_due"] or 0, "due_date": c.get("next_due") or "",
@@ -638,7 +643,7 @@ def accounts(memory: Memory, today: date | None = None) -> list[dict]:
                               "rate_after": promo["rate_after"] or purchase} if promo_live else None,
                     "carrying_balance": recent or bool(aprs.get("purchase", {}).get("interest")),
                     "interest_last_month": round(last["amount"], 2) if recent else 0.0,
-                    "interest_12_months": round(year, 2)})
+                    "interest_12_months": round(year, 2), "published": pub})
     for r in memory.db.execute("SELECT * FROM fin_debt_loans ORDER BY name"):
         out.append({"key": f"loan:{r['id']}", "id": r["id"], "kind": r["kind"], "name": r["name"], "issuer": r["lender"],
                     "last4": "", "currency": "USD", "balance": r["balance"], "limit": None, "minimum": r["minimum"] or 0,
@@ -719,6 +724,8 @@ def overview(memory: Memory, today: date | None = None) -> dict:
             "interest_a_year_at_this_rate": round(this_month * 12, 2), "interest_last_12_months_actual": actual_12,
             "forecast": forecast, "promotions": sorted(promos, key=lambda p: p["ends"]),
             "need": [f"{a['name']}: its interest rate isn't known yet. Share a statement or tell me the APR."
+                     + (f" (The card's published purchase rate is {a['published']['purchase_apr']:g}%; yours may "
+                        "differ.)" if (a.get("published") or {}).get("purchase_apr") else "")
                      for a in unknown],
             "utilisation": utilisation([{"card": a["name"], "balance": a["balance"], "limit": a["limit"]}
                                         for a in rows if a["kind"] == "card"]),
@@ -1402,6 +1409,29 @@ def opportunities(memory: Memory, today: date | None = None) -> dict:
                         "verify": "The charge stops or the spending falls in your transactions."})
     except Exception:  # noqa: BLE001 - no review yet
         log.debug("money review unavailable for the savings ranking", exc_info=True)
+    if not known:  # rewards come after interest: a new card only when nothing carries a balance
+        try:
+            from .cardapi import best_new  # noqa: PLC0415
+            top = (best_new(memory, today, 1).get("cards") or [None])[0]
+        except Exception:  # noqa: BLE001
+            top = None
+        if top:
+            out.append({"key": f"newcard:{top['slug']}", "area": "rewards", "what": f"Add {top['card']}",
+                        "situation": "Your spending earns less on some kinds than this card would.",
+                        "action": f"Consider applying for {top['card']}; use it for "
+                                  f"{', '.join(top['where_it_wins']) or 'what it earns most on'}.",
+                        "impact": top["extra_a_year"], "impact_per": "a year, after its annual fee",
+                        "yearly": top["extra_a_year"],
+                        "method": "Its published earn rates (point values from CardAPI) on your last 12 months' "
+                                  "spending by kind, minus the best of your own cards and its annual fee.",
+                        "assumptions": ["you spend like the last 12 months", "you use it where it wins"],
+                        "sources": [f"CardAPI catalog, verified {top['verified']}" + (f": {top['page']}" if top["page"]
+                                                                                      else "")],
+                        "risks": "A hard inquiry and a new account; rewards only pay if every statement is paid in full.",
+                        "eligibility": f"Credit score from {top['credit_score_min']}" if top.get("credit_score_min")
+                        else "The issuer decides approval.",
+                        "confidence": "medium", "approval": "You apply (Buddy never does).",
+                        "verify": "The card in your bank feed, and its rewards on statements."})
     told = {r["what"]: r["answer"] for r in memory.db.execute(
         "SELECT what, answer FROM fin_debt_decisions WHERE id IN (SELECT MAX(id) FROM fin_debt_decisions GROUP BY what)")}
     for o in out:
@@ -1452,6 +1482,8 @@ def purge(memory: Memory, today: date | None = None) -> int:
         n += db.execute(f"DELETE FROM {table} WHERE (debt LIKE 'card:%' AND CAST(substr(debt, 6) AS INTEGER) NOT IN "
                         f"{cards}) OR (debt LIKE 'loan:%' AND CAST(substr(debt, 6) AS INTEGER) NOT IN "
                         "(SELECT id FROM fin_debt_loans))").rowcount  # nosec B608 - fixed names
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'cardapi_matches'").fetchone():  # a removed card's match
+        n += db.execute(f"DELETE FROM cardapi_matches WHERE card_id NOT IN {cards}").rowcount  # nosec B608 - fixed
     n += db.execute("DELETE FROM fin_debt_avoided WHERE (kind = 'negotiation' AND ref NOT IN (SELECT id FROM "
                     "fin_debt_negotiations)) OR (kind = 'transfer' AND ref NOT IN (SELECT id FROM fin_debt_transfers))"
                     ).rowcount

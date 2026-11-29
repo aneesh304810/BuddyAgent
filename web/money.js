@@ -153,7 +153,7 @@ function render() {
       <span class="muted"> · ${esc(w.why)}</span>${rlink(w.research)}</span><span class="amt" style="color:var(--bad)">${money(w.amount)}</span></div>`).join("")));
   if (d.opportunities.length) parts.push(card(`Ways to save · ${money(d.possible_yearly_savings)} a year`,
     d.opportunities.map((o) => `<div class="save"><b>${money(o.yearly)}</b><span>${esc(o.do)}${rlink(o.research)}</span></div>`).join("")));
-  parts.push('<div id="debt"></div><div id="saverank"></div><div id="ideas"></div><div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
+  parts.push('<div id="debt"></div><div id="saverank"></div><div id="cardcat"></div><div id="ideas"></div><div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
   parts.push(card("Groceries", `<p class="muted" style="margin:0">This week's plan, coupons to clip, grocery deals and what you've saved.</p>
     <p style="margin:8px 0 0"><a href="groceries.html" style="color:var(--accent)">Open Groceries →</a></p>`));
   parts.push(card("Your email", `<p class="muted" style="margin:0">See the kinds of email you get, and choose what Buddy does with each.</p>
@@ -181,6 +181,7 @@ function render() {
   document.querySelectorAll("[data-month]").forEach((el) => el.onclick = () => load(el.dataset.month));
   loadDebt();
   loadSaveRank();
+  loadCardCatalog();
   loadIdeas();
   loadCancels();
   loadInOut();
@@ -318,6 +319,38 @@ async function loadSaveRank(body) {
     esc(got.note));
   box.querySelectorAll("[data-rank]").forEach((b) => b.onclick = () =>
     loadSaveRank({ action: "decide", what: ops[+b.dataset.rank].key, answer: b.dataset.a }));
+}
+
+// The card catalog (CardAPI, your own key): downloaded whole and matched here, so CardAPI never learns your cards.
+// Confirm each match once; then the best new cards for your real spending (published terms, never an affiliate link).
+async function loadCardCatalog(body) {
+  const box = $("cardcat");
+  if (!box) return;
+  let st, best;
+  try {
+    st = body ? await api("/api/cardapi", body) : await api("/api/cardapi");
+    best = st.cards ? await api("/api/cardapi?view=best") : { cards: [] };
+  } catch { box.innerHTML = ""; return; }
+  if (!st.set_up && !st.cards) { box.innerHTML = ""; return; }
+  const ask = st.matches.filter((m) => m.status === "proposed");
+  const done = st.matches.filter((m) => m.status === "confirmed");
+  const asks = ask.map((m) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">
+      Is your <b>${esc(m.card)}</b>${m.last4 ? ` ••${esc(m.last4)}` : ""} the ${esc(m.catalog_name)}?
+      <span class="f" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn" data-cc="${m.card_id}" data-a="confirm">Yes</button>
+      ${m.others.map((o) => `<button class="btn" data-cc="${m.card_id}" data-a="confirm" data-slug="${esc(o.slug)}">It's the ${esc(o.name)}</button>`).join("")}
+      <button class="btn" data-cc="${m.card_id}" data-a="reject">No</button></span></span></div>`).join("");
+  const mine = done.length ? `<p class="muted" style="margin:6px 0">Matched: ${done.map((m) => esc(m.card)).join(", ")} (their earn rates, credits and published fees come from the catalog).</p>` : "";
+  const top = (best.cards || []).map((c) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${esc(c.card)}</b>
+      <small class="muted" style="display:block">Wins on ${esc(c.where_it_wins.join(", ") || "—")} · annual fee ${money(c.annual_fee || 0)}${c.first_year_fee_waived ? " (first year waived)" : ""}${c.credit_score_min ? ` · credit score from ${esc(c.credit_score_min)}` : ""}</small>
+      ${c.welcome_offer ? `<small class="muted" style="display:block">Welcome offer: ${esc(c.welcome_offer)}</small>` : ""}
+      ${/^https:\/\//.test(c.page || "") ? `<small style="display:block"><a href="${esc(c.page)}" target="_blank" rel="noopener">Issuer's page</a> <span class="muted">· verified ${esc(c.verified)}</span></small>` : ""}</span>
+      <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">+${money(c.extra_a_year)}<small class="muted" style="display:block">a year</small></span></div>`).join("");
+  box.innerHTML = card("Card catalog", (asks ? `<p style="margin:0 0 4px"><b>Confirm your cards</b></p>` + asks : "") + mine
+      + (top ? `<p style="margin:10px 0 4px"><b>Best new card for your spending</b></p>` + top + `<p class="muted" style="margin:4px 0">${esc(best.note)}</p>` : "")
+      + `<p class="muted" style="margin:6px 0 0">${esc(st.status)} · ${st.cards} cards, ${st.offers_for_debt} 0% offers for your debt comparisons</p>`,
+    "Downloaded whole and matched on your server: CardAPI never learns which cards you have.");
+  box.querySelectorAll("[data-cc]").forEach((b) => b.onclick = () =>
+    loadCardCatalog({ action: b.dataset.a, card_id: Number(b.dataset.cc), slug: b.dataset.slug || "" }));
 }
 
 // Ideas from research: once a month, Claude fits the strongest papers in your research library (money, investing,

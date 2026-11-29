@@ -151,6 +151,15 @@ by [ACCESS_CONTROL.md](ACCESS_CONTROL.md): do its one-time setup (section 10) be
 Optional, so offboarding can remove tailnet devices by itself (Tailscale → Settings → Keys → API key):
 `sudo bash /opt/buddy/deploy/set.sh BUDDY_TAILSCALE_API_KEY`
 
+## 5d. CardAPI (credit card catalog)
+1. Chrome → **cardapi.dev** → **Sign up** (the Free plan needs no card) → copy the key (`ck_live_...`).
+2. `sudo bash /opt/buddy/deploy/set.sh BUDDY_CARDAPI_KEY` → paste.
+
+Buddy downloads the whole US catalog (about 360 cards) once a week, at most 60 calls a day of the Free plan's
+100, so CardAPI never learns which cards you have. Then: confirm your cards on the Money page (**Card catalog**),
+and see the best new card for your spending and the catalog's 0% offers in your debt comparisons.
+`BUDDY_CARDAPI_COUNTRY=CA` switches to the Canadian catalog.
+
 ## 5c. Travel (flights and hotels)
 
 ```
