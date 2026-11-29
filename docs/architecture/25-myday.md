@@ -13,14 +13,18 @@ flowchart LR
     subgraph Modules["Modules"]
         myday_py["myday.py<br/>Buddy as the owner's personal manager and assistant"]
         mydaylearn_py["mydaylearn.py<br/>MyDay learns from the owner's feedback, and asks before each rule"]
+        daymeals_py["daymeals.py<br/>breakfast, lunch and dinner for the day and how much to drink, worked…"]
     end
     you --> t_my_day
     t_my_day --> myday_py
+    myday_py --> daymeals_py
     myday_py --> mydaylearn_py
     mydaylearn_py --> myday_py
-    db[("Your database<br/>myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads")]
+    daymeals_py --> myday_py
+    db[("Your database<br/>myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads, water_log and more")]
     myday_py --> db
     mydaylearn_py --> db
+    daymeals_py --> db
     o_0["Claude"]
     myday_py -. uses .-> o_0
     o_1["Email, messages and apps"]
@@ -82,7 +86,7 @@ The assistant  priorities for the day (overdue first, then what has a time, then
 ```
 
 - Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
-- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, mydaylearn.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, mydaylearn.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
 
 ### mydaylearn.py
 
@@ -112,6 +116,42 @@ by code only (the Privacy Gateway). Everything stays on the owner's server; feed
 
 - Tables: `myday_feedback`, `myday_marks`, `myday_rules`
 - Uses: agent.py, config.py, memory.py, myday.py, tools.py, usage.py
+
+### daymeals.py
+
+```text
+MyDay's meals and water: breakfast, lunch and dinner for the day and how much to drink, worked out by code on the
+owner's server from their Oura Ring (last night's sleep and readiness, the day's activity, their usual wake and
+bed times), the day's schedule (a meeting over lunch, a flight, an evening out, a trip), the weather, and what
+Buddy knows about them (weight and sex, their labs, their diet plan's targets and cuisines). No AI model is given
+any of it (the Privacy Gateway). Not medical advice.
+
+Meals   the diet plan's menu for the day (dietplan.py: USDA numbers, the owner's cuisines), adjusted:
+        - after poor sleep or low readiness (under 6 hours asleep, or a sleep score or readiness under 70): a
+          protein-first breakfast (the option with the most protein), protein with every carbohydrate, the last
+          coffee 8 hours before the usual bedtime, and dinner earlier (3.5 hours before bed) and lighter;
+        - a very active day (active calories 30% over the 14-day average, or 45 minutes or more of medium or
+          vigorous activity): 10% more food, and protein within 2 hours after the workout; a rest day (under 70%
+          of the average by the evening): 5% less;
+        - the schedule: a meeting over lunch -> eat before or after it, packed or quick; a flight -> eat before
+          leaving for the airport, pack fruit and nuts; dinner out -> what to choose there; on a trip -> the trip
+          guide's food picks for that city.
+        Times: breakfast within an hour of waking (Oura's usual wake time), lunch at 12:30 (moved around
+        meetings), dinner 3 hours before the usual bedtime.
+Water   the day's target: the National Academies' adequate intake from drinks (about 3.0 L for men, 2.2 L for
+        women, 2.5 L when Buddy doesn't know), plus the day's activity (about 1 ml per active calorie over 300, up
+        to 1.5 L), heat (0.5 L on a day over 30 °C, 0.25 L over 25 °C) and a flight (0.5 L). A fluid limit the
+        owner's doctor gave them, set here, wins. With an eGFR under 30 in their labs there's no target and no
+        reminder until they set their doctor's limit. Logged with a tap (a glass, 250 ml; a bottle, 500 ml).
+Reminders  only when the owner is 400 ml or more behind the day's pace, in their waking hours (the usual wake
+        time to an hour before the usual bedtime), not during a calendar event or a flight, at least 90 minutes
+        apart (3 hours after three in a row went unanswered), at most 6 a day, and not in an hour of the day when
+        the last three there went unanswered: Buddy learns when they want them. A reminder is answered by a glass
+        logged within 45 minutes. The owner's thumbs on these messages quiet them too (attention.py).
+```
+
+- Tables: `water_log`, `water_nudges`
+- Uses: dietplan.py, memory.py, myday.py, oura.py, prevention.py, tools.py, weather.py
 
 ## How it connects
 

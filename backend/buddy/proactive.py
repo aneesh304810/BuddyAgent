@@ -541,6 +541,17 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                         await deliver("travel", text)
             except Exception:
                 log.exception("MyDay round failed")
+            try:  # MyDay water: a reminder only when it helps (behind the day's pace, awake, not in a meeting),
+                # learned from which ones the owner answers; by code, no AI model
+                from . import daymeals  # noqa: PLC0415
+                stamp = datetime.now(timezone.utc)
+                if (memory.get("water:check_at") or "") < (stamp - timedelta(minutes=10)).isoformat():
+                    memory.set("water:check_at", stamp.isoformat())
+                    text = await asyncio.to_thread(daymeals.reminder, memory)
+                    if text:
+                        await deliver("health", text, topic="water")
+            except Exception:
+                log.exception("water reminder failed")
             try:  # the brain connects: plans in new emails, notifications and uploads; upcoming flights tracked
                 from .connect import Connect  # noqa: PLC0415
                 for text in await Connect(memory).scan():

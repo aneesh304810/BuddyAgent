@@ -1478,6 +1478,9 @@ async def api_myday(view: str = "today", month: str = "", trip: str = "", start:
         if view == "learn":
             from . import mydaylearn  # noqa: PLC0415
             return await asyncio.to_thread(mydaylearn.view, memory)
+        if view == "body":  # meals and water: by code from Oura and the day, never given to an AI model
+            from . import daymeals  # noqa: PLC0415
+            return await asyncio.to_thread(daymeals.view, memory)
     except (ToolError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     raise HTTPException(status_code=404, detail="no such view")
@@ -1489,7 +1492,8 @@ async def api_myday_act(body: dict) -> dict:
     refresh (read new booking emails), approve / reject (who: a forwarder), pin / unpin (who), home (who).
     The owner's feedback: correct (what: done|hide|not_trip|not_urgent|group, key, title, value, sender, kind) one
     item, with the rule it might teach asked back; put_back (what, key); answer (id, yes) a question; undo_rule (id);
-    review (text: the evening review in their own words)."""
+    review (text: the evening review in their own words). Water: water (ml), water_undo, water_limit (ml, 0 to
+    clear: a fluid limit from the owner's doctor)."""
     from . import myday, mydaylearn  # noqa: PLC0415
     action = str(body.get("action") or "")
     try:
@@ -1509,6 +1513,14 @@ async def api_myday_act(body: dict) -> dict:
             return await mydaylearn.review(memory, str(body.get("text") or "")[:2000])
         if action == "home":
             return {"said": await asyncio.to_thread(myday.set_home, memory, str(body.get("who") or ""))}
+        if action in ("water", "water_undo", "water_limit"):
+            from . import daymeals  # noqa: PLC0415
+            if action == "water":
+                return await asyncio.to_thread(daymeals.log_water, memory, int(body.get("ml") or 0))
+            if action == "water_undo":
+                return await asyncio.to_thread(daymeals.undo_water, memory)
+            said = await asyncio.to_thread(daymeals.set_limit, memory, int(body.get("ml") or 0))
+            return {"said": said, **await asyncio.to_thread(daymeals.water, memory)}
         if action == "done":
             return await asyncio.to_thread(myday.mark, memory, str(body.get("key") or "")[:160], bool(body.get("done", True)))
         if action == "advise":
@@ -1525,7 +1537,7 @@ async def api_myday_act(body: dict) -> dict:
         if action in ("pin", "unpin"):
             return {"said": await asyncio.to_thread(myday.set_people, memory, str(body.get("who") or ""), action == "pin"),
                     "pinned": myday.people(memory)}
-    except ToolError as e:
+    except (ToolError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     raise HTTPException(status_code=400, detail="unknown action")
 

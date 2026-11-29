@@ -78,6 +78,26 @@ bookings, what's still to do, the packing left, the advisory. Each morning of th
 plan, tonight's stay, the guide's picks for the day or the city, a safety tip and the emergency number, today's
 to-dos. About two hours before each booked thing: where to be.
 
+## Meals and water (Today)
+Worked out by code on your server from your Oura Ring, your day and your diet plan (Health → Diet: USDA numbers,
+your cuisines); no AI model sees any of it. Not medical advice.
+- **Your meals today:** breakfast, lunch, a snack and dinner, each with a time and what changed and why. After a
+  short or restless night (under 6 hours, or a sleep score or readiness under 70): a protein-first breakfast, more
+  of the day's food earlier, dinner earlier (3.5 hours before your usual bedtime) and lighter, and the last coffee
+  8 hours before bed. A very active day (30% over your usual active calories, or 45 minutes of medium or vigorous
+  activity): 10% more food and protein after the workout; a quiet day: a little less. A meeting over lunch moves
+  lunch to a free slot; a flight: eat before you leave and pack snacks; dinner out: what to choose there; on a
+  trip: your trip guide's food picks for that city. Times follow your usual wake and bed times from Oura.
+- **Water:** today's target with its reasons (about 3.0 L from drinks for men and 2.2 L for women, from the
+  National Academies; more for the day's activity, heat over 25 °C, and a flight), what you've had, and whether
+  you're on pace. Tap **+ Glass** or **+ Bottle**. A fluid limit from your doctor, set on the card, wins; with
+  very low kidney function in your labs (an eGFR under 30) Buddy sets no target and sends no reminder until you
+  set your doctor's limit.
+- **Water reminders** come only when you're 400 ml or more behind the day's pace, while you're awake (your usual
+  wake time to an hour before bed), never in a meeting or around a flight, at least 90 minutes apart, at most 6 a
+  day. Buddy learns when you want them: three in a row without a glass after them and it waits 3 hours; an hour
+  of the day where the last three went unanswered gets none. Your thumbs on them quiet them too.
+
 ## Your feedback, and what Buddy learns from it
 Every item has a tick (done) and **⋯**: Hide, Not part of a trip (bookings), and for email Not urgent, Hide, Move
 to another group, Always show this sender. A trip's bookings have **Not part of this trip**. The item changes at

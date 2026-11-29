@@ -1684,6 +1684,8 @@ async def round_(memory: Memory, today: date | None = None, advise_fn=None) -> l
     try:
         from . import mydaylearn  # noqa: PLC0415
         mydaylearn.purge(memory, today)
+        from . import daymeals  # noqa: PLC0415
+        daymeals.purge(memory, today)
     except Exception:  # noqa: BLE001
         log.debug("myday: feedback purge failed", exc_info=True)
     for t in trips(memory, today):

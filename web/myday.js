@@ -117,8 +117,46 @@ function wireLearn() {
 }
 
 // --- Today --------------------------------------------------------------------------------------------------------
+// --- Meals and water: by code on your server from Oura and your day; no AI model sees them -----------------------
+function waterCard(w) {
+  if (!w) return "";
+  if (!w.target_ml) return card("💧 Water", `<p class="muted" style="margin:0">${esc(w.how.join(" "))}</p>${limitForm(w)}`);
+  const pct = Math.min(100, Math.round(100 * w.had_ml / w.target_ml));
+  const pace = w.behind_ml >= 250 ? `<span class="pill warn">${(w.behind_ml / 1000).toFixed(2)} L behind the day's pace</span>` : '<span class="pill good">on pace</span>';
+  return card("💧 Water", `<p class="m-top" style="display:flex;justify-content:space-between;margin:0"><b>${(w.had_ml / 1000).toFixed(2)} of ${(w.target_ml / 1000).toFixed(1)} L</b>${pace}</p>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="f" style="margin-top:10px"><button class="btn solid" data-water="${w.glass}">+ Glass (${w.glass} ml)</button><button class="btn" data-water="${w.bottle}">+ Bottle (${w.bottle} ml)</button>${w.log.length ? '<button class="btn" id="waterUndo">Undo</button>' : ""}</div>
+    <p class="why">Today's target: ${esc(w.how.join(", "))}. Reminders come only when you're behind, between ${esc(w.awake.from)} and ${esc(w.awake.to)}, and never in a meeting.</p>
+    ${w.tips.length ? `<ul class="plain">${w.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}${limitForm(w)}`);
+}
+
+function limitForm(w) {
+  return `<details style="margin-top:8px"><summary class="muted">My doctor gave me a fluid limit</summary><div class="f"><input id="waterLimit" class="narrow" inputmode="numeric" placeholder="ml a day" value="${w.limit_ml || ""}"><button class="btn" id="waterLimitSave">Save</button></div></details>`;
+}
+
+function mealsCard(m) {
+  if (!m || !m.meals.length) return "";
+  const rows = m.meals.map((x) => `<div class="slot"><span class="t">${esc(x.time)}</span><span class="what"><b>${esc(x.name)}</b> <span class="muted">· ${x.kcal} kcal · ${x.protein_g} g protein</span>
+      <small>${x.items.map((i) => `${esc(i.name)} (${esc(i.amount)})`).join(", ")}</small>${x.why.map((y) => `<small>💡 ${esc(y)}</small>`).join("")}</span></div>`).join("");
+  const top = m.signals.length ? `<p class="muted" style="margin:0 0 6px">From your Oura Ring: ${esc(m.signals.join(" · "))}</p>` : (m.oura ? "" : '<p class="muted" style="margin:0 0 6px">Link your Oura Ring (Health) and the meals follow your sleep and activity.</p>');
+  return card("🍽️ Your meals today", top + rows + (m.tips.length ? `<ul class="plain">${m.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "")
+    + (m.missing.length ? `<p class="note">For calorie targets Buddy needs ${esc(m.missing.join(", "))}.</p>` : ""), esc(m.note));
+}
+
+function wireBody() {
+  document.querySelectorAll("[data-water]").forEach((b) => b.onclick = async () => {
+    try { const w = await api("/api/myday", { action: "water", ml: Number(b.dataset.water) }); $("waterBox").innerHTML = waterCard(w); wireBody(); notice(`${(w.had_ml / 1000).toFixed(2)} L today`); }
+    catch (e) { notice(e.message); }
+  });
+  if ($("waterUndo")) $("waterUndo").onclick = async () => { try { $("waterBox").innerHTML = waterCard(await api("/api/myday", { action: "water_undo" })); wireBody(); } catch (e) { notice(e.message); } };
+  if ($("waterLimitSave")) $("waterLimitSave").onclick = async () => {
+    try { const w = await api("/api/myday", { action: "water_limit", ml: Number($("waterLimit").value || 0) }); notice(w.said); $("waterBox").innerHTML = waterCard(w); wireBody(); }
+    catch (e) { notice(e.message); }
+  };
+}
+
 async function showToday() {
-  const t = await api("/api/myday?view=today");
+  const [t, body] = await Promise.all([api("/api/myday?view=today"), api("/api/myday?view=body").catch(() => null)]);
   const parts = [];
   parts.push(`<section class="card"><p class="hero">${esc(t.hello)} · ${esc(day(t.day))}</p>
     ${t.weather ? `<p class="muted" style="margin:0">☀️ ${esc(t.weather)}</p>` : ""}
@@ -136,6 +174,7 @@ async function showToday() {
   if (t.needs_you.length) parts.push(card("Needs you", `<ul class="plain">${t.needs_you.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
   if (t.plan.length) parts.push(card("Your plan for today", t.plan.map((p) => `<div class="slot${p.fixed ? "" : " sugg"}"><span class="t">${esc(p.time)}</span><span class="what">${ICON[p.kind] || "•"} ${esc(p.what)}${p.fixed ? "" : "<small>suggested time</small>"}</span></div>`).join(""),
     "Fixed times stay; dashed ones are Buddy's suggestion for your free hours."));
+  if (body) parts.push(mealsCard(body.meals), `<div id="waterBox">${waterCard(body.water)}</div>`);
   if (t.email && t.email.count) parts.push(emailCard(t.email, true));
   if (t.nudges.length) parts.push(card("Heads-up", `<ul class="plain">${t.nudges.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
   if (t.items.length) parts.push(card("Everything due today", t.items.map(itemRow).join("")));
@@ -146,6 +185,7 @@ async function showToday() {
   $("main").innerHTML = parts.join("");
   wireCommon();
   wireLearn();
+  wireBody();
   const plan = (scope) => async () => {
     $("planText").innerHTML = '<p class="muted">Writing your plan…</p>';
     try { const got = await api("/api/myday", { action: "plan", scope }); $("planText").innerHTML = `<p class="answer">${esc(got.plan)}</p>`; }

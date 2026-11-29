@@ -296,18 +296,22 @@ def _build(template, kcal_target: float | None, pre: bool) -> dict:
             "totals": _sum(rows)}
 
 
-def menu(memory: Memory, day: date | None = None, swap: dict | None = None) -> dict:
-    """A day's menu fitted to the targets. swap: meal letter -> how many templates further to rotate."""
+def menu(memory: Memory, day: date | None = None, swap: dict | None = None, scale: float = 1.0,
+         shares: dict | None = None) -> dict:
+    """A day's menu fitted to the targets. swap: meal letter -> how many templates further to rotate. scale: the
+    day's calories against the usual (MyDay: 1.1 on a very active day, 0.95 on a rest day). shares: each meal's
+    part of the day (MyDay: a lighter dinner after a poor night)."""
+    share = {**SHARE, **(shares or {})}
     day = day or local_now().date()
     t, pr = targets(memory), prefs(memory)
-    kcal = t["calories"]["value"]
+    kcal = round(t["calories"]["value"] * scale) if t["calories"]["value"] else None
     meals = []
     for m in "blds":
         options = [tp for tp in TEMPLATES if tp[2] == m and _allowed(tp, pr)]
         if not options:
             continue
         pick = options[(day.toordinal() + "blds".index(m) + int((swap or {}).get(m, 0))) % len(options)]
-        meals.append(_build(pick, kcal * SHARE[m] if kcal else None, t["prediabetes"]) | {"options": len(options)})
+        meals.append(_build(pick, kcal * share[m] if kcal else None, t["prediabetes"]) | {"options": len(options)})
     low = t["protein_g"]["low"]
     snack = next((x for x in meals if x["meal"] == "s"), None)
     added = 0
