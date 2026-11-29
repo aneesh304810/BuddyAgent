@@ -216,3 +216,38 @@ def test_labels_by_code():
     assert researchlib.kind_of("Effect of X: a randomized controlled trial", ("Journal Article",), venue="JAMA")[0] == \
         "randomised trial"
     assert researchlib.sample_of("We enrolled 2,104 participants.") == "2,104 participants"
+
+
+def test_the_research_behind_a_recommendation_is_by_topic_strongest_first(mem):
+    researchlib._ready(mem)
+    for i, (title, kind, retracted) in enumerate((("Sodium intake and blood pressure: a cohort", "observational study", 0),
+                                                 ("Sodium reduction and blood pressure: a meta-analysis", "meta-analysis", 0),
+                                                 ("Sodium and blood pressure: retracted trial", "randomised trial", 1))):
+        key = researchlib._keep(mem, "health", title=title, url=f"https://europepmc.org/article/MED/{i}", pmid=str(900 + i),
+                                abstract=f"{title}. Lower sodium lowered blood pressure.", venue="Hypertension",
+                                kind=kind, reviewed="journal", retracted=bool(retracted))
+        researchlib._abstract_passage(mem, key, f"{title}. Lower sodium lowered blood pressure.")
+    mem.db.commit()
+    assert researchlib.topic_for("Takes today's sodium to 2,400 mg, over 1,500 mg.") == "sodium blood pressure"
+    assert researchlib.topic_for("Has peanut: peanut is on your allergy list.") == ""
+    got = researchlib.evidence_for(mem, "sodium blood pressure")
+    assert [p["kind"] for p in got] == ["meta-analysis", "observational study"]  # strongest first, never retracted
+    assert researchlib.evidence_for(mem, "sodium blood pressure", collections=("finance",)) == []
+    assert researchlib.evidence_for(mem, "") == []
+
+
+def test_diet_lines_and_checkups_carry_their_research_topic(tmp_path):
+    from datetime import timedelta
+
+    from buddy import dietcheck, healthrecords, prevention
+    from buddy.tools import local_now
+    m = Memory(tmp_path / "b.db")
+    today = local_now().date()
+    for d in range(10):
+        healthrecords.record(m, "health_connect", (today - timedelta(days=d)).isoformat(), {"weight_kg": 80})
+    prevention.save_profile(m, {"birth_year": today.year - 50, "sex": "male", "height_cm": 175})
+    got = dietcheck.check(m, "Pizza", {"kcal": 290, "sodium_mg": 680, "sat_fat_g": 5.5, "protein_g": 12}, 300)
+    sodium = next(x for x in got["lines"] if "sodium" in x["text"])
+    assert sodium["research"] == "sodium blood pressure" and "2,040" not in sodium["research"]  # topic words only
+    items = prevention.view(m)["items"]
+    assert items and all(i["research"].endswith("screening") for i in items)

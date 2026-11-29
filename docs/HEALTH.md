@@ -334,7 +334,13 @@ sub-tabs under them, and the page remembers where you were.
     research library and the Intelligence Platform first, summarises what they hold with the source of each claim,
     and only then searches the web for what they don't cover, saying which part came from where. Your question goes
     to Claude: leave your own health numbers out of it. Population research describes
-    groups, not you: it isn't advice. The **finance** collection also feeds the strategy lab (INTELLIGENCE.md):
+    groups, not you: it isn't advice. **What the research says** under a recommendation (the diet check's lines,
+    the plate verdict's reasons, each screening in Labs → Checkups): **Research** shows the two or three strongest
+    papers in your library on that recommendation's topic ("sodium blood pressure", "blood pressure screening"),
+    guidelines and meta-analyses first, never a retracted one. Buddy's code picks them by the topic's words, on your
+    server: your numbers never go into it and no AI model sees them. The recommendation itself still follows the
+    guidelines and your own numbers; the papers are the evidence to read, not a second opinion.
+    The **finance** collection also feeds the strategy lab (INTELLIGENCE.md):
     up to three testable papers a night, and **Make a strategy** on a finance paper's page.
 - **Learn → Supplements:** look up a product in the NIH Office of Dietary Supplements' Label Database (no key):
   products sold now first, then ones no longer sold. Open a label to see each ingredient per serving, its share of

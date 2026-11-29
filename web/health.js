@@ -1062,7 +1062,7 @@ function plateCard() {
       ${c.why && c.verdict !== "skip" ? `<p class="why" style="margin:4px 0">${esc(c.why)}</p>` : ""}
       <p style="margin:6px 0">${num(t.kcal)} kcal · ${num(t.protein_g)} g protein · ${num(t.carbs_g)} g carbs · ${num(t.fat_g)} g fat${t.sodium_mg != null ? ` · ${num(t.sodium_mg)} mg sodium` : ""}</p>
       ${c.style.label ? `<p class="why" style="margin:4px 0"><b>Style: ${esc(c.style.label)}.</b> ${esc(c.style.text)}</p>` : ""}
-      ${c.lines.map((l) => `<p class="why" style="margin:4px 0 0">${l.tip ? "<b>Tip:</b>" : `<b aria-hidden="true">${mark[l.level] || "·"}</b>`} ${esc(l.text)}</p>`).join("")}
+      ${c.lines.map((l) => `<div class="why" style="margin:4px 0 0">${l.tip ? "<b>Tip:</b>" : `<b aria-hidden="true">${mark[l.level] || "·"}</b>`} ${esc(l.text)}${researchBtn(l.research)}</div>`).join("")}
       <details style="margin-top:6px"><summary class="why" style="cursor:pointer">What this rests on</summary>
         ${[...new Set(c.lines.map((l) => l.why))].map((w) => `<p class="why" style="margin:4px 0 0">${esc(w)}</p>`).join("")}</details>` : "";
   const missing = p.unmatched.length ? `<p class="muted" style="margin:8px 0 0">No USDA match for ${esc(p.unmatched.join(", "))}: look ${p.unmatched.length === 1 ? "it" : "them"} up below.</p>` : "";
@@ -1093,6 +1093,35 @@ function wirePlate() {
     plateAI = null;
   };
 }
+// What the research says: the strongest papers in your research library on a recommendation's topic (its topic
+// words, never your numbers), found by Buddy's code on your server. The recommendation itself follows the guidelines.
+const evid = {};
+function researchBtn(topic) {
+  if (!topic) return "";
+  const e = evid[topic];
+  return ` <button class="btn" data-evid="${esc(topic)}" style="padding:1px 9px;font-size:12px">${e && e.open ? "Hide research" : "Research"}</button>${e && e.open ? evidBox(topic) : ""}`;
+}
+function evidBox(topic) {
+  const e = evid[topic];
+  if (e.busy) return `<p class="muted" style="margin:4px 0 0">Looking in your research library…</p>`;
+  if (e.failed) return `<p class="err" style="padding:4px 0">${esc(e.failed)}</p>`;
+  if (!e.papers.length) return `<p class="why" style="margin:4px 0 0">Nothing in your research library on this yet: it grows each night. <a href="research.html">Ask the library →</a></p>`;
+  const label = (q) => [q.kind, q.reviewed === "preprint" || q.reviewed === "working paper" ? "not peer-reviewed" : "", q.year, q.sample].filter(Boolean).map(esc).join(" · ");
+  return `<div style="margin:4px 0 0;padding-left:10px;border-left:2px solid var(--line)">${e.papers.map((q) => `<p class="why" style="margin:3px 0">${/^https:\/\//.test(q.url || "") ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.title)}</a>` : esc(q.title)} <span class="muted">(${label(q)})</span></p>`).join("")}
+    <p class="why" style="margin:3px 0">${esc(e.note || "")} <a href="research.html">Ask the library →</a></p></div>`;
+}
+function wireEvid() {
+  $("main").querySelectorAll("[data-evid]").forEach((b) => b.onclick = async (ev) => {
+    ev.preventDefault();
+    const t = b.dataset.evid, cur = evid[t];
+    if (cur && cur.open) { cur.open = false; render(); return; }
+    if (cur && cur.papers) { cur.open = true; render(); return; }
+    evid[t] = { busy: true, open: true }; render();
+    try { evid[t] = { ...(await api(`/api/research/evidence?q=${encodeURIComponent(t)}`)), open: true }; }
+    catch (err) { evid[t] = { failed: err.message, open: true }; }
+    render();
+  });
+}
 const listText = (v) => (Array.isArray(v) ? v.join(", ") : String(v ?? ""));
 // Does it fit? The server's code checks the picked food at this portion against the goal, the guidelines, your labs
 // and your allergies (dietcheck.py), before it is added.
@@ -1113,7 +1142,7 @@ function fitBox(f, grams) {
   if (got.failed) return `<p class="why" style="margin:8px 0 0;color:var(--bad)">${esc(got.failed)}</p>`;
   const [word, cls] = FIT[got.verdict] || [got.headline, ""];
   const mark = { stop: "✕", watch: "!", good: "✓", info: "·" };
-  const line = (l) => `<p class="why" style="margin:4px 0 0"><b aria-hidden="true">${mark[l.level] || "·"}</b> ${esc(l.text)}</p>`;
+  const line = (l) => `<div class="why" style="margin:4px 0 0"><b aria-hidden="true">${mark[l.level] || "·"}</b> ${esc(l.text)}${researchBtn(l.research)}</div>`;
   const why = [...new Set([...got.lines, ...(got.goal ? [got.goal] : [])].map((l) => l.why))];
   return `<div class="fit" style="margin-top:8px"><span class="pill ${cls}">${esc(word)}</span>
     ${got.lines.map(line).join("")}
@@ -1474,6 +1503,7 @@ function chkItem(i) {
   const when = i.last ? `Last ${esc(i.last)}${i.next ? ` · next ${esc(i.next)}` : ""}` : (i.once ? "Once" : esc(i.often));
   return `<div class="line" style="align-items:flex-start"><div class="what">${esc(i.title)}<small>${esc(i.test)}</small><small>${when}</small>
       ${(i.review || []).map((r) => `<p class="why">${esc(r)} Its rule here may be out of date until Buddy's rules are updated.</p>`).join("")}
+      ${i.research ? `<div class="why">What the research says:${researchBtn(i.research)}</div>` : ""}
       <details><summary class="why" style="cursor:pointer">Details</summary>
         ${i.why.map((w) => `<p class="why">${esc(w)}</p>`).join("")}
         ${(i.uspstf_words || []).map((u) => `<p class="why"><b>The task force's words${u.grade ? ` (grade ${esc(u.grade)})` : ""}:</b> ${esc(u.text)} <i>US Preventive Services Task Force.</i></p>`).join("")}
@@ -1671,6 +1701,7 @@ function render() {
   const view = VIEWS[subsOf(tab).length ? `${tab}/${subOf(tab)}` : tab] || renderToday;
   view();
   subTabs();
+  wireEvid();
 }
 
 async function load() {

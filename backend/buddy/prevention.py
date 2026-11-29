@@ -252,7 +252,7 @@ def _items(p: dict, labs: dict) -> list[dict]:
     def add(key, title, test, often, why, grade, cover, url, months=None, once=False, lab=None, status=None):
         items.append({"key": key, "title": title, "test": test, "often": often, "why": [w for w in why if w],
                       "grade": grade, "cover": cover, "url": url, "months": months, "once": once, "lab": lab,
-                      "status": status})
+                      "status": status, "research": f"{title} screening"})  # the research behind it: topic words
 
     if a(18):
         high = (age or 0) >= 40 or bool(bmi and bmi >= (23 if asian else 25)) or "black" in groups

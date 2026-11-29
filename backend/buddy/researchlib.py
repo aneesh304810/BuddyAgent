@@ -769,6 +769,53 @@ def paper(memory: Memory, key: str) -> dict:
     return out
 
 
+# --- the research behind a health recommendation (code only; the owner's numbers never go into it) -------------
+HEALTH_COLLECTIONS = ("health", "longevity", "nutrition", "psychology")
+STRENGTH = {"guideline": 0, "meta-analysis": 1, "systematic review": 2, "randomised trial": 3, "review": 4,
+            "observational study": 5, "article": 6, "preprint": 7, "working paper": 8}
+LINE_TOPICS = (  # a recommendation's words -> the topic to look up (never its numbers)
+    (r"saturated fat", "saturated fat LDL cholesterol"), (r"sodium", "sodium blood pressure"),
+    (r"white rice", "white rice diabetes"), (r"carbohydrate", "carbohydrate glycemic control"),
+    (r"fibre|fiber", "dietary fiber"), (r"added sugar|\bsugar\b", "added sugar"),
+    (r"protein", "protein intake"), (r"weight is", "weight loss"),
+    (r"calories", "energy intake weight"))
+
+
+def topic_for(text: str) -> str:
+    """The research topic for a recommendation's words ("Takes today's sodium to 2,400 mg" -> "sodium blood
+    pressure"); '' when there's none to look up (an allergy, the menu's choices)."""
+    return next((topic for pattern, topic in LINE_TOPICS if re.search(pattern, text or "", re.I)), "")
+
+
+def evidence_for(memory: Memory, topic: str, k: int = 3, collections=HEALTH_COLLECTIONS) -> list[dict]:
+    """The strongest papers in the library on a topic (guidelines and meta-analyses first, then trials, reviews,
+    observational studies), never a retracted one. Words only, on this server: nothing is sent anywhere."""
+    _ready(memory)
+    words = [w for w in re.findall(r"[a-z0-9]{3,}", str(topic or "").lower())][:8]
+    if not words:
+        return []
+    found: dict[str, int] = {}
+    for match in (" AND ".join(f'"{w}"' for w in words), " OR ".join(f'"{w}"' for w in words)):
+        for rank, r in enumerate(memory.db.execute(
+                "SELECT s.key FROM research_fts f JOIN research_passages s ON s.id = f.rowid WHERE research_fts MATCH ? "
+                "ORDER BY bm25(research_fts) LIMIT 200", (match,))):
+            found.setdefault(r["key"], len(found) + rank)
+        if len(found) >= k * 3:
+            break
+    if not found:
+        return []
+    marks = ",".join("?" * len(collections))
+    rows = [dict(r) for r in memory.db.execute(
+        f"SELECT p.key, p.title, p.venue, p.published, p.url, p.doi, m.kind, m.reviewed, m.sample, m.cited "  # nosec B608
+        f"FROM papers p JOIN research_meta m ON m.key = p.key WHERE m.retracted = 0 AND p.key IN "
+        f"({','.join('?' * len(found))}) AND EXISTS (SELECT 1 FROM research_collections c WHERE c.key = p.key AND "
+        f"c.collection IN ({marks}))", [*found, *collections])]
+    rows.sort(key=lambda r: (STRENGTH.get(r["kind"] or "", 9), found[r["key"]]))
+    return [{"key": r["key"], "title": r["title"], "journal": r["venue"], "year": str(r["published"] or "")[:4],
+             "url": r["url"], "doi": r["doi"], "kind": r["kind"], "reviewed": r["reviewed"], "sample": r["sample"],
+             "cited": r["cited"]} for r in rows[:k]]
+
+
 # --- the strategy lab: finance papers read into rules, replayed, then paper-traded after the owner's yes ---------
 def text_for(memory: Memory, url: str) -> str:
     """A kept paper's text for the strategy lab: title, abstract and full text (when kept), by its link."""

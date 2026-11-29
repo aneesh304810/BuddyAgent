@@ -270,6 +270,10 @@ def check(memory: Memory, what: str, per100: dict, grams, ingredients: str = "",
                                  "or Kerala matta or brown rice.", ADA)
 
     lines.sort(key=lambda x: ORDER[x["level"]])
+    from .researchlib import topic_for  # noqa: PLC0415  the research behind each line: its topic words only
+    for x in lines:
+        if x["topic"] != "allergy" and (topic := topic_for(x["text"])):
+            x["research"] = topic
     levels = {x["level"] for x in lines}
     verdict = "stop" if "stop" in levels else "watch" if "watch" in levels else "fits" if target else "partial"
     return {"verdict": verdict,

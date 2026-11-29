@@ -108,6 +108,7 @@ flowchart LR
     dietcheck_py --> dietplan_py
     dietcheck_py --> healthrecords_py
     dietcheck_py --> prevention_py
+    dietcheck_py --> researchlib_py
     freshness_py --> paperlib_py
     freshness_py --> prevention_py
     researchlib_py --> paperlib_py
@@ -673,7 +674,7 @@ portion the owner picked against their own plan:
 Code only: no AI model sees any of it, and every line says what it rests on. Not medical advice.
 ```
 
-- Uses: coach.py, dietplan.py, healthrecords.py, memory.py, prevention.py, tools.py
+- Uses: coach.py, dietplan.py, healthrecords.py, memory.py, prevention.py, researchlib.py, tools.py
 
 ### freshness.py
 

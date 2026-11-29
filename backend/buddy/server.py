@@ -2100,6 +2100,18 @@ async def api_research(view: str = "", collection: str = "", q: str = "", kind: 
         raise HTTPException(400, str(e)) from None
 
 
+@app.get("/api/research/evidence", dependencies=[Depends(require_admin)])
+async def api_research_evidence(q: str = "") -> dict:
+    """The strongest papers in the research library on a health recommendation's topic (its words, never the
+    owner's numbers), for "What the research says". Code only."""
+    from . import researchlib  # noqa: PLC0415
+    papers = await asyncio.to_thread(researchlib.evidence_for, memory, q[:120])
+    return {"topic": q[:120], "papers": papers,
+            "note": "The strongest papers in your research library on this topic (guidelines and meta-analyses "
+                    "first), found by Buddy's code. The recommendation itself follows the guidelines and your own "
+                    "numbers; research describes groups of people, not you."}
+
+
 @app.post("/api/research", dependencies=[Depends(require_admin)])
 async def api_research_act(body: dict) -> dict:
     """summarise (key), answer (question, collection), pause, resume, grow (one night's round now)."""
