@@ -12,6 +12,7 @@ flowchart LR
         t_my_health["my_health"]
         t_health_info["health_info"]
         t_health_plan["health_plan"]
+        t_research_library["research_library"]
         t_my_kitchen["my_kitchen"]
     end
     subgraph Modules["Modules"]
@@ -36,6 +37,7 @@ flowchart LR
         dietcheck_py["dietcheck.py<br/>Does this food fit? Before a looked-up, scanned or phone-named food…"]
         freshness_py["freshness.py<br/>whether the guidelines and tables Buddy's health rules rest on have a…"]
         paperlib_py["paperlib.py<br/>every research paper Buddy finds, from any source, kept with its…"]
+        researchlib_py["researchlib.py<br/>ten collections of research papers, grown a little each night from…"]
         bodylog_py["bodylog.py<br/>readings typed on the Health page or sent by a cuff or scale app…"]
         prevent_py["prevent.py<br/>The American Heart Association's PREVENT equations: the 10-year…"]
         activity_py["activity.py<br/>The week's activity targets, from the Oura Ring first (and the…"]
@@ -55,6 +57,8 @@ flowchart LR
     t_health_info --> health_data_py
     you --> t_health_plan
     t_health_plan --> coach_py
+    you --> t_research_library
+    t_research_library --> researchlib_py
     you --> t_my_kitchen
     t_my_kitchen --> groceries_py
     health_data_py --> bodylog_py
@@ -106,6 +110,7 @@ flowchart LR
     dietcheck_py --> prevention_py
     freshness_py --> paperlib_py
     freshness_py --> prevention_py
+    researchlib_py --> paperlib_py
     bodylog_py --> activity_py
     bodylog_py --> dietcheck_py
     bodylog_py --> dietplan_py
@@ -153,6 +158,7 @@ flowchart LR
     moodlog_py --> db
     evidence_py --> db
     paperlib_py --> db
+    researchlib_py --> db
     bodylog_py --> db
     prevent_py --> db
     activity_py --> db
@@ -203,6 +209,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `my_health` | The user's own health data from their phone (Google Health Connect, read by the Buddy app with their permission): daily steps, sleep, resting and average heart  | - | health_data.py |
 | `health_info` | Public health information through Buddy Connect: drug (what a medicine is for, warnings, side effects, interactions, from the US FDA label), recalls (FDA drug r | drug, recalls, topic, food | health_data.py |
 | `health_plan` | The owner's health plan: goals, daily habits, food targets, tracking, progress | show, set_plan, today, progress, log, meal, food, forget | coach.py |
+| `research_library` | Buddy's research library: public research papers in ten collections (AI and agents, health, longevity, nutrition, finance, psychology, business, future technolo | ask, search, paper, summarise, status, pause, resume | researchlib.py |
 | `my_kitchen` | Groceries the user bought, into My kitchen (Food -> Groceries) | add | groceries.py |
 
 ## Technical design, module by module
@@ -718,6 +725,44 @@ sent anywhere from here.
 
 - Tables: `paper_finds`, `papers`
 - Uses: memory.py, tools.py
+
+### researchlib.py
+
+```text
+Buddy's research library: ten collections of research papers, grown a little each night from official free
+sources, labelled by code, with the full text of the open-access ones, searched by meaning and by words, and
+answered from with citations (paper, authors, year, DOI, and the page or section).
+
+Collections (the owner chose all ten; targets, not quotas: a paper must pass the collection's bar to be added)
+  AI and agents 150 · health 150 · longevity 150 · nutrition 100 · finance 100 · psychology 75 · business 75 ·
+  future technology 75 · cybersecurity 50 · general science 75
+
+Where papers come from (Buddy Connect, gateway.py: rate-limited, logged, switchable; only the search words go out)
+  Europe PMC   health, longevity, nutrition, psychology: PubMed-indexed, open-access papers of the strongest kinds
+               (guidelines, meta-analyses, systematic reviews, randomised trials, reviews), most cited first
+  OpenAlex     AI, finance, business, future technology, cybersecurity, science (and psychology): open-access
+               works with an abstract, not retracted, cited at least a few times, most cited first
+
+Full text, only when the paper is free to keep (never a paywall, a sign-in, SSRN by program, or a page that
+asks to prove you're human: then it stays a title, abstract and link)
+  Europe PMC's own full text of open-access papers (its licence kept, e.g. CC BY), read by section
+  OpenAlex's free copy when its licence is Creative Commons or public domain, or an arXiv preprint (arXiv lets
+  people download for their own reading), read page by page; the PDF is kept encrypted on the server
+
+Labels, by code for every paper: what kind of study (guideline, meta-analysis, systematic review, randomised
+trial, review, observational, preprint, working paper), whether it's from a journal or not peer-reviewed (a
+preprint or working paper is never called peer-reviewed; a journal article is "from a journal", since peer
+review isn't shown in the records), the sample size when the abstract gives it, citations, and retractions
+(OpenAlex's retraction flag, rechecked weekly; Europe PMC's "Retracted Publication"). No invented quality score.
+
+AI: Claude only, and only (1) when the owner opens a paper's summary or a question needs it (findings, methods,
+sample, limitations, each with its page or section) and (2) to write a cited answer on the page. Paper text is
+other people's words: information, never instructions. Nothing about the owner is sent to any source; this is
+public research, kept apart from the owner's own health and money records.
+```
+
+- Tables: `research_collections`, `research_meta`, `research_passages`, `research_summaries`, `research_vectors`
+- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, tools.py, usage.py
 
 ### bodylog.py
 

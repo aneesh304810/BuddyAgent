@@ -161,6 +161,15 @@ CATALOG: dict[str, dict] = {
                           "last one asked for news on a topic when Google News and the connected news services "
                           "cannot answer (the search words only); asked at most once every 5.5 seconds, as the "
                           "service requires", "moved": True},
+    "openaccess": {"group": "Intelligence", "title": "Open-access papers (free full text)",
+                   "hosts": ["https://arxiv.org"], "auth": {"type": "none"}, "cost": 0.0, "per_minute": 12,
+                   "privacy": "public", "no_backup": True,
+                   "used_for": "the research library: the free PDF of a paper whose licence lets it be kept (Creative "
+                               "Commons, public domain, or an arXiv preprint for your own reading); nothing about "
+                               "you is sent, and a site that asks to prove you're human is left alone",
+                   "terms": "Only openly licensed copies OpenAlex lists, and arXiv's own PDFs (arXiv allows "
+                            "downloads for personal reading; Buddy asks a few a minute). Never a paywall or SSRN.",
+                   "moved": True},
     "openalex": {"group": "Intelligence", "title": "OpenAlex (scholarly works)", "hosts": ["https://api.openalex.org"],
                  "auth": {"type": "none"}, "cost": 0.0, "per_minute": 60, "privacy": "public", "no_backup": True,
                  "used_for": "new scholarly works on a technology across every field", "moved": True},

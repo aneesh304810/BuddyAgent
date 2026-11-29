@@ -2085,6 +2085,48 @@ async def api_papers(q: str = "", source: str = "", offset: int = 0) -> dict:
         raise HTTPException(400, str(e)) from None
 
 
+@app.get("/api/research", dependencies=[Depends(require_admin)])
+async def api_research(view: str = "", collection: str = "", q: str = "", kind: str = "", full: bool = False,
+                       offset: int = 0, key: str = "") -> dict:
+    """The research library: its collections and progress, papers (view=papers), or one paper (key)."""
+    from . import researchlib  # noqa: PLC0415
+    try:
+        if key:
+            return await asyncio.to_thread(researchlib.paper, memory, key[:300])
+        if view == "papers":
+            return await asyncio.to_thread(researchlib.papers, memory, collection, q[:120], kind[:40], full, offset)
+        return await asyncio.to_thread(researchlib.status, memory)
+    except ToolError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.post("/api/research", dependencies=[Depends(require_admin)])
+async def api_research_act(body: dict) -> dict:
+    """summarise (key), answer (question, collection), pause, resume, grow (one night's round now)."""
+    from . import researchlib  # noqa: PLC0415
+    action = str(body.get("action") or "")
+    try:
+        if action == "summarise":
+            return await researchlib.summarise(memory, str(body.get("key") or "")[:300])
+        if action == "answer":
+            return await researchlib.answer(memory, str(body.get("question") or "")[:500],
+                                            str(body.get("collection") or "")[:40])
+        if action in ("pause", "resume"):
+            researchlib.set_paused(memory, action == "pause")
+            return await asyncio.to_thread(researchlib.status, memory)
+        if action == "grow":
+            async def round_now() -> None:
+                try:
+                    await asyncio.to_thread(researchlib.nightly, memory)
+                except Exception:
+                    log.exception("research library: round failed")
+            asyncio.create_task(round_now())
+            return {"started": True, **(await asyncio.to_thread(researchlib.status, memory))}
+    except ToolError as e:
+        raise HTTPException(400, str(e)) from None
+    raise HTTPException(400, "unknown action")
+
+
 @app.post("/api/papers", dependencies=[Depends(require_admin)])
 async def api_papers_act(body: dict) -> dict:
     """forget (one paper by its key) or forget_all."""

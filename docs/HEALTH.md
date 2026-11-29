@@ -310,6 +310,28 @@ sub-tabs under them, and the page remembers where you were.
     abstract (the digest's new papers' abstracts are fetched with them, in one PubMed call) and which feature and
     topic found it. Search by words and source; Delete removes one. Public records; nothing is sent anywhere from
     it.
+  - **Research library** (`researchlib.py`, the Research page: **Research library: ask it →** under the paper
+    library). Ten collections grown a little each night (1 to 6 am, about 120 papers a night at most, so roughly
+    1,000 in a week or two; **Pause growing** stops it): AI and agents 150, health 150, longevity 150, nutrition
+    100, finance 100, psychology 75, business 75, future technology 75, cybersecurity 50, general science 75.
+    Targets, not quotas: a paper is added only if it passes the collection's bar. Health, longevity, nutrition and
+    psychology come from **Europe PMC**: PubMed-indexed, open-access guidelines, meta-analyses, systematic reviews,
+    randomised trials and reviews, most cited first. The rest come from **OpenAlex**: open-access works with an
+    abstract, cited at least 20 to 50 times, most cited first. Only the search words are sent.
+    **Full text only when it's free to keep:** Europe PMC's own full text of open-access papers (its licence
+    noted, e.g. CC BY), the free PDF OpenAlex lists when its licence is Creative Commons or public domain, and arXiv
+    preprints (arXiv allows downloads for your own reading); the PDF is kept encrypted. Never a paywall, a
+    sign-in, SSRN by program or a "prove you're human" page: those stay a title, abstract and link (upload such
+    papers yourself). **Labels by code** on every paper: the kind of study, "From a journal" or "Preprint / Working
+    paper: not peer-reviewed" (never called peer-reviewed), the sample size when the abstract gives it, citations,
+    and retractions (rechecked each Sunday with OpenAlex; a retracted paper is marked, never used in answers, and
+    you're told in the app). No invented quality score. **Ask** answers from the library's passages, found by
+    meaning (the embedding model on your server) and by words: Claude writes the answer and cites each claim with
+    the paper, authors, year, DOI and the page or section, and says so when the library doesn't have enough. A
+    paper's **Summarise it** has Claude read it once (findings with where each is, design, sample, limitations,
+    funding and conflicts) and keeps the summary. In conversation, "what does research say about..." uses the same
+    passages. Your question goes to Claude: leave your own health numbers out of it. Population research describes
+    groups, not you: it isn't advice.
 - **Learn → Supplements:** look up a product in the NIH Office of Dietary Supplements' Label Database (no key):
   products sold now first, then ones no longer sold. Open a label to see each ingredient per serving, its share of
   the daily value, and, for the nutrients with an adult upper limit (vitamin D, C, E and B6, niacin, calcium,

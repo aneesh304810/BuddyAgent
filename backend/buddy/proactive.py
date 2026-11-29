@@ -428,6 +428,18 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                             await deliver("followup", idea)
             except Exception:
                 log.exception("reasoning upkeep failed")
+            try:  # the research library: new papers, free full texts, search vectors (and Sundays, retractions)
+                from . import researchlib  # noqa: PLC0415
+                if researchlib.due(memory):
+                    got = await asyncio.to_thread(researchlib.nightly, memory)
+                    log.info("research library: added %s, %d full texts, %d passages indexed, %d retracted",
+                             got["added"] or "none", got["full_text"], got["indexed"], len(got["retracted"]))
+                    if got["retracted"]:  # a kept paper was retracted: said once, in the app
+                        await deliver("news", "A paper in your research library was retracted: "
+                                      + "; ".join(t[:120] for t in got["retracted"][:3])
+                                      + ". It's marked on the Research page and never used in answers.")
+            except Exception:
+                log.exception("research library round failed")
             try:  # the Buddy Intelligence Platform: its nightly collection, convergences and formations
                 from . import bip  # noqa: PLC0415
                 if bip.due(memory):

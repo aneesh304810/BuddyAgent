@@ -1262,7 +1262,7 @@ async function loadLibrary() {
   if (showing("learn", "research")) render();
 }
 function libraryCard() {
-  const head = `<button class="btn" id="lib-toggle">${libOpen ? "Hide" : "Open"} the paper library</button>`;
+  const head = `<button class="btn" id="lib-toggle">${libOpen ? "Hide" : "Open"} the paper library</button> <a class="btn solid" href="research.html" style="text-decoration:none">Research library: ask it →</a>`;
   if (!libOpen) return card("Paper library", `<p class="muted" style="margin:0 0 8px">Every paper Buddy finds, from every source, kept until you delete it.</p>${head}`);
   if (!lib) { loadLibrary(); return card("Paper library", `${head}<p class="muted">Loading…</p>`); }
   if (lib.failed) return card("Paper library", `${head}<p class="err">${esc(lib.failed)}</p>`);
