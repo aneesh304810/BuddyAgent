@@ -311,9 +311,12 @@ sub-tabs under them, and the page remembers where you were.
     topic found it. Search by words and source; Delete removes one. Public records; nothing is sent anywhere from
     it.
   - **Research library** (`researchlib.py`, the Research page: **Discover → Research** in the app, or **Research
-    library: ask it →** under the paper library). Ten collections grown a little each night (1 to 6 am, about 120 papers a night at most, so roughly
-    1,000 in a week or two; **Pause growing** stops it): AI and agents 150, health 150, longevity 150, nutrition
-    100, finance 100, psychology 75, business 75, future technology 75, cybersecurity 50, general science 75.
+    library: ask it →** under the paper library). Thirteen collections grown a little each night (1 to 6 am, about 120 papers a night at most, so roughly
+    1,200 in a couple of weeks; **Pause growing** stops it): AI and agents 150, health 150, longevity 150, nutrition
+    100, finance 100, psychology 75, business 75, future technology 75, cybersecurity 50, general science 75, money
+    management 75 (debt and card management first: payoff order, minimum payments, credit use, balance transfers,
+    consolidation; then saving and budgeting), investing for individuals 75 (index vs active funds, fees,
+    diversification, investor behaviour) and travel 50 (jet lag, travel medicine, airfare and hotel pricing).
     Targets, not quotas: a paper is added only if it passes the collection's bar. Health, longevity, nutrition and
     psychology come from **Europe PMC**: PubMed-indexed, open-access guidelines, meta-analyses, systematic reviews,
     randomised trials and reviews, most cited first. The rest come from **OpenAlex**: open-access works with an

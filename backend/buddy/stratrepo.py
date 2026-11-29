@@ -56,6 +56,11 @@ FAMILIES = [  # key, name, what Buddy learns from it, the research it goes back 
      ("dip", "u_one_spread_below_average")),
     ("insiders", "Insider buying", "Company insiders buying their own shares", "Lakonishok and Lee", ("insiders",)),
 ]
+FAMILY_TOPICS = {"dual_momentum": "dual momentum", "high_52": "52-week high", "sma_10": "trend following",
+                 "momentum": "momentum returns", "quality": "profitability anomaly", "value": "value stocks",
+                 "low_vol": "low volatility anomaly", "bab": "betting against beta", "qmj": "quality minus junk",
+                 "sectors": "industry momentum", "pead": "post-earnings announcement drift",
+                 "reversal": "short-term reversal", "insiders": "insider trading returns"}
 BY_FIELD = (  # for a rule nobody has filed: the first field it reads that names a family
     ("earnings_surprise", "pead"), ("pe", "value"), ("pb", "value"), ("roe", "quality"), ("gross_margin", "quality"),
     ("eps_growth", "quality"), ("beta", "bab"), ("vol_63", "low_vol"), ("lottery", "bab"), ("rsi", "reversal"),
@@ -249,7 +254,9 @@ def view(memory: Memory) -> dict:
         stage = ("Proven live" if proven else "Collected: waiting for your approval" if e["status"] == "proposed"
                  else "Paused" if e["status"] == "paused" else "Failed on past prices" if verdict == "failed"
                  else "Passed on past prices; paper trading" if verdict == "passed" else "Paper trading; not yet tested on past prices")
-        out.append({**{k: v for k, v in e.items() if k != "custom"}, "family": family_of(e["key"], e["custom"]),
+        fam = family_of(e["key"], e["custom"])
+        out.append({**{k: v for k, v in e.items() if k != "custom"}, "family": fam,
+                    "research": FAMILY_TOPICS.get(fam, e["name"]),  # "Research" beside it: the idea's topic words
                     "stage": stage, "verdict": verdict, "reasons": reasons, "history": history, "live": now,
                     "watch": watch(history, now, e["status"]),
                     "rising_market": (splits.get("rising_market") or {}).get("average_vs_market"),

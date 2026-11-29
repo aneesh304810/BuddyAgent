@@ -251,3 +251,82 @@ def test_diet_lines_and_checkups_carry_their_research_topic(tmp_path):
     assert sodium["research"] == "sodium blood pressure" and "2,040" not in sodium["research"]  # topic words only
     items = prevention.view(m)["items"]
     assert items and all(i["research"].endswith("screening") for i in items)
+
+
+def test_a_search_can_name_its_own_source_and_areas_pick_collections(monkeypatch):
+    monkeypatch.setattr(researchlib, "COLLECTIONS", {
+        "travel": dict(researchlib.COLLECTIONS["travel"], searches=["openalex:airline pricing advance purchase"], target=5)})
+    m = Memory(":memory:")
+    net = Net()
+    assert researchlib.grow(m, fetch=net) == {"travel": 2}
+    assert any("api.openalex.org/works" in u and "airline+pricing" in u for u in net.urls)
+    assert not any("europepmc" in u for u in net.urls)
+    assert researchlib.AREAS["travel"] == ("travel",) and researchlib.AREAS["money"] == ("money", "investing")
+    assert researchlib.money_topic_for("Interest on Amex Gold: carries $2,300 at 24% APR") == "credit card debt repayment"
+    assert researchlib.money_topic_for("Keep or cancel 3 subscriptions") == "subscription inattention"
+    assert researchlib.money_topic_for("Something else") == ""
+
+
+def test_monthly_ideas_from_research_cite_their_papers_and_never_carry_health(monkeypatch):
+    from datetime import date
+
+    from buddy import config
+    m = Memory(":memory:")
+    researchlib._ready(m)
+    for i, (title, kind) in enumerate((("Index funds beat most active funds after fees: a meta-analysis", "meta-analysis"),
+                                       ("Credit card debt repayment strategies: a review", "review"),
+                                       ("Jet lag: a systematic review", "systematic review"))):
+        researchlib._keep(m, ("investing", "money", "travel")[i], title=title, url=f"https://doi.org/10.5/{i}",
+                          doi=f"10.5/{i}", abstract=f"{title}. Findings.", venue="J", published="2020-01-01", kind=kind,
+                          reviewed="journal")
+    m.db.commit()
+    asked = []
+
+    class Fake:
+        def __init__(self):
+            self.beta = self
+            self.messages = self
+
+        async def create(self, **kw):
+            asked.append(kw)
+
+            class B:
+                type = "text"
+                text = json.dumps({"ideas": [{"area": "money", "title": "Pay the 24% card first", "idea": "Put spare cash "
+                                              "on the highest-APR balance.", "why_you": "You carry a card balance.",
+                                              "papers": [3], "strength": "a review of studies"},
+                                             {"area": "travel", "title": "x", "idea": "y", "why_you": "z", "papers": [],
+                                              "strength": "none"}]})
+
+            class R:
+                content = [B()]
+                model = "claude-test"
+            return R()
+    monkeypatch.setattr(config, "claude_client", lambda: Fake())
+    monkeypatch.setattr(researchlib, "_situation", lambda memory, today=None: {"last_month": {"card_balances_carried": [
+        {"card": "Amex", "balance": 2300, "apr": 24}]}})
+    said = asyncio.run(researchlib.ideas(m, date(2026, 12, 3)))
+    assert said.startswith("📚 Ideas from research this month: 1. Pay the 24% card first")
+    sent = asked[0]["messages"][0]["content"]
+    assert "Credit card debt repayment" in sent and "Amex" in sent and "never" not in sent.lower()[:20]
+    view = researchlib.ideas_view(m)
+    assert len(view["ideas"]) == 1 and view["ideas"][0]["papers"][0]["title"].startswith("Credit card debt")  # no papers: dropped
+    assert researchlib.dismiss_idea(m, 0)["ideas"] == []
+    assert not researchlib.ideas_due(m, datetime(2026, 12, 10, 12, 0))  # this month is done
+    assert "nothing about health" in researchlib.IDEAS_PROMPT
+
+
+def test_the_payoff_plan_carries_what_research_says():
+    from buddy.advisor import Advisor
+    m = Memory(":memory:")
+    researchlib._ready(m)
+    key = researchlib._keep(m, "money", title="Debt repayment: snowball versus avalanche, a randomised trial",
+                            url="https://doi.org/10.6/1", doi="10.6/1", abstract="Paying the smallest balance first "
+                            "kept people going (debt repayment snowball avalanche).", venue="J Marketing Research",
+                            published="2016-01-01", kind="randomised trial", reviewed="journal")
+    researchlib._abstract_passage(m, key, "Debt repayment snowball avalanche: smallest balance first kept people going.")
+    m.db.commit()
+    plan = Advisor(m).payoff_plan(500, [{"card": "Amex", "balance": 3000, "apr": 24.0, "minimum": 60, "carrying_balance": True},
+                                        {"card": "Chase", "balance": 800, "apr": 18.0, "minimum": 25, "carrying_balance": True}])
+    assert plan["what_research_says"][0]["kind"] == "randomised trial" and "cite them" in plan["research_note"]
+    assert researchlib.money_topic_for("Pay it down first (ask me for a payoff plan)") == "debt repayment snowball avalanche"

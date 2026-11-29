@@ -210,7 +210,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `my_health` | The user's own health data from their phone (Google Health Connect, read by the Buddy app with their permission): daily steps, sleep, resting and average heart  | - | health_data.py |
 | `health_info` | Public health information through Buddy Connect: drug (what a medicine is for, warnings, side effects, interactions, from the US FDA label), recalls (FDA drug r | drug, recalls, topic, food | health_data.py |
 | `health_plan` | The owner's health plan: goals, daily habits, food targets, tracking, progress | show, set_plan, today, progress, log, meal, food, forget | coach.py |
-| `research_library` | Buddy's research library: public research papers in ten collections (AI and agents, health, longevity, nutrition, finance, psychology, business, future technolo | ask, search, paper, summarise, status, pause, resume | researchlib.py |
+| `research_library` | Buddy's research library: public research papers in ten collections (AI and agents, health, longevity, nutrition, finance, psychology, business, future technolo | ask, search, paper, summarise, status, pause, resume, ideas | researchlib.py |
 | `my_kitchen` | Groceries the user bought, into My kitchen (Food -> Groceries) | add | groceries.py |
 
 ## Technical design, module by module
@@ -763,7 +763,7 @@ public research, kept apart from the owner's own health and money records.
 ```
 
 - Tables: `research_collections`, `research_lab`, `research_meta`, `research_passages`, `research_summaries`, `research_vectors`
-- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, researchdesk.py, tools.py, usage.py
+- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, plaid.py, researchdesk.py, review.py, tools.py, usage.py
 
 ### bodylog.py
 
@@ -1016,5 +1016,5 @@ Code only: no AI model sees the owner's health or this verdict; the phone's AI s
 ## How it connects
 
 - Relies on: Buddy Connect; Claude: the brain; Investing: signals, research and practice; Memory; Money; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; Travel and getting around
-- Relied on by: Buddy Connect; Buddy Intelligence Platform; Claude: the brain; Investing: signals, research and practice; News, trends and research; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; The server and the app
+- Relied on by: Buddy Connect; Buddy Intelligence Platform; Claude: the brain; Investing: signals, research and practice; Money; News, trends and research; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; The server and the app
 

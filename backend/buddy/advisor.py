@@ -276,10 +276,19 @@ class Advisor:
         avalanche = [d["card"] for d in sorted(debts, key=lambda d: -d["apr"])]
         snowball = [d["card"] for d in sorted(debts, key=lambda d: d["balance"])]
         a, s = simulate(avalanche), simulate(snowball)
+        try:  # what the research library holds on paying down debt (code picks by topic; nothing personal in it)
+            from .researchlib import AREAS, evidence_for  # noqa: PLC0415
+            research = evidence_for(self.memory, "debt repayment snowball avalanche", 3, AREAS["money"])
+        except Exception:  # noqa: BLE001 - no research library yet
+            research = []
         return {"monthly": monthly, "debts": debts,
                 "highest_apr_first": {"order": avalanche, "months": a[0], "total_interest": a[1]},
                 "smallest_balance_first": {"order": snowball, "months": s[0], "total_interest": s[1]},
-                "saves_with_highest_apr_first": round(s[1] - a[1], 2)}
+                "saves_with_highest_apr_first": round(s[1] - a[1], 2),
+                "what_research_says": research,
+                "research_note": "Papers from the research library on paying down debt (cite them by title and "
+                                 "year when you mention them; research describes groups of people, not this owner)."
+                                 if research else ""}
 
     # --- paydays and autopay -----------------------------------------------------------------
     def set_payday(self, kind: str, anchor: str = "", days: list[int] | None = None) -> str:

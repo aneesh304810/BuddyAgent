@@ -2101,15 +2101,24 @@ async def api_research(view: str = "", collection: str = "", q: str = "", kind: 
 
 
 @app.get("/api/research/evidence", dependencies=[Depends(require_admin)])
-async def api_research_evidence(q: str = "") -> dict:
-    """The strongest papers in the research library on a health recommendation's topic (its words, never the
-    owner's numbers), for "What the research says". Code only."""
+async def api_research_evidence(q: str = "", area: str = "health") -> dict:
+    """The strongest papers in the research library on a recommendation's topic (its words, never the owner's
+    numbers), for "What the research says": health, money, invest or travel. Code only."""
     from . import researchlib  # noqa: PLC0415
-    papers = await asyncio.to_thread(researchlib.evidence_for, memory, q[:120])
+    papers = await asyncio.to_thread(researchlib.evidence_for, memory, q[:120], 3,
+                                     researchlib.AREAS.get(area, researchlib.HEALTH_COLLECTIONS))
     return {"topic": q[:120], "papers": papers,
             "note": "The strongest papers in your research library on this topic (guidelines and meta-analyses "
-                    "first), found by Buddy's code. The recommendation itself follows the guidelines and your own "
-                    "numbers; research describes groups of people, not you."}
+                    "first), found by Buddy's code. " + ("The recommendation itself follows the guidelines and your "
+                    "own numbers" if area == "health" else "The recommendation itself is worked out by Buddy's code "
+                    "from your own figures") + "; research describes groups of people, not you."}
+
+
+@app.get("/api/research/ideas", dependencies=[Depends(require_admin)])
+async def api_research_ideas() -> dict:
+    """This month's ideas from research for money, investing and travel (each with the papers it rests on)."""
+    from . import researchlib  # noqa: PLC0415
+    return await asyncio.to_thread(researchlib.ideas_view, memory)
 
 
 @app.post("/api/research", dependencies=[Depends(require_admin)])
@@ -2126,6 +2135,8 @@ async def api_research_act(body: dict) -> dict:
         if action in ("pause", "resume"):
             researchlib.set_paused(memory, action == "pause")
             return await asyncio.to_thread(researchlib.status, memory)
+        if action == "dismiss_idea":
+            return await asyncio.to_thread(researchlib.dismiss_idea, memory, int(body.get("n") or 0))
         if action == "to_lab":  # "Make a strategy": read into a rule now, replayed; it waits for the owner's yes
             from . import labtool  # noqa: PLC0415
             return await labtool.make(memory, str(body.get("key") or "")[:300], deliver)

@@ -438,6 +438,11 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                         await deliver("news", "A paper in your research library was retracted: "
                                       + "; ".join(t[:120] for t in got["retracted"][:3])
                                       + ". It's marked on the Research page and never used in answers.")
+                if researchlib.ideas_due(memory):  # once a month: ideas from research for money, investing, travel
+                    memory.set("research:ideas_tried", local_now().date().isoformat())
+                    said = await researchlib.ideas(memory)
+                    if said and not in_quiet_hours():
+                        await deliver("money", said)
             except Exception:
                 log.exception("research library round failed")
             try:  # the Buddy Intelligence Platform: its nightly collection, convergences and formations

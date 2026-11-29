@@ -44,6 +44,25 @@ or `sudo bash /opt/buddy/deploy/set.sh BUDDY_SIMPLEFIN_URL` and press Enter on a
 
 If one of these opens personal access, Buddy's agent builder can connect it.
 
+## What the research says, and ideas from research
+
+- **Research** beside a recommendation: Ways to save, Waste and leaks, the credit card (limits used), each strategy
+  in Intelligence → Strategies, and the flight and hotel book-or-wait calls on Deals → Predicted. It shows the two
+  or three strongest papers in your research library on that recommendation's topic (debt repayment, minimum
+  payments, credit use, overdraft fees, subscriptions, momentum, airfare pricing...), meta-analyses and trials
+  first, never a retracted one. Buddy's code picks them by the topic's words on your server: your numbers never go
+  into it. The recommendation itself is worked out by Buddy's code from your own figures.
+- **Debt and card advice:** the payoff plan ("pay off my cards with $500 a month": highest APR first against
+  smallest balance first, months and interest) carries what the research library says on paying down debt, and
+  Buddy cites those papers when it explains the plan.
+- **Ideas from research,** once a month (from the 2nd): Claude reads the strongest papers in the money,
+  investing and travel collections against your own picture (last month's spending by category, income and
+  savings rate, subscriptions, fees, the card balances you carry and their APR, account totals, flights you're
+  tracking) and suggests up to three ideas, each with the papers it rests on and how strong that evidence is; debt
+  and card ideas come first when you carry a balance. Never a particular stock or fund to buy, never a promised
+  return, never anything about health. They show on the Money page's **Ideas from research** card (✕ dismisses
+  one), and you're told once in the app. Ideas to weigh, not advice.
+
 ## Money in and out, by account
 
 The Money page's **Money in and out, by account** card (or "how much went in and out of my Amex this month?"), this

@@ -181,7 +181,7 @@ function librarySection() {
   const c = repoData.counts, added = Object.fromEntries(((labData || {}).added || []).map((r) => [r.key, r]));
   const one = (s) => { const [mark, color] = MARK[s.verdict] || ["·", "muted"], mine = added[s.key];
     return `<div class="guard"><span class="mark" style="color:var(--${color})">${mark}</span><span style="min-width:0;flex:1">
-      <b>${esc(s.name)}</b> <span class="chipk">${esc(s.stage)}</span><br><span class="muted">${esc(s.rule)}</span>
+      <b>${esc(s.name)}</b> <span class="chipk">${esc(s.stage)}</span>${window.researchLink ? researchLink(s.research, "invest") : ""}<br><span class="muted">${esc(s.rule)}</span>
       ${mine ? `<br>${mine.status !== "active" ? `<button class="btn solid" data-rule="approve" data-key="${esc(s.key)}">Approve and start testing</button> ` : `<button class="btn" data-rule="pause" data-key="${esc(s.key)}">Pause</button> `}<button class="btn" data-rule="remove" data-key="${esc(s.key)}">Remove</button>` : ""}
       <details><summary>Tests, source and what it needs</summary>
         ${score(s.history, "Past prices")}${score(s.live, "Live paper trades")}

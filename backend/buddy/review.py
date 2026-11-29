@@ -341,6 +341,10 @@ class Review:
         opportunities = self._opportunities(categories, months, income, fees, undecided, price_up, debts, missed,
                                             credits, today)
         budget = self._budget(categories)
+        from .researchlib import money_topic_for  # noqa: PLC0415  "Research" under each: its topic words only
+        for item in opportunities + waste:
+            if topic := money_topic_for(f"{item.get('what', '')} {item.get('do', '')} {item.get('why', '')}"):
+                item["research"] = topic
         return {"period": period, "label": label, "from": start.isoformat(), "to": end.isoformat(), "days": days,
                 "spent": spent, "income": income, "left_over": left, "savings_rate": rate,
                 "other_currencies": other_currencies, "split": split, "categories": categories,

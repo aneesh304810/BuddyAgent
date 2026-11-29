@@ -149,7 +149,8 @@ async function renderPredicted(mine) {
         body = [...by.entries()].sort((a, b) => b[1].length - a[1].length)
           .map(([c, ps]) => `<h4>${esc(cap(c))} · ${ps.length}</h4>${ps.map(card).join("")}`).join("");
       }
-      return `<h3>${title} · ${mineOf.length}</h3>${body}`;
+      const topic = { flight: "airline pricing advance purchase", hotel: "hotel room pricing" }[type];
+      return `<h3>${title} · ${mineOf.length}${topic && window.researchLink ? researchLink(topic, "travel") : ""}</h3>${body}`;
     };
     const news = predicted.news || [];
     const newsCard = news.length ? `<h3>📰 Sale news · ${news.length}</h3><section class="card">` + news.map((n) => `

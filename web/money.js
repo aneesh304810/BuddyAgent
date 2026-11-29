@@ -148,11 +148,12 @@ function render() {
       <span class="muted">next ${esc(s.next)}</span><span class="amt">${money(s.amount)}</span></div>`).join("") || '<p class="muted">None found.</p>',
     d.subscriptions.price_up.length ? "Price rises: " + d.subscriptions.price_up.map(esc).join(", ") : ""));
   // waste and ways to save
+  const rlink = (topic) => (window.researchLink ? researchLink(topic, "money") : "");
   if (d.waste.length) parts.push(card("Waste and leaks", d.waste.map((w) => `<div class="row"><span class="name" style="white-space:normal">${esc(w.what)}
-      <span class="muted"> · ${esc(w.why)}</span></span><span class="amt" style="color:var(--bad)">${money(w.amount)}</span></div>`).join("")));
+      <span class="muted"> · ${esc(w.why)}</span>${rlink(w.research)}</span><span class="amt" style="color:var(--bad)">${money(w.amount)}</span></div>`).join("")));
   if (d.opportunities.length) parts.push(card(`Ways to save · ${money(d.possible_yearly_savings)} a year`,
-    d.opportunities.map((o) => `<div class="save"><b>${money(o.yearly)}</b><span>${esc(o.do)}</span></div>`).join("")));
-  parts.push('<div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
+    d.opportunities.map((o) => `<div class="save"><b>${money(o.yearly)}</b><span>${esc(o.do)}${rlink(o.research)}</span></div>`).join("")));
+  parts.push('<div id="ideas"></div><div id="cancels"></div><div id="inout"></div><div id="moneyback"></div><div id="cardoffers"></div><div id="p2p"></div>');  // offers and payments with people: filled in when they arrive
   parts.push(card("Groceries", `<p class="muted" style="margin:0">This week's plan, coupons to clip, grocery deals and what you've saved.</p>
     <p style="margin:8px 0 0"><a href="groceries.html" style="color:var(--accent)">Open Groceries →</a></p>`));
   parts.push(card("Your email", `<p class="muted" style="margin:0">See the kinds of email you get, and choose what Buddy does with each.</p>
@@ -178,11 +179,32 @@ function render() {
   document.querySelectorAll("[data-merchant]").forEach((el) => el.onclick = () =>
     drill([{ label: el.dataset.merchant, q: { merchant: el.dataset.merchant } }]));
   document.querySelectorAll("[data-month]").forEach((el) => el.onclick = () => load(el.dataset.month));
+  loadIdeas();
   loadCancels();
   loadInOut();
   loadMoneyBack();
   loadOffers();
   loadPayments();
+}
+
+// Ideas from research: once a month, Claude fits the strongest papers in your research library (money, investing,
+// travel) to your own records and suggests up to three changes, each with the papers it rests on. Never health.
+async function loadIdeas(body) {
+  const box = $("ideas");
+  if (!box) return;
+  let got;
+  try { got = await api(body ? "/api/research" : "/api/research/ideas", body); } catch { box.innerHTML = ""; return; }
+  if (!got.ideas || !got.ideas.length) { box.innerHTML = ""; return; }
+  const AREA = { money: "Money", investing: "Investing", travel: "Travel" };
+  box.innerHTML = card("Ideas from research", got.ideas.map((x, i) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">
+      <span class="tag">${esc(AREA[x.area] || x.area)}</span> <b>${esc(x.title)}</b>
+      <small style="display:block;margin-top:4px">${esc(x.idea)}</small>
+      <small class="muted" style="display:block;margin-top:4px">Why you: ${esc(x.why_you)}</small>
+      <small class="muted" style="display:block;margin-top:4px">Evidence: ${esc(x.strength)}</small>
+      ${x.papers.map((p) => `<small style="display:block;margin-top:2px">• ${/^https:\/\//.test(p.url || "") ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)} <span class="muted">(${esc([p.kind, p.year].filter(Boolean).join(", "))})</span></small>`).join("")}</span>
+      <button class="btn" data-idea-off="${i}" aria-label="Dismiss this idea">✕</button></div>`).join(""),
+    esc(got.note) + " " + `<a href="research.html">Ask the library →</a>`);
+  box.querySelectorAll("[data-idea-off]").forEach((b) => b.onclick = () => loadIdeas({ action: "dismiss_idea", n: Number(b.dataset.ideaOff) }));
 }
 
 // Cancelling: each cancellation Buddy did or is doing (by email, a call, or on your phone) and what it saves.
@@ -322,7 +344,8 @@ function creditCard(cr) {
     (empty ? `<p class="muted">No score yet. Turn on the free score emails or notifications in an app you already have
       (Credit Karma, Chase Credit Journey, Amex MyCredit Guide), or tell Buddy your score.</p>` : scores + spark) + util +
     (events ? `<p class="muted" style="margin:10px 0 2px">Recent changes on your report</p>` + events : ""),
-    "Under 30% of your limits used helps the score; under 10% is best. " + esc(cr.how));
+    "Under 30% of your limits used helps the score; under 10% is best. " + esc(cr.how)
+      + (window.researchLink ? researchLink("credit utilization credit score", "money") : ""));
 }
 
 function trendSvg(trend) {

@@ -106,9 +106,9 @@ flowchart LR
     money_py -. uses .-> o_2
     o_3["Free AI models"]
     money_py -. uses .-> o_3
-    o_4["Making and doing things"]
+    o_4["Home and health"]
     money_py -. uses .-> o_4
-    o_5["Memory"]
+    o_5["Making and doing things"]
     money_py -. uses .-> o_5
 ```
 
@@ -285,7 +285,7 @@ puts the finished numbers into words. Advice only: Buddy never moves money, pays
 
 - Tables: `fin_goals`, `fin_rewards`
 - Settings: `BUDDY_MONEY_MONTHLY`
-- Uses: benefits.py, finance.py, jobs.py, memory.py, review.py, taste.py, tools.py
+- Uses: benefits.py, finance.py, jobs.py, memory.py, researchlib.py, review.py, taste.py, tools.py
 
 ### credit.py
 
@@ -531,10 +531,10 @@ yearly dollar amount · a suggested monthly budget · the few things to do first
 ```
 
 - Tables: `fin_transfer_labels`
-- Uses: advisor.py, agent.py, benefits.py, config.py, credit.py, finance.py, jobs.py, memory.py, plaid.py, tools.py, usage.py
+- Uses: advisor.py, agent.py, benefits.py, config.py, credit.py, finance.py, jobs.py, memory.py, plaid.py, researchlib.py, tools.py, usage.py
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Making and doing things; Memory; News, trends and research; Phone calls; Security and privacy; Travel and getting around
+- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Making and doing things; Memory; News, trends and research; Phone calls; Security and privacy; Travel and getting around
 - Relied on by: Buddy Intelligence Platform; Claude: the brain; Email, messages and apps; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Home and health; Investing: signals, research and practice; Learning: the English and investing tutors; Memory; News, trends and research; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app; Travel and getting around; Voice: Talk mode and Listen-in
 
