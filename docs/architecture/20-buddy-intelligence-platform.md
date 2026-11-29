@@ -9,6 +9,7 @@ flowchart LR
     you(["You: voice, chat, the app"])
     subgraph Tools["What Buddy can do"]
         t_intelligence["intelligence"]
+        t_strategy_lab["strategy_lab"]
     end
     subgraph Modules["Modules"]
         bip_py["bip.py<br/>a shared intelligence layer inside Buddy, the way Buddy Connect is…"]
@@ -19,9 +20,12 @@ flowchart LR
         watchpicks_py["watchpicks.py<br/>public companies the Intelligence evidence points at, refreshed each…"]
         stratrepo_py["stratrepo.py<br/>Strategy repository (part of Buddy Intelligence): every investment…"]
         stratauto_py["stratauto.py<br/>each day it reads a few queued papers into rules, tests them, and…"]
+        labtool_py["labtool.py<br/>'which strategies are waiting for me?', 'approve the momentum…"]
     end
     you --> t_intelligence
     t_intelligence --> bip_py
+    you --> t_strategy_lab
+    t_strategy_lab --> labtool_py
     bip_py --> bip_links_py
     bip_py --> bip_sources_py
     bip_py --> factors_py
@@ -39,6 +43,8 @@ flowchart LR
     watchpicks_py --> themes_py
     stratrepo_py --> stratauto_py
     stratauto_py --> stratrepo_py
+    labtool_py --> stratauto_py
+    labtool_py --> stratrepo_py
     db[("Your database<br/>bip_extracted, bip_links, bip_mentions, bip_notes, bip_signals, theme_events, theme_news, theme_tone and more")]
     bip_py --> db
     themes_py --> db
@@ -67,6 +73,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | Tool | What it is for | Actions | Module |
 |---|---|---|---|
 | `intelligence` | The Buddy Intelligence Platform: public evidence about emerging technologies and industries (research papers, registered clinical studies, company filings, US f | overview, technology, organisation, search, switch, scan, relationships, themes, patterns, predictions | bip.py |
+| `strategy_lab` | Buddy's strategy lab (paper trading only: pretend money, no real order ever) | waiting, list, approve, pause, remove, make | labtool.py |
 
 ## Technical design, module by module
 
@@ -311,6 +318,25 @@ strategy").
 ```
 
 - Uses: benefits.py, maestro.py, memory.py, researchdesk.py, stratlab.py, stratrepo.py, stratrules.py, tools.py
+
+### labtool.py
+
+```text
+The strategy lab in conversation: "which strategies are waiting for me?", "approve the momentum strategy",
+"pause it", "make a strategy from the time-series momentum paper".
+
+  waiting   rules read from papers that passed their test on past prices and wait for the owner's yes
+  list      every strategy: built-in and the owner's, with its record on past prices and live (paper trades)
+  approve   after the owner's yes (asked here, with what it buys and its record): it paper-trades from the next
+            weekday. Pretend money only: no real order is ever placed
+  pause     stops opening new paper trades (its record is kept); remove deletes the rule and its trades, after a yes
+  make      a paper from the research library (its words or key) is read into a rule by Claude and tested on past
+            prices now; the result is told in the app (or here, when there's no app to tell)
+
+Strategy records are public market figures; nothing here is personal. Code only, except the reading in make.
+```
+
+- Uses: memory.py, researchdesk.py, researchlib.py, stratauto.py, stratrepo.py, stratrules.py, tools.py
 
 ## How it connects
 

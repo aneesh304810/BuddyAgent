@@ -172,3 +172,53 @@ def test_research_library_finance_papers_feed_the_lab_and_claude_reads_them(memo
     with pytest.raises(Exception):
         researchlib.send_to_lab(memory, next(r["key"] for r in memory.db.execute(
             "SELECT key FROM papers WHERE title LIKE 'Retracted%'")))
+
+
+def test_the_strategy_lab_in_conversation(memory, monkeypatch):
+    from buddy import labtool, maestro, researchlib
+    researchlib._ready(memory)
+    key = researchlib._keep(memory, "finance", title="Momentum A: time series momentum", url="https://journal.example/m",
+                            abstract="A momentum trading strategy with a backtest.", venue="J Finance", doi="10.9/m",
+                            kind="article", reviewed="journal", cited=900)
+    researchlib._add_passage(memory, key, 1, 2, "", "Buy the six-month winners and hold for a month. " * 20)
+    memory.db.commit()
+
+    async def claude(m, choice, prompt, system, fetch=None, env=None):
+        return {"text": json.dumps(RULES["Momentum A"]), "usd": 0.01, "in": 100, "out": 50, "seconds": 1}
+    monkeypatch.setattr(maestro, "ask_with", claude)
+    monkeypatch.setattr(stratlab, "replay", fake_replay)
+    told = []
+
+    async def deliver(kind, text):
+        told.append(text)
+        return True
+
+    async def go():
+        said = json.loads(await labtool.run_tool(memory, {"action": "make", "paper": "time series momentum"}, None, deliver))
+        assert "tell you in the app" in said["said"]
+        for _ in range(50):  # the background reading and test
+            if told:
+                break
+            await asyncio.sleep(0.05)
+    asyncio.run(go())
+    assert told and "Momentum A" in told[0] and "Waiting for your approval" in told[0]
+    waiting = json.loads(asyncio.run(labtool.run_tool(memory, {"action": "waiting"})))["strategies"]
+    assert waiting[0]["name"] == "Momentum A" and waiting[0]["past_trades"]  # passed its test: listed first
+
+    class Thrift:
+        def ask_action(self, question, run, **kw):
+            self.q, self.run = question, run
+            return "ASKED"
+    t = Thrift()
+    with pytest.raises(Exception, match="Which one"):  # several match: it asks which
+        asyncio.run(labtool.run_tool(memory, {"action": "approve", "what": "momentum"}, t))
+    assert asyncio.run(labtool.run_tool(memory, {"action": "approve", "what": "Momentum A"}, t)) == "ASKED"
+    assert "Approve Momentum A for paper trading?" in t.q and "Pretend money only" in t.q
+    assert stratrules.one(memory, "u_momentum_a")["status"] == "proposed"  # nothing until the yes
+    assert "paper-trades from the next weekday" in asyncio.run(t.run())
+    assert stratrules.one(memory, "u_momentum_a")["status"] == "active"
+    assert "Paused" in asyncio.run(labtool.run_tool(memory, {"action": "pause", "what": "u_momentum_a"}, t))
+    assert json.loads(asyncio.run(labtool.run_tool(memory, {"action": "make", "paper": key}, None, deliver)))["said"]\
+        .startswith("It was already read")
+    with pytest.raises(Exception):
+        asyncio.run(labtool.run_tool(memory, {"action": "approve", "what": "no such thing"}, t))

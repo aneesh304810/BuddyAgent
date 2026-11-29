@@ -406,11 +406,14 @@ fun TripsScreen(link: ServerLink?) {
 fun DiscoverScreen(link: ServerLink?, onNavigate: (Screen) -> Unit) {
     // "discover3": the Search tab is gone (Buddy answers searches and place questions in chat), so the tab
     // remembered under the old order starts afresh.
-    PlaceTabs("discover3", listOf("News", "Intelligence", "Library", "Reports")) { tab ->
+    // "discover4": Research (the research library: ask it, its collections, papers, Make a strategy) sits next to
+    // Intelligence, so the tabs moved: the remembered tab starts afresh.
+    PlaceTabs("discover4", listOf("News", "Intelligence", "Research", "Library", "Reports")) { tab ->
         when (tab) {
             0 -> BuddyPage(link, "news.html")
             1 -> BuddyPage(link, "intel.html")
-            2 -> LibraryScreen(link) { onNavigate(Screen.LibraryItem(it)) }
+            2 -> BuddyPage(link, "research.html")
+            3 -> LibraryScreen(link) { onNavigate(Screen.LibraryItem(it)) }
             else -> ReportsScreen(link) { onNavigate(Screen.Report(it)) }
         }
     }

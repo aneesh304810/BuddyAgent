@@ -56,6 +56,7 @@ from .connecthub import SYNC_TOOL as HEALTH_SYNC_TOOL
 from .refunds import TOOL as REFUNDS_TOOL
 from .ledger import TOOL as LEDGER_TOOL
 from .researchlib import TOOL as RESEARCH_TOOL
+from .labtool import TOOL as STRATEGY_LAB_TOOL
 from .scheduling import TOOL as CALENDAR_ADD_TOOL
 from .amazon import TOOL as AMAZON_TOOL
 from .gateway import TOOL as CONNECTIONS_TOOL
@@ -271,6 +272,7 @@ class Conversation:
         self.open_links = None  # async (links) -> None: the phone opens Uber or Lyft (server sets it)
         self.phone_request = None  # async (message) -> reply: ask the phone something (server sets it)
         self.say_now = None  # async (text) -> None: a short line to the user in the middle of a turn (server sets it)
+        self.deliver_later = None  # async (kind, text) -> bool: a message in the app once background work ends
         self.speech_hint = None  # async (days) -> None: tell the phone to prefer Whisper for a while (server sets it)
         self.form_state: dict = {}  # the form last read off the browser
         self.via = "user"
@@ -890,7 +892,7 @@ class Conversation:
         spending += [ROOM_TOOL] if self.room else []
         spending += [REPLY_STYLE_TOOL, transcripts.TRANSCRIPT_TOOL, READ_TOOL, MODE_TOOL, voiceprint.VOICE_TOOL,
                      prices.NOTE_PRICE_TOOL, rides.RIDE_TOOL, formfill.FORM_TOOL, seats.SEAT_TOOL, selfcode.CODE_TOOL,
-                     library.LIBRARY_TOOL, brain.BRAIN_TOOL, finance.FINANCE_TOOL, REFUNDS_TOOL, LEDGER_TOOL, RESEARCH_TOOL,
+                     library.LIBRARY_TOOL, brain.BRAIN_TOOL, finance.FINANCE_TOOL, REFUNDS_TOOL, LEDGER_TOOL, RESEARCH_TOOL, STRATEGY_LAB_TOOL,
                      advisor.ADVISOR_TOOL, benefits.BENEFITS_TOOL, plaid.BANK_TOOL, travel.TRAVEL_TOOL,
                      compliance.COMPLIANCE_TOOL, MERCHANTS_TOOL, CUSTOMIZE_TOOL, CREDIT_TOOL, MARKETS_TOOL, ROUTING_TOOL, TRENDS_TOOL,
                      TRANSIT_TOOL, FLIGHT_TOOL, DECISION_TOOL, MAPS_TOOL,
@@ -1036,6 +1038,9 @@ class Conversation:
             return await asyncio.to_thread(compliance.run_tool, self.memory, args)
         if name == "finance":
             return await finance.run_tool(finance.Finance(self.memory), args, self.open_links)
+        if name == "strategy_lab":  # paper-trading strategies: waiting, approve (asks), make from a paper
+            from . import labtool  # noqa: PLC0415
+            return await labtool.run_tool(self.memory, args, self.thrift, self.deliver_later)
         if name == "research_library":  # public research papers: cited passages, summaries on request
             from . import researchlib  # noqa: PLC0415
             return await researchlib.run_tool(self.memory, args)

@@ -476,6 +476,12 @@ Strategies before it paper-trades; one that fails is removed with the reason. A 
 doesn't measure from daily prices (earnings estimates, options, intraday prices) gives no rule, and says so.
 Pretend money only: no real order is ever placed.
 
+**In conversation** (`labtool.py`, the strategy_lab tool): "which strategies are waiting for me?" (the ones that
+passed their test first), "how are my strategies doing?" (each with its record on past prices and live), "approve
+Momentum A" (Buddy reads back what it buys and its record, and asks for your yes), "pause it", "remove it" (asks
+first), and "make a strategy from the time-series momentum paper" (a paper from the research library, read and
+tested now; the result comes in the app). When several strategies match the words, Buddy asks which.
+
 **A page you point to.** In "Add a strategy from a document" you can give one page's address. Buddy fetches
 that page once, at your request (https and public addresses only, every redirect checked), strips menus
 and scripts, and reads the rest into a proposed rule that carries the link. Nothing is crawled or followed,

@@ -310,8 +310,8 @@ sub-tabs under them, and the page remembers where you were.
     abstract (the digest's new papers' abstracts are fetched with them, in one PubMed call) and which feature and
     topic found it. Search by words and source; Delete removes one. Public records; nothing is sent anywhere from
     it.
-  - **Research library** (`researchlib.py`, the Research page: **Research library: ask it →** under the paper
-    library). Ten collections grown a little each night (1 to 6 am, about 120 papers a night at most, so roughly
+  - **Research library** (`researchlib.py`, the Research page: **Discover → Research** in the app, or **Research
+    library: ask it →** under the paper library). Ten collections grown a little each night (1 to 6 am, about 120 papers a night at most, so roughly
     1,000 in a week or two; **Pause growing** stops it): AI and agents 150, health 150, longevity 150, nutrition
     100, finance 100, psychology 75, business 75, future technology 75, cybersecurity 50, general science 75.
     Targets, not quotas: a paper is added only if it passes the collection's bar. Health, longevity, nutrition and
@@ -330,7 +330,10 @@ sub-tabs under them, and the page remembers where you were.
     the paper, authors, year, DOI and the page or section, and says so when the library doesn't have enough. A
     paper's **Summarise it** has Claude read it once (findings with where each is, design, sample, limitations,
     funding and conflicts) and keeps the summary. In conversation, "what does research say about..." uses the same
-    passages. Your question goes to Claude: leave your own health numbers out of it. Population research describes
+    passages; so does any topic you ask about ("tell me something interesting about sleep"): Buddy looks in the
+    research library and the Intelligence Platform first, summarises what they hold with the source of each claim,
+    and only then searches the web for what they don't cover, saying which part came from where. Your question goes
+    to Claude: leave your own health numbers out of it. Population research describes
     groups, not you: it isn't advice. The **finance** collection also feeds the strategy lab (INTELLIGENCE.md):
     up to three testable papers a night, and **Make a strategy** on a finance paper's page.
 - **Learn → Supplements:** look up a product in the NIH Office of Dietary Supplements' Label Database (no key):
