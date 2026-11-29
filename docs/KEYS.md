@@ -182,9 +182,13 @@ Routes (how long it takes from where you stay to a sight, with traffic).
    Security → Connections).
 
 ## 5f. Tripadvisor and Yelp (more ratings on trips; both optional)
-- **Tripadvisor:** Chrome → **tripadvisor.com/developers** → sign in → **Content API** → create an API key; in its
-  settings, restrict it to your server's IP. `sudo bash /opt/buddy/deploy/set.sh BUDDY_TRIPADVISOR_KEY`.
-  It has a free monthly allowance; as its caching policy asks, Buddy keeps only each place's Tripadvisor ID.
+- **Tripadvisor:** Chrome → **tripadvisor.com/developers** → **Get Started** → sign in or create a Tripadvisor
+  account → pick the free tier (Tripadvisor is moving new sign-ups to its "Terra" platform; its free tier has been
+  1,000 to 5,000 calls a month) → it may ask for a card and a daily budget: choose the lowest → it requires a
+  restriction: **IP address** = your server's public IPv4 → the dashboard's **Overview → My API Key** → copy.
+  `sudo bash /opt/buddy/deploy/set.sh BUDDY_TRIPADVISOR_KEY`, then `sudo bash /opt/buddy/deploy/keys.sh` (or Test
+  in Security → Connections). Buddy makes at most 30 Tripadvisor calls a day, and, as its caching policy asks, keeps
+  only each place's Tripadvisor ID.
 - **Yelp:** Chrome → **yelp.com/developers** → **Create app** → copy the **API Key** (Yelp now charges for its API
   plans after a trial; strong in the US and Canada, few places elsewhere).
   `sudo bash /opt/buddy/deploy/set.sh BUDDY_YELP_KEY`. Buddy keeps Yelp's answers 24 hours at most (its terms).

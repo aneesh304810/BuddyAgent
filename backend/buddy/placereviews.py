@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS place_reviews (
 );
 """
 KEEP_DAYS = {"google": 30, "tripadvisor": 3650, "yelp": 1}
-DAILY = {"google": 150, "tripadvisor": 150, "yelp": 150, "routes": 80}
+DAILY = {"google": 150, "tripadvisor": 30, "yelp": 150, "routes": 80}  # Tripadvisor: under its 1,000 free a month
 G_FIELDS = ("places.id,places.displayName,places.rating,places.userRatingCount,places.priceLevel,places.location,"
             "places.googleMapsUri,places.regularOpeningHours")
 PRICE = {"PRICE_LEVEL_FREE": 0, "PRICE_LEVEL_INEXPENSIVE": 1, "PRICE_LEVEL_MODERATE": 2, "PRICE_LEVEL_EXPENSIVE": 3,
