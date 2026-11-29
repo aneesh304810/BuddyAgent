@@ -1,6 +1,6 @@
 # MyDay: your personal assistant (`myday.py`, `web/myday.html`)
 
-MyDay sits in the app's menu below Health. It is Buddy as your personal manager and assistant: everything due
+MyDay sits in the app's menu above Health, right under Home. It is Buddy as your personal manager and assistant: everything due
 and planned, from every part of Buddy, organised; a plan for the day; the email that needs you; and each trip as
 a whole plan. Buddy never books, pays or replies for you: it organises, plans, advises and reminds.
 

@@ -60,8 +60,8 @@ import androidx.compose.ui.unit.sp
  * The redesign (buddy-redesign/03-ux):
  *
  *   Home      the one conversation, what needs you today, and Activity (what Buddy sent on its own: the bell)
- *   Health    your numbers, the plan, food and labs; no AI model sees it
  *   MyDay     your personal assistant: today's plan, the week and month, trips, and email that needs you
+ *   Health    your numbers, the plan, food and labs; no AI model sees it
  *   Money     Overview (accounts and bills) first, then Spending, Cards, Invest
  *   Explore   News, Deals, Travel, and Research (Intelligence, Library, Reports)
  *   Profile   account and settings, AI and privacy (Maestro), connections and email, security
@@ -77,13 +77,13 @@ object NavLayout {
 }
 
 enum class Place(val label: String) {
-    HOME("Home"), HEALTH("Health"), MYDAY("MyDay"), MONEY("Money"), EXPLORE("Explore"), PROFILE("Profile"),
+    HOME("Home"), MYDAY("MyDay"), HEALTH("Health"), MONEY("Money"), EXPLORE("Explore"), PROFILE("Profile"),
     BUDDY("Buddy"), TRIPS("Trips & Deals"), DISCOVER("Discover"), MORE("More")
 }
 
-/** The places in the bar, in order (MyDay below Health). */
+/** The places in the bar, in order (MyDay above Health). */
 fun places(): List<Place> =
-    if (NavLayout.v2) listOf(Place.HOME, Place.HEALTH, Place.MYDAY, Place.MONEY, Place.EXPLORE, Place.PROFILE)
+    if (NavLayout.v2) listOf(Place.HOME, Place.MYDAY, Place.HEALTH, Place.MONEY, Place.EXPLORE, Place.PROFILE)
     else listOf(Place.BUDDY, Place.MONEY, Place.TRIPS, Place.DISCOVER, Place.MORE)
 
 /** The screen a place opens. */
@@ -459,8 +459,8 @@ private fun MoreGroup(title: String, rows: @Composable () -> Unit) {
 fun MoreScreen(onNavigate: (Screen) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         MoreGroup("YOU") {
-            MoreRow(Glyph.PULSE, "Health", "Your ring and phone numbers, your plan, habits and meals") { onNavigate(Screen.Health) }
             MoreRow(Glyph.CALENDAR, "MyDay", "Your day, week and month, trips, and email that needs you") { onNavigate(Screen.MyDay) }
+            MoreRow(Glyph.PULSE, "Health", "Your ring and phone numbers, your plan, habits and meals") { onNavigate(Screen.Health) }
         }
         MoreGroup("HOW BUDDY RUNS") {
             MoreRow(Glyph.MAESTRO, "Maestro", "AI models, who may see what, and AI spending") { onNavigate(Screen.Maestro) }

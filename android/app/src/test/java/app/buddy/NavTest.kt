@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The redesign's destinations (migration step 4, and MyDay below Health): every screen still has a home, in both
+/** The redesign's destinations (migration step 4, and MyDay above Health): every screen still has a home, in both
  * layouts. */
 class NavTest {
     private val all = listOf(
@@ -42,7 +42,7 @@ class NavTest {
     @Test
     fun theRedesignsDestinations() {
         NavLayout.v2 = true
-        assertEquals(listOf("Home", "Health", "MyDay", "Money", "Explore", "Profile"), places().map { it.label })
+        assertEquals(listOf("Home", "MyDay", "Health", "Money", "Explore", "Profile"), places().map { it.label })
         assertEquals(Place.HEALTH, placeOf(Screen.Health))
         assertEquals(Place.MYDAY, placeOf(Screen.MyDay))
         assertEquals(Screen.MyDay, homeOf(Place.MYDAY))
