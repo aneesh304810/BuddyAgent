@@ -84,7 +84,7 @@ Buddy speaking up on its own: due reminders, the morning briefing and the evenin
 ```
 
 - Settings: `BUDDY_CARD_LOOKUP`, `BUDDY_CREDIT_DEALS`, `BUDDY_DAILY_DEALS`, `BUDDY_MARKET_SCAN`, `BUDDY_MARKET_SCHOOL`, `BUDDY_OPENROUTER_KEY`, `BUDDY_SEC_CONTACT`, `BUDDY_SOC_MONTHLY`, `BUDDY_TRENDS`
-- Uses: activity.py, advisor.py, agent.py, benchmarks.py, benefits.py, bip.py, bip_links.py, brain.py, budgets.py, cancelling.py, cardapi.py, cftc.py, coach.py, commute.py, compliance.py, config.py, connect.py, credit.py, customize.py, daybrief.py, daymeals.py, dayplan.py, dealcollector.py, dealforecast.py, dealmail.py, dealnotif.py, debt.py, evidence.py, fhirlabs.py, finance.py, finra.py, flights.py, freshness.py, fundamentals.py, funds.py, health.py, healthmodel.py, labs.py, lifelog.py, lifemail.py, livewatch.py, mailbrain.py, mailmap.py, mailorganizer.py, maps.py, market_school.py, markets.py, memory.py, modelscout.py, modeltrain.py, money.py, morning_tutor.py, myday.py, nest.py, newsdesk.py, newssent.py, openrouter_catalog.py, organiser.py, oura.py, packages.py, patterns.py, pricebook.py, pricecheck.py, reasoning.py, receptionist.py, recommend.py, refunds.py, researchdesk.py, researchlib.py, review.py, routine.py, seasons.py, securitywatch.py, shopper.py, signals.py, stratauto.py, stratlab.py, subcancel.py, techradar.py, themes.py, thinking.py, thrift.py, tools.py, transit.py, travel.py, travel_saved.py, trends.py, usage.py, voiceprint.py, watchpicks.py, weather.py, whentobuy.py, whoop.py
+- Uses: activity.py, advisor.py, agent.py, benchmarks.py, benefits.py, bip.py, bip_links.py, brain.py, budgets.py, cancelling.py, cardapi.py, cftc.py, coach.py, commute.py, compliance.py, config.py, connect.py, credit.py, customize.py, daybrief.py, daymeals.py, dayplan.py, dealcollector.py, dealforecast.py, dealmail.py, dealnotif.py, debt.py, evidence.py, fhirlabs.py, finance.py, finra.py, flights.py, freshness.py, fundamentals.py, funds.py, health.py, healthmodel.py, labs.py, lifelog.py, lifemail.py, livewatch.py, mailbrain.py, mailmap.py, mailorganizer.py, maps.py, market_school.py, markets.py, memory.py, modelscout.py, modeltrain.py, money.py, morning_tutor.py, msgplans.py, myday.py, nest.py, newsdesk.py, newssent.py, openrouter_catalog.py, organiser.py, oura.py, packages.py, patterns.py, pricebook.py, pricecheck.py, reasoning.py, receptionist.py, recommend.py, refunds.py, researchdesk.py, researchlib.py, review.py, routine.py, seasons.py, securitywatch.py, shopper.py, signals.py, stratauto.py, stratlab.py, subcancel.py, techradar.py, themes.py, thinking.py, thrift.py, tools.py, transit.py, travel.py, travel_saved.py, trends.py, usage.py, voiceprint.py, watchpicks.py, weather.py, whentobuy.py, whoop.py
 
 ### attention.py
 
@@ -133,7 +133,7 @@ Each part says where it came from. A part with nothing to show is left out; a pa
 and logged, so the strip never blocks the conversation.
 ```
 
-- Uses: attention.py, finance.py, groceries.py, lifemail.py, memory.py, tools.py
+- Uses: attention.py, finance.py, groceries.py, lifemail.py, memory.py, myday.py, tools.py
 
 ### daybrief.py
 

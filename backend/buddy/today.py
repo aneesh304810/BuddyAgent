@@ -56,10 +56,13 @@ def _due(memory: Memory, now: datetime) -> dict | None:
     until = today + timedelta(days=DAYS)
     try:
         from .finance import Finance  # noqa: PLC0415
+        from .myday import paid_seen, settle_bills  # noqa: PLC0415  a bill paid by email isn't due
+        settle_bills(memory, today)
         fin = Finance(memory)
         names = set()
         for c in fin.cards():
-            if c.get("next_due") and c.get("statement_balance") and today <= date.fromisoformat(c["next_due"]) <= until:
+            if c.get("next_due") and c.get("statement_balance") and today <= date.fromisoformat(c["next_due"]) <= until \
+                    and not paid_seen(memory, c["name"], c["next_due"]):
                 names.add(c["name"].lower())
                 found.append((c["next_due"], f"{c['name']} payment", c["statement_balance"], "Your card statement"))
         for b in fin.money.open_bills(DAYS):

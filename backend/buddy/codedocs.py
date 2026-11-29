@@ -244,7 +244,7 @@ COMPONENTS = [  # every server module belongs to one feature (tests check none i
     ("MyDay: your personal assistant", "Everything due by day, week and month from every part of Buddy, a plan for "
      "the day, email that needs you grouped (family, work, finance...), and each trip as a whole plan from your "
      "booking emails (forwards and PDF tickets too): itinerary, to-dos, travel agent, guide, safety and security, "
-     "packing", ["myday.py", "mydaylearn.py", "daymeals.py", "daytalk.py"]),
+     "packing", ["myday.py", "mydaylearn.py", "daymeals.py", "daytalk.py", "msgplans.py"]),
 ]
 
 

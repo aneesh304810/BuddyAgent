@@ -341,7 +341,9 @@ safety and entry rules. "A private appointment" or "a private email" stays priva
 urgent or belongs in another group ("I paid the Cloudflare bill", "the Optum one isn't travel"), find it with \
 my_day today and make it with my_day correct (their words are their yes for that item); feedback about MyDay in \
 general -> my_day feedback (its rules wait for their yes). Water, meals, weight and blood pressure they tell \
-Buddy are logged by Buddy's own code before you see anything: you never get those words. Buddy never books or \
+Buddy are logged by Buddy's own code before you see anything: you never get those words. Sessions, classes, \
+appointments and meet-ups in their messages are planned by Buddy (whose, reminders, "did you go?") and show in \
+my_day today and week. Buddy never books or \
 pays.
 Topics: when the owner asks about any topic ("tell me something interesting about X", "what's new in X", \
 "explain X", "what does research say about X"), look in Buddy's own intelligence first: research_library ask \

@@ -10,6 +10,8 @@ user uploaded, wasn't something Buddy "knew", so "what's my flight status?" got 
    before take-off.
 2. Recall across sources: before each personal question, the context pack now carries upcoming plans (for trip,
    flight, hotel questions) and the few recent emails and notifications that match the question's words.
+   Every chat message (and booking notifications) is also read for sessions, classes, appointments and meet-ups
+   (msgplans.py: whose it is, reminders, "did you go?"), with what Buddy knows about the people in them.
 3. Lessons from corrections: when Buddy said it didn't know or couldn't find something and the user answers "it's
    in my email" / "I uploaded it" / "I told you", that becomes a lesson ("for questions like '<question>': look in
    email") kept as a brain preference, so it's in the pack the next time a similar question comes.
@@ -45,6 +47,8 @@ BILLS = re.compile(r"(?i)\b(payment (is )?due|amount due|minimum (payment )?due|
 ASKED = re.compile(r"(?i)\b(by (monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|end of (the )?"
                    r"(day|week))|could you (please )?(send|share|call|review|sign)|can you (send|share|call|review|sign)"
                    r"|please (send|sign|review|confirm)|deadline|due by)\b")
+ACTIVITY = re.compile(r"(?i)\b(appointment|session|class (?:is )?(?:booked|confirmed|tomorrow|today)|lesson|"
+                      r"training|practice|check-?up|cleaning|consultation|your visit|see you (?:on|at|tomorrow))\b")
 CHAT_APPS = {"com.whatsapp", "com.whatsapp.w4b", "com.google.android.apps.messaging", "com.samsung.android.messaging",
              "org.telegram.messenger", "org.thoughtcrime.securesms"}
 ONLINE = re.compile(r"(?i)(zoom\.us|meet\.google|teams\.microsoft|webex|whereby|https?://|\bonline\b|\bvirtual\b|"
@@ -80,7 +84,19 @@ PLANS_SCHEMA = {
         "type": "object", "additionalProperties": False,
         "required": ["kind", "date", "title"],
         "properties": {
-            "kind": {"type": "string", "enum": ["flight", "hotel", "reservation", "bill", "commitment", "fact"]},
+            "kind": {"type": "string", "enum": ["flight", "hotel", "reservation", "bill", "commitment", "fact",
+                                                "activity"]},
+            "with": {"type": "string", "description": "activity: the person it's with (the trainer, the doctor, a friend)"},
+            "with_role": {"type": "string", "description": "activity: who that person is, if the messages or what "
+                                                           "Buddy knows say ('strength trainer', 'dentist')"},
+            "activity": {"type": "string", "enum": ["workout", "medical", "class", "social", "errand", "kids",
+                                                    "other"]},
+            "for_whom": {"type": "string", "description": "activity: whose it is: 'me' for the owner, a name, or "
+                                                          "'unclear' when the message leaves it open"},
+            "candidates": {"type": "array", "items": {"type": "string"},
+                           "description": "activity: the people it could be for, when unclear ('me', 'Neha')"},
+            "minutes": {"type": "integer", "description": "activity: how long, if said"},
+            "note": {"type": "string", "description": "activity: the message's own words about it, short"},
             "who": {"type": "string", "description": "commitment: the person it's for"},
             "biller": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"},
             "date": {"type": "string", "description": "YYYY-MM-DD: flight departure date, hotel check-in, or the date"},
@@ -99,8 +115,14 @@ amount, currency, and the due date as date), and commitments with a date (kind c
 promised, or was asked to do by a clear date by a real person, as title, with who and date). Only real bookings, \
 bills and commitments for {user}. From chats, also facts worth remembering about the people in them (kind fact: \
 who, and the fact as title, e.g. "Neha's son starts school in Hoboken in January"; not small talk, not one-off logistics): not ads, offers, price \
-alerts or newsletters. Mark cancelled ones. Dates as YYYY-MM-DD (the year from the message; \
-today is {today}). If there are none, return an empty list."""
+alerts or newsletters. Also activities with a day and usually a time (kind activity): a training or workout session, a class or lesson, a \
+doctor, dentist or lab appointment, a haircut, a kid's activity, meeting someone: title (short, the owner's view: \
+"Strength training with Yohan"), date, time, with, with_role, activity, minutes, place, note, and for_whom: "me" \
+when it's {user}'s, a name when it's clearly someone else's (a slot taken for Advaitha), "unclear" with candidates \
+when the message leaves it open ("Neha or {user}"). A session or appointment at a time is an activity, not a \
+commitment. Use what Buddy already knows about the people (given first, if any) to say what the activity is. \
+Mark cancelled ones. Dates as YYYY-MM-DD (the year from the message; today is {today}; a weekday means the next \
+one). If there are none, return an empty list."""
 
 
 class Connect:
@@ -164,13 +186,14 @@ class Connect:
             top = max(top, r["id"])
             text = f"{r['title'] or ''}\n{r['body'] or ''}"
             meta = json.loads(r["data"] or "{}")
-            chat = r["kind"] == "notification" and meta.get("app") in CHAT_APPS and len(text.split()) >= 6 and \
-                sum(1 for i in items if i.get("chat")) < 24  # chats: a bounded number per look (cost)
+            chat = r["kind"] == "notification" and meta.get("app") in CHAT_APPS and len(text.split()) >= 3 and \
+                sum(1 for i in items if i.get("chat")) < 60  # every chat message, a bounded number per look (cost)
+            booked = r["kind"] == "notification" and bool(ACTIVITY.search(text[:2000]))
             if TRAVEL.search(text[:3000]) or (r["kind"] == "notification" and BILLS.search(text[:2000])) or \
-                    ASKED.search(text[:2000]) or chat:
+                    ASKED.search(text[:2000]) or chat or booked:
                 who = meta.get("app_name") or (meta.get("from") or "").split("<")[0].strip() or r["kind"]
                 items.append({"source": f"{'an email' if r['kind'] == 'email' else 'a message' if chat else 'a notification'}"
-                                        f" from {who}"[:100], "text": text[:2500], "chat": chat})
+                                        f" from {who}"[:100], "text": text[:2500], "chat": chat, "activity": booked})
         self.memory.set("connect:last_record", str(top))
         last_lib = self.memory.get("connect:last_library") or ""
         try:
@@ -198,13 +221,24 @@ class Connect:
         for i in range(0, len(items), BATCH):
             batch = items[i:i + BATCH]
             content = "\n\n".join(f"[{n}] ({b['source']})\n{b['text']}" for n, b in enumerate(batch, 1))
+            if any(b.get("chat") or b.get("activity") for b in batch):
+                from . import msgplans  # noqa: PLC0415
+                known = msgplans.people_context(self.memory)
+                if known:
+                    content = f"What Buddy already knows about people (its memory):\n{known}\n\n{content}"
             got = await (extract or _extract)(self.memory, content)
             for p in (got or {}).get("plans") or []:
-                source = batch[0]["source"] if len(batch) == 1 else "your email and uploads"
+                source = batch[0]["source"] if len(batch) == 1 else \
+                    "your messages" if all(b.get("chat") for b in batch) else "your email and uploads"
+                names = [n for n in (p.get("flight"), (p.get("title") or "")[:6], p.get("with")) if n]
                 for b in batch:  # credit the message that names it
-                    if (p.get("flight") or p.get("title") or "#")[:6].lower() in b["text"].lower():
+                    if any(n.lower() in b["text"].lower() for n in names):
                         source = b["source"]
                         break
+                if p.get("kind") == "activity":
+                    from . import msgplans  # noqa: PLC0415  told by its own round: reminders, whose, did you go
+                    msgplans.save(self.memory, p, source)
+                    continue
                 if p.get("kind") == "fact":
                     who, fact = str(p.get("who") or "").strip(), str(p.get("title") or "").strip()
                     if who and len(fact) > 10:

@@ -1114,6 +1114,27 @@ def paid_seen(memory: Memory, name: str, due: str) -> str:
     return ""
 
 
+def settle_bills(memory: Memory, today: date | None = None) -> int:
+    """Open bills with a payment confirmation in email since their statement are marked paid where they're kept,
+    so the Home card, bill reminders and MyDay all agree."""
+    today = today or local_now().date()
+    try:
+        from .money import Money  # noqa: PLC0415
+        money = Money(memory)
+        bills = money.open_bills(30)
+    except Exception:  # noqa: BLE001
+        return 0
+    n = 0
+    for b in bills:
+        if paid_seen(memory, b["biller"], b["due_date"]):
+            memory.db.execute("UPDATE bills SET status = 'paid' WHERE status = 'open' AND lower(biller) = lower(?) "
+                              "AND due_date = ?", (b["biller"], b["due_date"]))
+            n += 1
+    if n:
+        memory.db.commit()
+    return n
+
+
 def _local(iso: str) -> datetime | None:
     try:
         from .tools import user_tz  # noqa: PLC0415
@@ -1254,6 +1275,17 @@ def agenda(memory: Memory, start: date, end: date, today: date | None = None) ->
                 ("overdue" if r["due"] < today.isoformat() else ""), "Your tasks", area="tasks")
     except Exception:  # noqa: BLE001
         pass
+    try:  # plans from the owner's messages: sessions, classes, appointments
+        from . import msgplans  # noqa: PLC0415
+        for p in msgplans.for_agenda(memory, start, end):
+            unclear = "" if p["whose"] == "me" else " (yours?)"
+            add(p["day"], "appointment" if p["kind"] == "medical" else "event", p["title"] + unclear, p["time"],
+                " · ".join(x for x in (p["place"], p["note"]) if x)[:160], "From your messages",
+                "Did you go? Tell Buddy, or tick it." if p["status"] == "planned" and p["day"] < today.isoformat()
+                else "", key=f"msgplan:{p['id']}", area="health" if p["kind"] == "medical" else
+                "fitness" if p["kind"] == "workout" else "plans", done=p["status"] == "went")
+    except Exception:  # noqa: BLE001
+        log.debug("myday: message plans unavailable", exc_info=True)
     for x in loose(memory, today):  # a reservation or booking that isn't part of a trip
         health = _health(x)
         add(x["start"], "appointment" if health or x["kind"] == "tour" else "event", x["title"], x["time"],
@@ -1706,8 +1738,10 @@ async def round_(memory: Memory, today: date | None = None, advise_fn=None) -> l
     try:
         from . import mydaylearn  # noqa: PLC0415
         mydaylearn.purge(memory, today)
-        from . import daymeals  # noqa: PLC0415
+        from . import daymeals, msgplans  # noqa: PLC0415
         daymeals.purge(memory, today)
+        msgplans.purge(memory, today)
+        settle_bills(memory, today)
     except Exception:  # noqa: BLE001
         log.debug("myday: feedback purge failed", exc_info=True)
     for t in trips(memory, today):

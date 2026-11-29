@@ -263,6 +263,9 @@ def act(memory: Memory, action: str, target: str, title: str = "", value: str = 
     if action == "done":
         myday.mark(memory, target)
         said = "Done."
+        if target.startswith("msgplan:"):  # a plan from a message, ticked: the owner went (Health, memory)
+            from . import msgplans  # noqa: PLC0415
+            said = msgplans.went(memory, int(target.split(":")[1]), True)
     elif action == "hide":
         myday.mark(memory, f"hide:{target}")
         if target.startswith("mail:"):

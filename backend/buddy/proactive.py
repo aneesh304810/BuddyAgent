@@ -553,12 +553,16 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                     text = await asyncio.to_thread(daymeals.meal_question, memory)
                     if text:  # "Did you have lunch?": answered by voice, read by code (daytalk.py)
                         await deliver("health", text, topic="meals")
+                    from . import msgplans  # noqa: PLC0415  plans in messages: whose, reminders, did you go
+                    for kind, text in await asyncio.to_thread(msgplans.round_, memory):
+                        await deliver(kind, text, topic="plans")
             except Exception:
                 log.exception("water reminder failed")
             try:  # the brain connects: plans in new emails, notifications and uploads; upcoming flights tracked
                 from .connect import Connect  # noqa: PLC0415
-                for text in await Connect(memory).scan():
-                    await deliver("travel", text)
+                for text in await Connect(memory).scan():  # labelled by what it is (a promise isn't travel)
+                    await deliver("reminder" if text.startswith("Noted from") else
+                                  "money" if text.startswith("I found a bill") else "travel", text)
                 from .connect import Moments  # noqa: PLC0415  Buddy speaks first: plans, where you are, the time
                 from .maps import Maps  # noqa: PLC0415
                 atlas = Maps(memory)

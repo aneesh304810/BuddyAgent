@@ -2066,7 +2066,15 @@ def _body_all() -> dict:
     from . import activity, bodylog, healthnow, prevent  # noqa: PLC0415
     return {"now": healthnow.view(memory), "bp": bodylog.bp_view(memory), "body": bodylog.body_view(memory),
             "risk": prevent.estimate(memory, keep=False), "week": activity.week(memory),
-            "targets": activity.targets(memory)}
+            "targets": activity.targets(memory), "visits": _visits()}
+
+
+def _visits() -> list[dict]:
+    try:
+        from . import msgplans  # noqa: PLC0415  sessions and visits the owner said they went to
+        return msgplans.visits(memory, 120)[:12]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 @app.get("/api/health/body", dependencies=[Depends(require_admin)])

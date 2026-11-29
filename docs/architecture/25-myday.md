@@ -15,19 +15,26 @@ flowchart LR
         mydaylearn_py["mydaylearn.py<br/>MyDay learns from the owner's feedback, and asks before each rule"]
         daymeals_py["daymeals.py<br/>breakfast, lunch and dinner for the day and how much to drink, worked…"]
         daytalk_py["daytalk.py<br/>Talking to Buddy about the day's health: water, meals, weight and…"]
+        msgplans_py["msgplans.py<br/>sessions, classes, appointments and meet-ups ('Neha or Aneesh meets…"]
     end
     you --> t_my_day
     t_my_day --> myday_py
     myday_py --> daymeals_py
+    myday_py --> msgplans_py
     myday_py --> mydaylearn_py
+    mydaylearn_py --> msgplans_py
     mydaylearn_py --> myday_py
     daymeals_py --> daytalk_py
     daymeals_py --> myday_py
     daytalk_py --> daymeals_py
-    db[("Your database<br/>myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads, water_log and more")]
+    daytalk_py --> msgplans_py
+    msgplans_py --> daytalk_py
+    msgplans_py --> myday_py
+    db[("Your database<br/>msg_plans, myday_done, myday_feedback, myday_marks, myday_rules, trip_advice, trip_items, trip_reads and more")]
     myday_py --> db
     mydaylearn_py --> db
     daymeals_py --> db
+    msgplans_py --> db
     o_0["Claude"]
     myday_py -. uses .-> o_0
     o_1["Email, messages and apps"]
@@ -89,7 +96,7 @@ The assistant  priorities for the day (overdue first, then what has a time, then
 ```
 
 - Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
-- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, mydaylearn.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
 
 ### mydaylearn.py
 
@@ -118,7 +125,7 @@ by code only (the Privacy Gateway). Everything stays on the owner's server; feed
 ```
 
 - Tables: `myday_feedback`, `myday_marks`, `myday_rules`
-- Uses: agent.py, config.py, memory.py, myday.py, tools.py, usage.py
+- Uses: agent.py, config.py, memory.py, msgplans.py, myday.py, tools.py, usage.py
 
 ### daymeals.py
 
@@ -178,10 +185,39 @@ next hour a plain "yes", "done" or "no" answers it. In the conversation that lat
 exchanges are kept only as a placeholder.
 ```
 
-- Uses: bodylog.py, coach.py, daymeals.py, dietfoods.py, dietplan.py, memory.py, platefoods.py, tools.py
+- Uses: activity.py, bodylog.py, coach.py, daymeals.py, dietfoods.py, dietplan.py, memory.py, msgplans.py, platefoods.py, tools.py
+
+### msgplans.py
+
+```text
+Plans in the owner's messages: sessions, classes, appointments and meet-ups ("Neha or Aneesh meets Yohan at 10 am
+on Tuesday"), read from every chat message they get (WhatsApp, Messages, Signal, Telegram) and other notifications.
+
+Claude reads the messages (personal details go to Claude only, as before; the Privacy Gateway cuts anything about
+health first) with what Buddy already knows about the people in them, so "meets Yohan" is known as strength
+training once Buddy knows Yohan is the trainer. Each plan says when, with whom, what kind (workout, medical, class,
+social, errand, kids) and whose it is: the owner's, someone else's (Advaitha's slot), or unclear ("Neha or
+Aneesh").
+
+  Whose       unclear -> Buddy asks once ("Is Tuesday 10:00 with Yohan you or Neha?") and remembers the answer; the
+              same person, weekday and time decided the same way twice is decided by itself after that. Someone
+              else's plan is remembered, with no reminders.
+  Reminders   the evening before (from 7 pm) and an hour before, for the owner's plans (and unclear ones).
+  After       half an hour after it ends: "Did you go to strength training with Yohan?". A yes: done in MyDay;
+              a strength workout counts in Health's week (with Oura's workout when the ring saw it); a doctor,
+              dentist or lab visit is kept in Health as attended (private, never in Buddy's memory for Claude);
+              other plans go into Buddy's memory ("went to ... with ...") so it learns the owner's routine. "Neha
+              went" makes it Neha's. A no: noted as missed.
+  By voice    "I went to strength training", "I didn't go to Yohan today", "it's me" / "Neha's going" are read by
+              Buddy's code (daytalk.py).
+Kept 400 days.
+```
+
+- Tables: `msg_plans`
+- Uses: activity.py, brain.py, config.py, daytalk.py, memory.py, myday.py, oura.py, tools.py
 
 ## How it connects
 
 - Relies on: Claude: the brain; Email, messages and apps; Home and health; Memory; Money; Security and privacy; Travel and getting around
-- Relied on by: Claude: the brain; Speaking up on its own: briefing, reminders and alerts; The server and the app
+- Relied on by: Claude: the brain; Memory; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

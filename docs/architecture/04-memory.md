@@ -72,9 +72,9 @@ flowchart LR
     memory_py -. uses .-> o_2
     o_3["Money"]
     memory_py -. uses .-> o_3
-    o_4["News, trends and research"]
+    o_4["MyDay"]
     memory_py -. uses .-> o_4
-    o_5["Security and privacy"]
+    o_5["News, trends and research"]
     memory_py -. uses .-> o_5
 ```
 
@@ -156,6 +156,8 @@ user uploaded, wasn't something Buddy "knew", so "what's my flight status?" got 
    before take-off.
 2. Recall across sources: before each personal question, the context pack now carries upcoming plans (for trip,
    flight, hotel questions) and the few recent emails and notifications that match the question's words.
+   Every chat message (and booking notifications) is also read for sessions, classes, appointments and meet-ups
+   (msgplans.py: whose it is, reminders, "did you go?"), with what Buddy knows about the people in them.
 3. Lessons from corrections: when Buddy said it didn't know or couldn't find something and the user answers "it's
    in my email" / "I uploaded it" / "I told you", that becomes a lesson ("for questions like '<question>': look in
    email") kept as a brain preference, so it's in the pack the next time a similar question comes.
@@ -165,7 +167,7 @@ Claude calls flight_status (no number needed: it uses the known flights) -> the 
 ```
 
 - Tables: `brain_plans`
-- Uses: brain.py, config.py, flights.py, location.py, maps.py, memory.py, money.py, packages.py, plaid.py, privacy.py, thinking.py, tools.py, transit.py, weather.py
+- Uses: brain.py, config.py, flights.py, location.py, maps.py, memory.py, money.py, msgplans.py, packages.py, plaid.py, privacy.py, thinking.py, tools.py, transit.py, weather.py
 
 ### library.py
 
@@ -273,6 +275,6 @@ that they're busy. Never an address or exact place.
 
 ## How it connects
 
-- Relies on: Claude: the brain; Email, messages and apps; Making and doing things; Money; News, trends and research; Security and privacy; Speaking up on its own: briefing, reminders and alerts; Travel and getting around
+- Relies on: Claude: the brain; Email, messages and apps; Making and doing things; Money; MyDay: your personal assistant; News, trends and research; Security and privacy; Speaking up on its own: briefing, reminders and alerts; Travel and getting around
 - Relied on by: Agents and skills; Buddy Connect; Buddy Intelligence Platform; Claude: the brain; Email, messages and apps; Fixing and explaining itself; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Going out: restaurants and events; Home and health; Insights and costs; Investing: signals, research and practice; Learning: the English and investing tutors; Making and doing things; Money; MyDay: your personal assistant; News, trends and research; Phone calls; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; The server and the app; Travel and getting around; Voice: Talk mode and Listen-in
 

@@ -473,7 +473,7 @@ function renderToday() {
     : `<p class="muted">${data.plan ? "No habits are due today." : "No plan yet. Set one up under Plan → Goals & habits and its habits show here."}</p>`;
   $("main").innerHTML = (k.length ? `<div class="kpis">${k.join("")}</div>` + about : card("Today", `<p class="muted">No readings yet for today or yesterday.</p>`))
     + (k.length ? card("What it means for today", means, "Fixed rules against your own week. Not medical advice.") : "")
-    + foodTodayCard() + (grocList === null ? (grocList = { to_buy: [], kitchen: [] }, loadGroceries(), "") : useSoonCard(true)) + nowCard() + weekCard() + bpQuick() + card("Today's habits", habits) + moodCard();
+    + foodTodayCard() + (grocList === null ? (grocList = { to_buy: [], kitchen: [] }, loadGroceries(), "") : useSoonCard(true)) + nowCard() + weekCard() + visitsCard() + bpQuick() + card("Today's habits", habits) + moodCard();
   wire();
   wireBody();
   wireGroceries();
@@ -510,6 +510,11 @@ function weekCard() {
       <div style="height:6px;background:var(--track);border-radius:3px;margin:4px 0"><div style="height:6px;width:${Math.round(pct * 100)}%;background:var(--accent);border-radius:3px"></div></div>
       <small>${esc(i.say)}</small>${i.key === "strength" ? `<small><button class="btn" id="strength-log">${i.noted_today ? "Undo: strength today" : "I did strength today"}</button></small>` : ""}</div><span class="pill ${c}">${esc(t)}</span></div>`; }).join("");
   return card("This week", rows + (w.easy ? `<p class="why">${esc(w.easy)}</p>` : ""), esc(w.note) + " Buddy says what's missing in the morning briefing and the evening check-in.");
+}
+function visitsCard() {
+  if (!bodyData || bodyData.failed || !(bodyData.visits || []).length) return "";
+  const rows = bodyData.visits.map((v) => `<div class="line"><div class="what">${v.kind === "medical" ? "🩺" : "🏋️"} ${esc(v.title)}<small>${esc(v.day)}${v.time ? ` ${esc(v.time)}` : ""}${v.oura ? ` · ${esc(v.oura)}` : ""}</small></div></div>`).join("");
+  return card("Sessions and visits you went to", rows, "From plans in your messages, after you told Buddy you went. Kept on your server; no AI model sees them.");
 }
 function bpQuick() {
   const said = bpSaid ? (bpSaid.alert ? `<p class="${bpSaid.level === "crisis" ? "err" : "why"}" style="padding:8px 0;font-weight:600">${esc(bpSaid.alert)}</p>` : `<p class="why">Saved: ${esc(bpSaid.reading.systolic)}/${esc(bpSaid.reading.diastolic)} (${esc(bpSaid.reading.period)}).</p>`) : "";

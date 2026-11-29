@@ -98,6 +98,23 @@ your cuisines); no AI model sees any of it. Not medical advice.
   day. Buddy learns when you want them: three in a row without a glass after them and it waits 3 hours; an hour
   of the day where the last three went unanswered gets none. Your thumbs on them quiet them too.
 
+## Plans in your messages
+Buddy reads every chat message you get (Messages, WhatsApp, Signal, Telegram) and booking notifications for
+sessions, classes, appointments and meet-ups: "Neha or Aneesh meets Yohan at 10 am on Tuesday". Claude reads them
+(personal details go to Claude only; anything about health is cut out first), with what Buddy already knows about
+the people, so once Buddy knows Yohan is your strength trainer, "meets Yohan" is strength training.
+- **Whose is it?** When a message leaves it open, Buddy asks once ("Is it you or Neha?"); answer "me" or a name.
+  The same person, weekday and time answered the same way twice is decided by itself after that. Someone else's
+  (Advaitha's slot) is remembered without reminders.
+- **Reminders:** the evening before (from 7 pm) and an hour before. It's on MyDay's day too.
+- **Did you go?** Half an hour after it ends. A yes: done in MyDay; a strength session counts in Health's week
+  (with Oura's workout when the ring saw it); a doctor, dentist or lab visit is kept in Health as attended
+  (private, never put in Buddy's memory for Claude); anything else goes into Buddy's memory so it learns your
+  routine. "Neha went" makes it Neha's; a no is noted as missed. You can also just say "I went to strength
+  training", "I didn't go to the swim class", or tick it in MyDay.
+- Promises found in messages are labelled as reminders (not travel). A plan that was noted before as a promise
+  becomes one plan.
+
 ## Just tell Buddy
 Water, meals, weight and blood pressure can be said instead of tapped. Buddy's own code reads these words before
 any AI model would, and logs them where the pages do. The words aren't kept in the conversation that later turns

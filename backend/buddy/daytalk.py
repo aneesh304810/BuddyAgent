@@ -101,6 +101,12 @@ def _clear(memory: Memory) -> None:
     memory.set(ASKED, "")
 
 
+def pending_kind(memory: Memory, now: datetime | None = None) -> str:
+    """What Buddy is waiting on an answer to (water, meal, whose, went), or ""."""
+    got = _pending(memory, _now(now))
+    return got["what"] if got else ""
+
+
 # --- water -------------------------------------------------------------------------------------------------------------
 def amount(text: str) -> int:
     """The water in the words: "two glasses" 500, "a bottle" 500, "750 ml", "1.5 liters", "16 oz"; else a glass."""
@@ -285,6 +291,31 @@ def _body(memory: Memory, text: str) -> str | None:
     return None
 
 
+# --- plans from messages: whose it is, and did you go -----------------------------------------------------------------
+WENT = re.compile(r"(?i)\bi (?:just )?(?:went|did|made it|finished|attended|had)\b(?: (?:to|my|the|it))?\s*(.*)$")
+NOT_WENT = re.compile(r"(?i)\bi (?:didn'?t|did not|couldn'?t|could not|skipped|missed|wasn'?t able to)\b"
+                      r"(?: (?:go|make it|do|attend))?(?: (?:to|my|the))?\s*(.*)$")
+
+
+def _plans(memory: Memory, text: str, now: datetime) -> str | None:
+    from . import msgplans  # noqa: PLC0415
+    if REQUEST.search(text):
+        return None
+    m = NOT_WENT.search(text) or WENT.search(text)
+    if not m:
+        return None
+    p = msgplans.find_today(memory, m.group(1) or text, now)
+    if p is None:
+        if WENT.search(text) and not NOT_WENT.search(text) and msgplans.STRENGTH.search(text) and \
+                re.search(r"(?i)\b(?:training|workout|session|strength|weights|gym|lifting)\b", text):
+            from . import activity  # noqa: PLC0415  "I did strength training today", with no plan for it
+            activity.log_strength(memory, now.date().isoformat())
+            return "Noted: a strength session today. It counts in Health's week."
+        return None
+    _clear(memory)
+    return msgplans.went(memory, p["id"], not NOT_WENT.search(text), text)
+
+
 # --- the door ---------------------------------------------------------------------------------------------------------
 def handle(memory: Memory, text: str, now: datetime | None = None) -> str | None:
     """Buddy's answer when the words are about water, meals, weight or blood pressure (or answer Buddy's own
@@ -294,7 +325,19 @@ def handle(memory: Memory, text: str, now: datetime | None = None) -> str | None
     if not text or len(text) > 300:
         return None
     pending = _pending(memory, now)
-    if pending and (YES.match(text) or NO.match(text)):
+    if pending and pending["what"] in ("whose", "went"):
+        from . import msgplans  # noqa: PLC0415
+        plan_id = int(pending.get("slot") or 0)
+        if pending["what"] == "whose" and (msgplans.ME.match(text) or (len(text.split()) <= 6 and
+                                                                      re.search(r"[A-Z][a-z]+", text))):
+            _clear(memory)
+            return msgplans.set_whose(memory, plan_id, text)
+        if pending["what"] == "went":
+            other = re.search(r"\b([A-Z][a-z]+)\s+(?:went|did|took it)\b", text)
+            if YES.match(text) or NO.match(text) or (other and len(text.split()) <= 6):
+                _clear(memory)
+                return msgplans.went(memory, plan_id, bool(YES.match(text)) and not NO.match(text), text)
+    if pending and pending["what"] in ("water", "meal") and (YES.match(text) or NO.match(text)):
         rest = re.sub(r"(?i)^\s*(?:yes|yep|yeah|yup|ya|done|i did|sure)[,.! ]*", "", text)
         if pending["what"] == "water":
             if NO.match(text):
@@ -316,6 +359,7 @@ def handle(memory: Memory, text: str, now: datetime | None = None) -> str | None
             SUGGESTED.search(text) and len(text) < 60:
         return _suggested(memory, pending.get("slot") or _slot(text, now), now)
     try:
-        return _water(memory, text, now) or _meals(memory, text, now) or _body(memory, text)
+        return _water(memory, text, now) or _meals(memory, text, now) or _body(memory, text) or \
+            _plans(memory, text, now)
     except ToolError as e:
         return str(e)
