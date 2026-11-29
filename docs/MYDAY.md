@@ -1,0 +1,80 @@
+# MyDay: your personal assistant (`myday.py`, `web/myday.html`)
+
+MyDay sits in the app's menu below Health. It is Buddy as your personal manager and assistant: everything due
+and planned, from every part of Buddy, organised; a plan for the day; the email that needs you; and each trip as
+a whole plan. Buddy never books, pays or replies for you: it organises, plans, advises and reminds.
+
+## Today
+- **The hand-over:** a greeting, the weather (where you are, or where your trip is), and **Plan my day** /
+  **Plan tomorrow**: Claude writes the plan as a personal assistant would (priorities, a realistic schedule with
+  times, what to prepare, a few specific suggestions).
+- **Top priorities:** overdue first, then what has a time, then money.
+- **Your plan for today:** fixed times (calendar, appointments, flights, tours) stay; the rest (a bill to pay, a
+  trip to-do, a task) gets a suggested slot in your free hours.
+- **Needs you:** email asking you to reply or marked urgent, forwarded bookings waiting for your yes, card
+  matches to confirm.
+- **Email that needs you,** grouped Family, Work, Finance, Home, Kids & school, Travel, Health: urgent ones (the
+  email manager's judgement or your rule for the sender), anyone asking you something, and everything from the
+  people you follow: those Buddy knows as family or work (confirmed in your circle) and anyone you pin ("always
+  show Suvro's email", "1800WHK Updates"). Tick one off and it goes. The last three days.
+- **Heads-up:** the trip that starts tomorrow (pack tonight), when to leave for the airport, overdue things,
+  what tomorrow starts with. **Buddy is handling:** the flights it tracks, the bills it watches, the trips it plans.
+- **Everything due today** with a short piece of advice for each, worked out by code (pay the full statement
+  balance; overdue: pay today and ask them to waive the fee; a medical appointment: bring your ID, insurance card
+  and a list of your medicines).
+
+## Week and Month
+Every dated thing by day: reminders, calendar events, appointments and documents ending (from your email), bills
+and card payments (overdue ones on today), subscription renewals, 0% promotions ending, promises, tasks, trips and
+their to-dos. The week shows how busy each day is and **Plan my week**; the month is a calendar (tap a day; trip
+days underlined) with the whole month listed below.
+
+## Trips
+Built from your booking emails, including ones forwarded to you (Neha's forwards of Hilton, GetYourGuide or
+EgyptAir confirmations): the forwarded part is read in full, with its PDF tickets and vouchers, by Claude only.
+A forward from someone Buddy doesn't know yet waits for your yes ("They're mine: add them"); your own addresses
+and people confirmed in your circle are trusted. Confirmation numbers are found by code; card and account numbers
+are masked before Claude reads anything. Flights Buddy already found and tracks join the same trip, once.
+
+A trip runs from the flight out from home to the flight back (or bookings close together without flights). For
+each trip:
+- **Day by day:** flights (times, terminal, seat), check-in and check-out, tours (time, meeting point), the
+  night's stay, free days, and **nights with nowhere to stay** flagged.
+- **To do,** each with the day to do it by: passports (6 months' validity is common), entry and visa rules for
+  each passport, online check-in (about 24 hours before), when to leave for the airport, free-cancellation
+  deadlines, paying at the hotel, the ride from the airport when none is booked, travel insurance when none is in
+  your email, a stay for each night. Tick them off.
+- **The advice** (Claude with web search; safety, visas and health notices from official sources only: the State
+  Department's advisory and country page, the US embassy, the CDC's travel health page, the destination's own
+  e-visa site):
+  - **Travel agent:** what still needs booking or arranging, and by when.
+  - **Guide:** what to see, eat and do in the free time and around each stay, fitted to your taste, by day and city.
+  - **Safety and security:** the advisory level, emergency numbers, the embassy, scams, areas or times to avoid,
+    tips for each place on the itinerary, health precautions (public advice).
+  - **Money and customs,** and a **packing list** for the forecast and the activities (tick as you pack).
+  - **What research says:** the strongest papers in your research library for travellers (jet lag, staying
+    well), picked by code and cited; the health advice rests on them.
+  Buddy's own intelligence goes in: your learned taste, the research library, the forecast, and the debt engine
+  for money advice (a card payment says what paying in full saves in interest). Made once a trip is within 45
+  days, again whenever its bookings change, refreshed weekly ahead of it and every 3 days in its last two weeks
+  and during it (advisories, openings and events change). Claude is told the places, dates and bookings; never
+  confirmation numbers or travellers' names.
+- **Documents (in your vault):** the tickets and vouchers attached to the trip's booking emails are kept
+  encrypted in your library's vault (with travel documents life memory already files: visas, insurance). **Open**
+  is your yes to unlock one; it opens in the phone's browser for 10 minutes.
+
+**On travel days Buddy speaks up, in the app:** the evening before you leave (from 6 pm): tomorrow's first
+bookings, what's still to do, the packing left, the advisory. Each morning of the trip (from 7 am): the day's
+plan, tonight's stay, the guide's picks for the day or the city, a safety tip and the emergency number, today's
+to-dos. About two hours before each booked thing: where to be.
+
+## In conversation
+"What's my day", "plan my week", "how does my month look", "what needs my attention", "any urgent email",
+"plan our Egypt trip", "what should we do in Cairo on the free day", "is Cairo safe at night", "always show
+Suvro's email" -> the my_day tool. API: `GET /api/myday?view=today|week|month|trips|trip|email`,
+`POST /api/myday` (done, advise, plan, refresh, approve, reject, pin, unpin).
+
+## Privacy
+Health stays private from every AI model (the Privacy Gateway): in a plan Claude writes, a medical appointment is
+only "a private appointment" with its time, and a health email is "a private email". MyDay's own page shows you
+everything. Trip bookings and their advice are deleted 90 days after the trip ends.

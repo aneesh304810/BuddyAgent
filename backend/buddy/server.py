@@ -678,6 +678,21 @@ def api_file(file_id: str, exp: str = "", sig: str = "", authorization: str | No
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not (makers.link_ok(file_id, exp, sig) or authorized(token or None)):
         raise HTTPException(status_code=401, detail="This link has expired or isn't valid.")
+    if file_id.startswith("lib-"):  # a library document the owner opened (its link was made after their tap)
+        from fastapi.responses import Response
+
+        from . import library as lib_module
+        if not makers.link_ok(file_id, exp, sig):
+            raise HTTPException(status_code=401, detail="Open it from the app again.")
+        try:
+            data, row = lib_module.original(memory, file_id[4:])
+        except ToolError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        kind = lib_module.IMAGES.get(row["ext"]) or {"pdf": "application/pdf", "txt": "text/plain"}.get(
+            row["ext"], "application/octet-stream")
+        return Response(data, media_type=kind, headers={
+            "Content-Disposition": f'inline; filename="{row["name"]}"', "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff"})
     found = makers.find(memory, file_id)
     if not found:
         raise HTTPException(status_code=404, detail="That file is gone.")
@@ -1343,6 +1358,23 @@ def api_library_forget(item_id: str) -> dict:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
+@app.post("/api/library/{item_id}/link", dependencies=[Depends(require_admin)])
+def api_library_link(item_id: str) -> dict:
+    """The owner tapping Open on a document (a ticket in the vault, say) in their own app: that tap is the yes a
+    vault item needs; a link valid for 10 minutes opens it in the phone's browser."""
+    import time as _time
+
+    try:
+        if not memory.db.execute("SELECT 1 FROM library_items WHERE id = ?", (item_id,)).fetchone():
+            raise ToolError("No such document.")
+        Library(memory).unlock(item_id)
+    except ToolError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    expires = int(_time.time()) + 600
+    fid = "lib-" + item_id
+    return {"url": f"/api/files/{fid}?exp={expires}&sig={makers.sign(fid, expires)}"}
+
+
 @app.get("/api/library/{item_id}/file", dependencies=[Depends(require_admin)])
 def api_library_file(item_id: str):
     from fastapi.responses import Response
@@ -1421,6 +1453,59 @@ async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_
         return await asyncio.to_thread(views[view])
     except ToolError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@app.get("/api/myday", dependencies=[Depends(require_admin)])
+async def api_myday(view: str = "today", month: str = "", trip: str = "", start: str = "") -> dict:
+    """MyDay: today (the assistant's hand-over), week, month (YYYY-MM), trips, trip (key), email (needs you)."""
+    from . import myday  # noqa: PLC0415
+    try:
+        if view == "today":
+            return await asyncio.to_thread(myday.today_view, memory)
+        if view == "week":
+            first = datetime.fromisoformat(start).date() if start else None
+            return await asyncio.to_thread(myday.week, memory, first)
+        if view == "month":
+            return await asyncio.to_thread(myday.month, memory, month[:7])
+        if view == "trips":
+            got = await asyncio.to_thread(myday.trips, memory)
+            return {"trips": [{k: t[k] for k in ("key", "title", "start", "end", "days", "status", "places")} for t in got],
+                    "forwards_waiting": myday.held(memory)}
+        if view == "trip":
+            return await asyncio.to_thread(myday.trip_plan, memory, trip[:80])
+        if view == "email":
+            return await asyncio.to_thread(myday.attention, memory)
+    except (ToolError, ValueError) as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    raise HTTPException(status_code=404, detail="no such view")
+
+
+@app.post("/api/myday", dependencies=[Depends(require_admin)])
+async def api_myday_act(body: dict) -> dict:
+    """done (key, done), advise (trip), plan (scope: day|tomorrow|week; Claude writes it as a personal assistant),
+    refresh (read new booking emails), approve / reject (who: a forwarder), pin / unpin (who)."""
+    from . import myday  # noqa: PLC0415
+    action = str(body.get("action") or "")
+    try:
+        if action == "done":
+            return await asyncio.to_thread(myday.mark, memory, str(body.get("key") or "")[:160], bool(body.get("done", True)))
+        if action == "advise":
+            return await myday.advise(memory, str(body.get("trip") or "")[:80], force=True)
+        if action == "plan":
+            return {"plan": await myday.write_plan(memory, str(body.get("scope") or "day"))}
+        if action == "refresh":
+            return {"said": await myday.scan(memory)}
+        if action in ("approve", "reject"):
+            said = await asyncio.to_thread(myday.approve, memory, str(body.get("who") or "")[:120], action == "approve")
+            if action == "approve":
+                await myday.scan(memory)
+            return {"said": said}
+        if action in ("pin", "unpin"):
+            return {"said": await asyncio.to_thread(myday.set_people, memory, str(body.get("who") or ""), action == "pin"),
+                    "pinned": myday.people(memory)}
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    raise HTTPException(status_code=400, detail="unknown action")
 
 
 @app.get("/api/cardapi", dependencies=[Depends(require_admin)])

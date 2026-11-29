@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections.abc import Awaitable, Callable
 
 from . import advisor, benefits, finance, review, health, thinking, travel
@@ -531,6 +531,16 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                     await deliver("email", text)
             except Exception:
                 log.exception("life memory scan failed")
+            try:  # MyDay: booking emails (forwards and PDF tickets too) into trips, each trip's plan and advice, and
+                # the travel-day messages; every 10 minutes
+                from . import myday  # noqa: PLC0415
+                stamp = datetime.now(timezone.utc)
+                if (memory.get("myday:round_at") or "") < (stamp - timedelta(minutes=10)).isoformat():
+                    memory.set("myday:round_at", stamp.isoformat())
+                    for text in await myday.round_(memory):
+                        await deliver("travel", text)
+            except Exception:
+                log.exception("MyDay round failed")
             try:  # the brain connects: plans in new emails, notifications and uploads; upcoming flights tracked
                 from .connect import Connect  # noqa: PLC0415
                 for text in await Connect(memory).scan():

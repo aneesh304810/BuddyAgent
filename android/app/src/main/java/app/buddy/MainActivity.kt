@@ -148,6 +148,7 @@ sealed interface Screen {
     data object Security : Screen
     data object Health : Screen     // your own health numbers, the plan, habits and meals (web/health.html)
     data object Groceries : Screen  // the week's plan, to buy, deals and coupons, savings (web/groceries.html)
+    data object MyDay : Screen      // your personal assistant: today, week, month, trips, email that needs you (web/myday.html)
     data object Intelligence : Screen
     data object Maestro : Screen
     data object Trips : Screen      // Trips & Deals: travel and deals as tabs (Nav.kt)
@@ -493,6 +494,10 @@ private fun BuddyScreen(
             }
             Screen.Email -> {
                 BuddyPage(prefs.link, "mail.html")
+                return@Column
+            }
+            Screen.MyDay -> {  // the personal assistant's day, week, month, trips and email that needs you
+                BuddyPage(prefs.link, "myday.html")
                 return@Column
             }
             Screen.Talk -> Unit

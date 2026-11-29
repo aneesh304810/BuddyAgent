@@ -1,0 +1,84 @@
+# MyDay: your personal assistant
+
+Everything due by day, week and month from every part of Buddy, a plan for the day, email that needs you grouped (family, work, finance...), and each trip as a whole plan from your booking emails (forwards and PDF tickets too): itinerary, to-dos, travel agent, guide, safety and security, packing.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    you(["You: voice, chat, the app"])
+    subgraph Tools["What Buddy can do"]
+        t_my_day["my_day"]
+    end
+    subgraph Modules["Modules"]
+        myday_py["myday.py<br/>Buddy as the owner's personal manager and assistant"]
+    end
+    you --> t_my_day
+    t_my_day --> myday_py
+    db[("Your database<br/>myday_done, trip_advice, trip_items, trip_reads")]
+    myday_py --> db
+    o_0["Claude"]
+    myday_py -. uses .-> o_0
+    o_1["Email, messages and apps"]
+    myday_py -. uses .-> o_1
+    o_2["Home and health"]
+    myday_py -. uses .-> o_2
+    o_3["Memory"]
+    myday_py -. uses .-> o_3
+    o_4["Money"]
+    myday_py -. uses .-> o_4
+    o_5["Security and privacy"]
+    myday_py -. uses .-> o_5
+```
+
+The diagram reads left to right: what you ask, the tools Buddy uses, the modules that do the work, and what they keep or call. Dashed arrows are other features this one relies on.
+
+## What Buddy can do here
+
+| Tool | What it is for | Actions | Module |
+|---|---|---|---|
+| `my_day` | MyDay: the owner's personal assistant view of everything due and planned (reminders, calendar, appointments, bills and card payments, renewals, promotions endin | today, week, month, trips, trip, advise, plan, done, refresh, forwards, approve, reject, email, pin, unpin | myday.py |
+
+## Technical design, module by module
+
+### myday.py
+
+```text
+MyDay: Buddy as the owner's personal manager and assistant. Everything due and planned, gathered from every
+part of Buddy, organised by day, week and month; a plan for the day with suggested times; what Buddy is handling
+and what needs the owner's decision; and for each trip a whole plan, with Buddy acting as travel agent, guide and
+safety and security adviser for the places on it.
+
+Where it comes from (all on the server, by code)
+  bookings     booking emails, including ones forwarded by someone the owner trusts (their own addresses, people
+               confirmed in their circle, or a forwarder they approved here): the forwarded part is read in full,
+               with its PDF tickets and vouchers, by Claude only (structured: one item per flight leg, stay, tour,
+               transfer...). Confirmation numbers are found by code; card and account numbers are masked first.
+               A forward from someone not yet trusted waits for the owner's yes
+  plans        flights, stays and reservations Buddy already found (connect.py), documents for trips (lifemail)
+  the rest     reminders, calendar events, appointments and documents ending (life memory), bills and card
+               payments due, subscription renewals, promotions ending (debt.py), promises, tasks
+Trips          bookings near each other in time, anchored by a flight, stay, train or cruise. For each: the
+               itinerary day by day (nights without a stay flagged), a dated to-do list (online check-in, leaving
+               for the airport, passports and visas, free-cancellation deadlines, paying at the hotel, rides from
+               the airport, travel insurance), and the advice: Claude with web search, official sources for safety
+               (the government's travel advisory, the embassy, health notices): what to book or arrange (agent),
+               what to see, eat and do in the free time, fitted to the owner's taste (guide), the advisory level,
+               emergency numbers, the embassy, scams, areas and safety tips (security), money and customs,
+               and a packing list for the forecast and the activities. Refreshed every 3 days during the trip.
+               Buddy never books or pays.
+The assistant  priorities for the day (overdue first, then what has a time, then money), a day plan with
+               suggested slots in the free hours, nudges (leave for the airport by, pack tonight, pay today), what
+               Buddy is handling (flights tracked, bills watched) and what needs the owner. "Plan my day/week" asks
+               Claude to write it as a personal assistant would; health items go to it only as "a private
+               appointment" with its time (the Privacy Gateway: no AI model is told about the owner's health).
+```
+
+- Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+
+## How it connects
+
+- Relies on: Claude: the brain; Email, messages and apps; Home and health; Memory; Money; Security and privacy; Travel and getting around
+- Relied on by: Claude: the brain; Speaking up on its own: briefing, reminders and alerts; The server and the app
+

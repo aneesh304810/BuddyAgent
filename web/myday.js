@@ -1,0 +1,235 @@
+// MyDay: Buddy as your personal assistant and manager. Today (the hand-over: priorities, a plan with times, what
+// needs you, email that needs you by group, what Buddy is handling), Week, Month, and Trips (each a whole plan from
+// your booking emails: day by day, to-dos, travel agent, guide, safety and security, money, packing, documents in
+// your vault). Every number and date comes from the server; every piece of text is escaped.
+
+const params = new URLSearchParams(location.search);
+function storageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function storageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+if (params.get("token")) storageSet("buddyToken", params.get("token"));
+const token = params.get("token") || storageGet("buddyToken") || "";
+if (params.get("token") && storageGet("buddyToken") === token) history.replaceState(null, "", location.pathname);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = (u) => /^https:\/\//.test(String(u || "")) ? String(u) : "";
+const link = (u, text) => safeUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+const card = (title, body, foot) => `<section class="card"><h2>${title}</h2>${body}${foot ? `<p class="note">${foot}</p>` : ""}</section>`;
+function notice(text) {
+  const n = $("notice"); n.textContent = text; n.style.display = "block";
+  clearTimeout(notice.t); notice.t = setTimeout(() => { n.style.display = "none"; }, 5000);
+}
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { headers: { Authorization: `Bearer ${token}` } });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.detail || (res.status === 401 ? "Open MyDay from the Buddy app." : `Error ${res.status}`));
+  return out;
+}
+const day = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const ICON = { bill: "💳", trip: "✈️", todo: "☑️", appointment: "📅", event: "🗓️", reminder: "⏰", promise: "🤝",
+  task: "✔️", renewal: "🔁", ends: "⌛", notice: "📄" };
+
+const TABS = [["today", "Today"], ["week", "Week"], ["month", "Month"], ["trips", "Trips"], ["email", "Email"]];
+let tab = storageGet("mydayTab") || "today";
+let monthAt = "", monthPick = "", openTrip = storageGet("mydayTrip") || "";
+
+function tabs() {
+  $("tabs").innerHTML = TABS.map(([k, l]) => `<button class="chip${k === tab ? " on" : ""}" role="tab" data-tab="${k}">${l}</button>`).join("");
+  $("tabs").querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; storageSet("mydayTab", tab); if (tab !== "trips") openTrip = ""; show(); });
+}
+
+async function show() {
+  tabs();
+  $("main").innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    if (tab === "today") await showToday();
+    else if (tab === "week") await showWeek();
+    else if (tab === "month") await showMonth();
+    else if (tab === "trips") await (openTrip ? showTrip(openTrip) : showTrips());
+    else await showEmail();
+  } catch (e) { $("main").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+function itemRow(i) {
+  return `<div class="slot"><span class="t">${esc(i.time || "")}</span><span class="what">${ICON[i.kind] || "•"} ${esc(i.title)}
+    ${i.detail ? `<small>${esc(i.detail)}</small>` : ""}${i.advice ? `<small>💡 ${esc(i.advice)}</small>` : ""}
+    <small>${esc(i.source)}</small></span></div>`;
+}
+
+// --- Today --------------------------------------------------------------------------------------------------------
+async function showToday() {
+  const t = await api("/api/myday?view=today");
+  const parts = [];
+  parts.push(`<section class="card"><p class="hero">${esc(t.hello)} · ${esc(day(t.day))}</p>
+    ${t.weather ? `<p class="muted" style="margin:0">☀️ ${esc(t.weather)}</p>` : ""}
+    <div class="f" style="margin-top:10px"><button class="btn solid" id="planDay">Plan my day</button><button class="btn" id="planTomorrow">Plan tomorrow</button></div>
+    <div id="planText"></div></section>`);
+  if (t.trip_today) {
+    const d = t.trip_today.today;
+    parts.push(card(`✈️ Today on your ${esc(t.trip_today.title)} trip`, d ? (d.entries.map((e) => `<div class="slot"><span class="t">${esc(e.time)}</span><span class="what">${esc(e.what)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}</span></div>`).join("") || '<p class="muted">A free day.</p>')
+      + (d.night ? `<p class="note">Tonight: ${esc(d.night)}</p>` : "") : "",
+      `<a href="#" data-trip="${esc(t.trip_today.key)}">The whole plan: guide, safety, what's next →</a>`));
+  }
+  if (t.priorities.length) parts.push(card("Top priorities", t.priorities.map((p, n) => `<div class="slot"><span class="t">${n + 1}</span><span class="what">${ICON[p.kind] || "•"} ${esc(p.title)}${p.why ? `<small>${esc(p.why)}</small>` : ""}</span></div>`).join("")));
+  if (t.needs_you.length) parts.push(card("Needs you", `<ul class="plain">${t.needs_you.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
+  if (t.plan.length) parts.push(card("Your plan for today", t.plan.map((p) => `<div class="slot${p.fixed ? "" : " sugg"}"><span class="t">${esc(p.time)}</span><span class="what">${ICON[p.kind] || "•"} ${esc(p.what)}${p.fixed ? "" : "<small>suggested time</small>"}</span></div>`).join(""),
+    "Fixed times stay; dashed ones are Buddy's suggestion for your free hours."));
+  if (t.email && t.email.count) parts.push(emailCard(t.email, true));
+  if (t.nudges.length) parts.push(card("Heads-up", `<ul class="plain">${t.nudges.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
+  if (t.items.length) parts.push(card("Everything due today", t.items.map(itemRow).join("")));
+  if (t.tomorrow.length) parts.push(card("Tomorrow", t.tomorrow.map(itemRow).join("")));
+  if (t.handling.length) parts.push(card("Buddy is handling", `<ul class="plain">${t.handling.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
+  if (!t.items.length && !t.trip_today) parts.push(card("A clear day", '<p class="muted">Nothing is due today. Ask Buddy to plan the week, or look at the month.</p>'));
+  $("main").innerHTML = parts.join("");
+  wireCommon();
+  const plan = (scope) => async () => {
+    $("planText").innerHTML = '<p class="muted">Writing your plan…</p>';
+    try { const got = await api("/api/myday", { action: "plan", scope }); $("planText").innerHTML = `<p class="answer">${esc(got.plan)}</p>`; }
+    catch (e) { $("planText").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  };
+  $("planDay").onclick = plan("day");
+  $("planTomorrow").onclick = plan("tomorrow");
+}
+
+// --- Email that needs you, by group -----------------------------------------------------------------------------
+function emailCard(mail, brief) {
+  const groups = mail.groups.map((g) => `<p class="grp">${esc(g.group)}</p>` + g.emails.slice(0, brief ? 4 : 50).map((m) =>
+    `<div class="check"><input type="checkbox" data-done="${esc(m.key)}" aria-label="Done"><span class="what">
+      ${m.urgent ? '<span class="pill bad">urgent</span> ' : ""}${m.reply ? '<span class="pill warn">reply</span> ' : ""}<b>${esc(m.from)}</b>${m.relation ? ` <span class="muted">(${esc(m.relation)})</span>` : ""}
+      <small>${esc(m.subject)}</small><small>${esc(m.why)} · ${esc(m.received)}</small></span></div>`).join("")).join("");
+  return card(`Email that needs you (${mail.count})`, groups, brief ? `<a href="#" data-tabgo="email">All of it, and who always shows →</a>` : "");
+}
+
+async function showEmail() {
+  const mail = await api("/api/myday?view=email");
+  $("main").innerHTML = (mail.count ? emailCard(mail, false) : card("Email that needs you", '<p class="muted">Nothing urgent, nobody waiting on a reply, nothing from the people you follow in the last 3 days.</p>'))
+    + card("Always show email from", `<p class="muted" style="margin:0 0 6px">Family and the people Buddy knows as family or work show by themselves. Add anyone else (a name or an address, like 1800WHK Updates).</p>
+      <div class="f"><input id="pinWho" class="grow" placeholder="Suvro, 1800WHK Updates, someone@example.com"><button class="btn solid" id="pinAdd">Add</button></div>
+      <div>${(mail.pinned || []).map((p) => `<span class="pick">${esc(p)} <button class="btn" data-unpin="${esc(p)}" aria-label="Remove">✕</button></span>`).join("")}</div>`);
+  wireCommon();
+  $("pinAdd").onclick = async () => {
+    const who = $("pinWho").value.trim();
+    if (!who) return;
+    try { notice((await api("/api/myday", { action: "pin", who })).said); show(); } catch (e) { notice(e.message); }
+  };
+  document.querySelectorAll("[data-unpin]").forEach((b) => b.onclick = async () => {
+    try { await api("/api/myday", { action: "unpin", who: b.dataset.unpin }); show(); } catch (e) { notice(e.message); }
+  });
+}
+
+// --- Week and Month ---------------------------------------------------------------------------------------------
+async function showWeek() {
+  const w = await api("/api/myday?view=week");
+  const max = Math.max(1, ...Object.values(w.load || {}));
+  const body = w.days.length ? w.days.map((d) => `<p class="day">${esc(day(d.day))} <span class="muted">· ${d.items.length}</span></p>
+    <div class="loadbar"><i style="width:${Math.round(100 * d.items.length / max)}%"></i></div>${d.items.map(itemRow).join("")}`).join("")
+    : '<p class="muted">Nothing due in the next 7 days.</p>';
+  $("main").innerHTML = `<section class="card"><div class="f"><button class="btn solid" id="planWeek">Plan my week</button></div><div id="planText"></div></section>`
+    + card("The next 7 days", body);
+  $("planWeek").onclick = async () => {
+    $("planText").innerHTML = '<p class="muted">Writing your week…</p>';
+    try { $("planText").innerHTML = `<p class="answer">${esc((await api("/api/myday", { action: "plan", scope: "week" })).plan)}</p>`; }
+    catch (e) { $("planText").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  };
+}
+
+async function showMonth() {
+  const m = await api("/api/myday?view=month" + (monthAt ? `&month=${encodeURIComponent(monthAt)}` : ""));
+  monthAt = m.month;
+  const first = new Date(m.month + "-01T12:00:00");
+  const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const byDay = Object.fromEntries(m.days.map((d) => [d.day, d.items]));
+  const today = new Date().toISOString().slice(0, 10);
+  const inTrip = (iso) => m.trips.some((t) => t.start <= iso && iso <= t.end);
+  const cells = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => `<span class="dow">${d}</span>`);
+  for (let i = 0; i < (first.getDay() + 6) % 7; i++) cells.push("<span></span>");
+  for (let n = 1; n <= days; n++) {
+    const iso = `${m.month}-${String(n).padStart(2, "0")}`;
+    const count = (byDay[iso] || []).length;
+    cells.push(`<button data-day="${iso}" class="${iso === today ? "today " : ""}${iso === monthPick ? "on " : ""}${inTrip(iso) ? "trip" : ""}">${n}${count ? `<i>${count}</i>` : ""}</button>`);
+  }
+  const label = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const pick = monthPick && byDay[monthPick] ? `<p class="day">${esc(day(monthPick))}</p>${byDay[monthPick].map(itemRow).join("")}` : "";
+  const trips = m.trips.length ? `<p class="note">${m.trips.map((t) => `✈️ <a href="#" data-trip="${esc(t.key)}">${esc(t.title)}</a> ${esc(day(t.start))} – ${esc(day(t.end))}`).join("<br>")}</p>` : "";
+  const total = m.days.reduce((a, d) => a + d.items.length, 0);
+  $("main").innerHTML = card(`<span style="display:flex;justify-content:space-between;align-items:center"><button class="btn" id="mPrev" aria-label="Previous month">‹</button>${esc(label)}<button class="btn" id="mNext" aria-label="Next month">›</button></span>`,
+    `<div class="cal">${cells.join("")}</div>${trips}<p class="muted">${total} things this month. Tap a day.</p>${pick}`)
+    + (m.days.length ? card("The month, day by day", m.days.map((d) => `<p class="day">${esc(day(d.day))}</p>${d.items.map(itemRow).join("")}`).join("")) : "");
+  wireCommon();
+  const move = (k) => () => { const d = new Date(first.getFullYear(), first.getMonth() + k, 1); monthAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; monthPick = ""; show(); };
+  $("mPrev").onclick = move(-1); $("mNext").onclick = move(1);
+  document.querySelectorAll("[data-day]").forEach((b) => b.onclick = () => { monthPick = b.dataset.day; show(); });
+}
+
+// --- Trips -------------------------------------------------------------------------------------------------------
+async function showTrips() {
+  const got = await api("/api/myday?view=trips");
+  const held = got.forwards_waiting.map((h) => `<div class="check"><span class="what"><b>${esc(h.name || h.forwarder)}</b> forwarded ${h.emails.length} booking${h.emails.length === 1 ? "" : "s"}
+      <small>${h.emails.slice(0, 3).map(esc).join(" · ")}</small>
+      <span class="f"><button class="btn solid" data-approve="${esc(h.forwarder)}">They're mine: add them</button><button class="btn" data-reject="${esc(h.forwarder)}">No</button></span></span></div>`).join("");
+  const STATUS = { now: "on now", coming: "coming", past: "just back" };
+  $("main").innerHTML = (held ? card("Forwarded bookings waiting for you", held, "Bookings forwarded by someone Buddy doesn't know yet wait for your yes.") : "")
+    + card("Your trips", got.trips.length ? got.trips.map((t) => `<button class="part" data-trip="${esc(t.key)}"><span>✈️ ${esc(t.title)}<small>${esc(day(t.start))} – ${esc(day(t.end))} · ${t.days} days · ${esc(STATUS[t.status] || t.status)}</small></span><span>›</span></button>`).join("")
+      : '<p class="muted">No trips yet. Buddy builds them from your booking emails (forwarded ones too) and flights it finds.</p>',
+      `<a href="#" id="readNow">Read my booking emails now</a>`);
+  wireCommon();
+  $("readNow").onclick = async (e) => { e.preventDefault(); notice("Reading your booking emails…"); try { const r = await api("/api/myday", { action: "refresh" }); notice((r.said || []).join(" ") || "Nothing new."); show(); } catch (err) { notice(err.message); } };
+  document.querySelectorAll("[data-approve]").forEach((b) => b.onclick = async () => { notice("Adding them…"); try { notice((await api("/api/myday", { action: "approve", who: b.dataset.approve })).said); show(); } catch (e) { notice(e.message); } });
+  document.querySelectorAll("[data-reject]").forEach((b) => b.onclick = async () => { try { notice((await api("/api/myday", { action: "reject", who: b.dataset.reject })).said); show(); } catch (e) { notice(e.message); } });
+}
+
+async function showTrip(key) {
+  const p = await api(`/api/myday?view=trip&trip=${encodeURIComponent(key)}`);
+  const a = p.advice;
+  const parts = [`<p><a href="#" id="back">‹ All trips</a></p>`,
+    `<section class="card"><p class="hero">✈️ ${esc(p.title)}</p><p class="muted" style="margin:0">${esc(day(p.start))} – ${esc(day(p.end))} · ${p.days} days</p>
+     <div class="f" style="margin-top:10px"><button class="btn solid" id="advise">${a ? "Refresh the advice" : "Make the whole plan: agent, guide, safety"}</button></div>
+     ${a ? `<p class="note">Advice made ${esc(a.made)}, refreshed weekly (every 3 days near and during the trip)${a.weather ? ` · ${esc(a.weather)}` : ""}</p>` : ""}</section>`];
+  parts.push(card("Day by day", p.itinerary.map((d, n) => `<p class="day">Day ${n + 1} · ${esc(day(d.day))}${d.city ? ` · ${esc(d.city)}` : ""}</p>`
+    + (d.entries.map((e) => `<div class="slot"><span class="t">${esc(e.time)}</span><span class="what">${esc(e.what)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}${e.confirmation ? `<small>Confirmation ${esc(e.confirmation)}</small>` : ""}</span></div>`).join("") || `<p class="muted">${d.free ? "Free day: see the guide's picks below." : "Nothing booked."}</p>`)
+    + (d.night ? `<small class="muted">🛏️ ${esc(d.night)}</small>` : "") + (d.no_stay ? '<p class="pill bad">No place to stay booked for this night</p>' : "")
+    + (a ? (a.guide || []).filter((g) => g.day === d.day).map((g) => `<p class="note">⭐ ${link(g.link, g.title)} — ${esc(g.why)}</p>`).join("") : "")).join("")));
+  parts.push(card("To do", p.todo.map((c) => `<div class="check${c.done ? " done" : ""}"><input type="checkbox" data-done="${esc(c.key)}" ${c.done ? "checked" : ""} aria-label="Done"><span class="what">${esc(c.text)}<small>By ${esc(day(c.by))}${c.why ? ` · ${esc(c.why)}` : ""}</small></span></div>`).join("")));
+  if (a) {
+    if (a.agent.length) parts.push(card("Your travel agent: to arrange", a.agent.map((x) => `<div class="slot"><span class="t">${x.by ? esc(day(x.by)) : ""}</span><span class="what">${link(x.link, x.title)}<small>${esc(x.why)}</small></span></div>`).join(""), "Buddy never books or pays: these link to the official or the provider's own page."));
+    const guide = a.guide.filter((g) => !g.day);
+    if (guide.length) parts.push(card("Your guide: see, eat, do", guide.map((g) => `<div class="slot"><span class="t">${{ see: "👀", eat: "🍽️", do: "🎟️", shop: "🛍️" }[g.kind] || "•"}</span><span class="what">${link(g.link, g.title)}${g.city ? ` <span class="muted">· ${esc(g.city)}</span>` : ""}<small>${esc(g.why)}</small></span></div>`).join("")));
+    const s = a.safety;
+    parts.push(card("Safety and security", `${s.advisory ? `<p style="margin:0 0 6px"><b>${esc(s.advisory)}</b> ${s.source ? link(s.source, "(source)") : ""}</p>` : ""}
+      ${s.emergency.length ? `<p class="grp">Emergency</p><ul class="plain">${s.emergency.map((e) => `<li>${esc(e.what)}: <b>${esc(e.number)}</b></li>`).join("")}</ul>` : ""}
+      ${s.embassy && s.embassy.name ? `<p class="grp">Embassy</p><p style="margin:0">${link(s.embassy.link, s.embassy.name)}<br><span class="muted">${esc(s.embassy.phone)} · ${esc(s.embassy.address)}</span></p>` : ""}
+      ${[["Scams to avoid", s.scams], ["Avoid", s.avoid], ["Stay safe", s.tips], ["Health", s.health]].filter(([, v]) => v && v.length).map(([h, v]) => `<p class="grp">${h}</p><ul class="plain">${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`).join("")}`,
+      "From official sources (the government's travel advisory, the embassy, health notices); check them again before you go."));
+    if (a.money.length) parts.push(card("Money and customs", `<ul class="plain">${a.money.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`));
+    if (a.packing.length) parts.push(card("Packing list", a.packing.map((x) => `<div class="check${x.done ? " done" : ""}"><input type="checkbox" data-done="${esc(x.key)}" ${x.done ? "checked" : ""} aria-label="Packed"><span class="what">${esc(x.item)}${x.why ? `<small>${esc(x.why)}</small>` : ""}</span></div>`).join("")));
+  }
+  parts.push(card("Bookings", p.bookings.map((b) => `<div class="slot"><span class="t">${esc(day(b.start).split(",")[0])}</span><span class="what">${esc(b.what)}<small>${[b.provider, b.confirmation && `Confirmation ${b.confirmation}`, b.travellers.length && b.travellers.join(", ")].filter(Boolean).map(esc).join(" · ")}</small><small>From ${esc(b.source)}</small></span></div>`).join("")));
+  if (p.files.length || p.documents.length) parts.push(card("Documents (in your vault)", p.files.map((f) => `<div class="slot"><span class="t">📎</span><span class="what">${esc(f.name)}</span><button class="btn" data-open="${esc(f.item_id)}">Open</button></div>`).join("")
+    + p.documents.map((d) => `<div class="slot"><span class="t">📄</span><span class="what">${esc(d.title)}<small>${[d.who, d.reference, d.expires && `until ${d.expires}`].filter(Boolean).map(esc).join(" · ")}</small></span></div>`).join(""),
+    "Tickets and vouchers from your booking emails are kept encrypted in your library's vault. Opening one here is your yes to unlock it."));
+  if (a && (a.research || []).length) parts.push(card("What research says", `<ul class="plain">${a.research.map((r) => `<li>${link(r.url, r.title)} <span class="muted">(${esc([r.kind, r.year].filter(Boolean).join(", "))})</span></li>`).join("")}</ul>`,
+    "From Buddy's research library, used for the jet lag and staying-well advice. Research describes groups of people, not you."));
+  if (a && a.sources.length) parts.push(card("Sources", `<ul class="plain">${a.sources.map((u) => `<li>${link(u, u.replace(/^https:\/\//, "").slice(0, 70))}</li>`).join("")}</ul>`));
+  $("main").innerHTML = parts.join("");
+  wireCommon();
+  $("back").onclick = (e) => { e.preventDefault(); openTrip = ""; storageSet("mydayTrip", ""); show(); };
+  $("advise").onclick = async () => {
+    $("advise").disabled = true; notice("Putting the plan together: the agent, the guide and safety (about a minute)…");
+    try { await api("/api/myday", { action: "advise", trip: p.key }); show(); } catch (e) { notice(e.message); $("advise").disabled = false; }
+  };
+  document.querySelectorAll("[data-open]").forEach((b) => b.onclick = async () => {
+    try { const got = await api(`/api/library/${encodeURIComponent(b.dataset.open)}/link`, {}); location.href = got.url; } catch (e) { notice(e.message); }
+  });
+}
+
+// --- shared wiring ----------------------------------------------------------------------------------------------------
+function wireCommon() {
+  document.querySelectorAll("[data-trip]").forEach((el) => el.onclick = (e) => { e.preventDefault(); tab = "trips"; openTrip = el.dataset.trip; storageSet("mydayTab", tab); storageSet("mydayTrip", openTrip); show(); });
+  document.querySelectorAll("[data-tabgo]").forEach((el) => el.onclick = (e) => { e.preventDefault(); tab = el.dataset.tabgo; storageSet("mydayTab", tab); show(); });
+  document.querySelectorAll("[data-done]").forEach((el) => el.onchange = async () => {
+    try { await api("/api/myday", { action: "done", key: el.dataset.done, done: el.checked }); el.closest(".check")?.classList.toggle("done", el.checked); }
+    catch (e) { notice(e.message); el.checked = !el.checked; }
+  });
+}
+
+show();

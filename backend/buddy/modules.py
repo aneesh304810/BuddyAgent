@@ -110,7 +110,7 @@ BY_ID = {m.id: m for m in MODULES}
 
 # Every tool belongs to one module (a test fails when a new tool is in none).
 TOOLS = {
-    "core": ("remember_fact", "forget_fact", "set_reminder", "list_reminders", "cancel_reminder", "add_goal",
+    "core": ("my_day", "remember_fact", "forget_fact", "set_reminder", "list_reminders", "cancel_reminder", "add_goal",
              "list_goals", "complete_goal", "reply_style", "switch_mode", "customize_buddy", "decision_outcome",
              "budgets", "ask_expert", "confirm_action", "list_agents", "pause_agent", "spending_status", "hand_over",
              "connections", "model_advice", "model_scout", "maestro", "model_routing", "general_task",

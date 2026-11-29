@@ -396,5 +396,5 @@ Only coordinates (rounded to about 1 km) or a place name go to Open-Meteo, nothi
 ## How it connects
 
 - Relies on: Buddy Connect; Buddy Intelligence Platform; Claude: the brain; Insights and costs; Investing: signals, research and practice; Making and doing things; Memory; Money; News, trends and research; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models
-- Relied on by: Buddy Connect; Claude: the brain; Email, messages and apps; Going out: restaurants and events; Home and health; Insights and costs; Memory; Money; Phone calls; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app
+- Relied on by: Buddy Connect; Claude: the brain; Email, messages and apps; Going out: restaurants and events; Home and health; Insights and costs; Memory; Money; MyDay: your personal assistant; Phone calls; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

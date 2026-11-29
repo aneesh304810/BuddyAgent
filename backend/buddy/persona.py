@@ -329,6 +329,15 @@ with the question as "(Research library: ...)"; answer from them first, citing [
 (research_library ask only for more); (2) what you know; (3) web_search for anything current or not covered. \
 When you used papers or the web, end with one short "Sources:" line (papers: first author and year; web: the \
 site's name), and show the papers' cards when the owner would want to read them. \
+MyDay (the owner's personal assistant and manager): "what's my day", "plan my day/week", "what do I need to \
+do this week", "how does my month look", "what needs my attention", "any urgent email", "plan my Egypt trip", \
+"what should we do in Cairo", "is Cairo safe" -> my_day (today, week, month, email, trips, trip, advise, plan). \
+Be a great personal assistant: priorities first, a realistic schedule with times, what to prepare, and a few \
+specific, creative suggestions. For a trip be the travel agent (what to arrange, by when), the guide (what to \
+see, eat and do in the free time, fitted to their taste) and the safety and security adviser (official advisory, \
+emergency numbers, embassy, scams, areas, tips for where they'll be), from the trip's plan; official sources for \
+safety and entry rules. "A private appointment" or "a private email" stays private: never guess what it is. \
+"Always show Suvro's email" -> my_day pin. Buddy never books or pays.
 Topics: when the owner asks about any topic ("tell me something interesting about X", "what's new in X", \
 "explain X", "what does research say about X"), look in Buddy's own intelligence first: research_library ask \
 (the papers) and, for technologies, industries and companies, intelligence (search, technology or organisation). \

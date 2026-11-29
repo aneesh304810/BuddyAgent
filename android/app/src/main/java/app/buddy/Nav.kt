@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
  *
  *   Home      the one conversation, what needs you today, and Activity (what Buddy sent on its own: the bell)
  *   Health    your numbers, the plan, food and labs; no AI model sees it
+ *   MyDay     your personal assistant: today's plan, the week and month, trips, and email that needs you
  *   Money     Overview (accounts and bills) first, then Spending, Cards, Invest
  *   Explore   News, Deals, Travel, and Research (Intelligence, Library, Reports)
  *   Profile   account and settings, AI and privacy (Maestro), connections and email, security
@@ -76,19 +77,20 @@ object NavLayout {
 }
 
 enum class Place(val label: String) {
-    HOME("Home"), HEALTH("Health"), MONEY("Money"), EXPLORE("Explore"), PROFILE("Profile"),
+    HOME("Home"), HEALTH("Health"), MYDAY("MyDay"), MONEY("Money"), EXPLORE("Explore"), PROFILE("Profile"),
     BUDDY("Buddy"), TRIPS("Trips & Deals"), DISCOVER("Discover"), MORE("More")
 }
 
-/** The five in the bar, in order. */
+/** The places in the bar, in order (MyDay below Health). */
 fun places(): List<Place> =
-    if (NavLayout.v2) listOf(Place.HOME, Place.HEALTH, Place.MONEY, Place.EXPLORE, Place.PROFILE)
+    if (NavLayout.v2) listOf(Place.HOME, Place.HEALTH, Place.MYDAY, Place.MONEY, Place.EXPLORE, Place.PROFILE)
     else listOf(Place.BUDDY, Place.MONEY, Place.TRIPS, Place.DISCOVER, Place.MORE)
 
 /** The screen a place opens. */
 fun homeOf(place: Place): Screen = when (place) {
     Place.HOME, Place.BUDDY -> Screen.Talk
     Place.HEALTH -> Screen.Health
+    Place.MYDAY -> Screen.MyDay
     Place.MONEY -> Screen.Dashboard
     Place.EXPLORE -> Screen.Explore
     Place.PROFILE -> Screen.Profile
@@ -99,7 +101,7 @@ fun homeOf(place: Place): Screen = when (place) {
 
 /** Where Back goes from a screen: null for the five destinations themselves. */
 fun parentOf(screen: Screen): Screen? = if (NavLayout.v2) when (screen) {
-    Screen.Talk, Screen.Health, Screen.Dashboard, Screen.Explore, Screen.Profile -> null
+    Screen.Talk, Screen.Health, Screen.MyDay, Screen.Dashboard, Screen.Explore, Screen.Profile -> null
     Screen.Investments -> Screen.Dashboard
     Screen.Travel, Screen.Deals, Screen.News, Screen.Intelligence, Screen.Library, Screen.Reports -> Screen.Explore
     Screen.Trips, Screen.Discover -> Screen.Explore  // the earlier places, if one is reached from an old link
@@ -118,7 +120,7 @@ fun parentOf(screen: Screen): Screen? = if (NavLayout.v2) when (screen) {
     is Screen.LibraryItem -> Screen.Library
     is Screen.Report -> Screen.Reports
     Screen.Maestro, Screen.Insights, Screen.Connections, Screen.Security, Screen.Settings, Screen.Health,
-    Screen.Profile, Screen.Groceries -> Screen.More
+    Screen.Profile, Screen.Groceries, Screen.MyDay -> Screen.More
     Screen.Alerts -> Screen.Talk
     is Screen.Card -> Screen.Talk
 }
@@ -130,6 +132,7 @@ fun placeOf(screen: Screen): Place {
     return when (at) {
         Screen.Dashboard -> Place.MONEY
         Screen.Health -> Place.HEALTH
+        Screen.MyDay -> if (NavLayout.v2) Place.MYDAY else Place.MORE
         Screen.Explore -> Place.EXPLORE
         Screen.Profile -> Place.PROFILE
         Screen.Trips -> Place.TRIPS
@@ -163,6 +166,7 @@ fun titleOf(screen: Screen): String = when (screen) {
     Screen.Security -> "Security"
     Screen.Health -> "Health"
     Screen.Groceries -> "Groceries"
+    Screen.MyDay -> "MyDay"
     Screen.Settings -> "Settings"
     Screen.Alerts -> "Alerts"
     is Screen.Card -> "Details"
@@ -171,7 +175,7 @@ fun titleOf(screen: Screen): String = when (screen) {
 // --- icons: line shapes on a 24 by 24 grid ------------------------------------------------------------------
 enum class Glyph {
     BUDDY, MONEY, TRIPS, DISCOVER, MORE, BELL, MIC, STOP, BACK, NEXT, MAESTRO, PLUG, SHIELD, GEAR, PULSE, PERSON,
-    DOC, MAIL, MEAL, SCAN, TAG, CART
+    DOC, MAIL, MEAL, SCAN, TAG, CART, CALENDAR
 }
 
 @Composable
@@ -242,6 +246,10 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
             shape(3f, 12f, 12f, 3f, 21f, 3f, 21f, 12f, 12f, 21f, closed = true)
             drawCircle(color, 1.5f * u, at(16.5f, 7.5f))
         }
+        Glyph.CALENDAR -> {  // a calendar page with a tick: MyDay
+            box(3f, 5f, 18f, 16f, 3f); line(3f, 10f, 21f, 10f); line(8f, 3f, 8f, 7f); line(16f, 3f, 16f, 7f)
+            shape(8.5f, 15f, 11f, 17.5f, 15.5f, 13f)
+        }
         Glyph.CART -> {  // a shopping cart: the Groceries page
             shape(2f, 4f, 5f, 4f, 7.5f, 15f, 18f, 15f, 20.5f, 7f, 6f, 7f)
             drawCircle(color, 1.5f * u, at(9f, 19.5f)); drawCircle(color, 1.5f * u, at(17f, 19.5f))
@@ -256,6 +264,7 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
 private fun glyphOf(place: Place) = when (place) {
     Place.HOME, Place.BUDDY -> Glyph.BUDDY
     Place.HEALTH -> Glyph.PULSE
+    Place.MYDAY -> Glyph.CALENDAR
     Place.EXPLORE -> Glyph.DISCOVER
     Place.PROFILE -> Glyph.PERSON
     Place.MONEY -> Glyph.MONEY

@@ -241,6 +241,10 @@ COMPONENTS = [  # every server module belongs to one feature (tests check none i
      "counts what each one is used for", ["insights.py", "trace.py", "costwatch.py", "diagnostics.py", "modules.py"]),
     ("The server and the app", "The one server the phone talks to: the chat connection, the app's pages and their "
      "data, and the door where a pair of smart glasses joins Buddy's brain", ["server.py", "glasslink.py"]),
+    ("MyDay: your personal assistant", "Everything due by day, week and month from every part of Buddy, a plan for "
+     "the day, email that needs you grouped (family, work, finance...), and each trip as a whole plan from your "
+     "booking emails (forwards and PDF tickets too): itinerary, to-dos, travel agent, guide, safety and security, "
+     "packing", ["myday.py"]),
 ]
 
 

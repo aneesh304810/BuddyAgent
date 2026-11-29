@@ -316,5 +316,5 @@ delayed or a problem. Only tracking numbers go to 17TRACK. Delivered packages ar
 ## How it connects
 
 - Relies on: Claude: the brain; Memory; Money; Phone calls; Shopping and deals; Travel and getting around
-- Relied on by: Buddy Connect; Claude: the brain; Memory; Money; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app
+- Relied on by: Buddy Connect; Claude: the brain; Memory; Money; MyDay: your personal assistant; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app
 
