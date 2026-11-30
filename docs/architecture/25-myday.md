@@ -111,7 +111,7 @@ The assistant  priorities for the day (overdue first, then what has a time, then
 ```
 
 - Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
-- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, placereviews.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, dietplan.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, placereviews.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
 
 ### mydaylearn.py
 

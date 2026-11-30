@@ -64,7 +64,12 @@ private appointment. For each trip:
   - **Getting around:** for each airport arrival and city, the cheapest option travellers' reviews rate well
     (metro, bus, train, a ride-hailing app that works there, an official taxi), its typical price in the local
     money and in dollars, and a tip (how to pay, touts and unmetered taxis to avoid).
-  - **Food adviser:** the local dishes to try, and under each day of the itinerary **Eat today**: the must-try
+  - **Dishes to try** (8 to 12, must-try first): each with its local name, what it is (ingredients, taste,
+    texture), how and when it's eaten, where to try it, the typical price, whether it's vegetarian, what it contains
+    (meat, fish, dairy, egg, gluten, nuts, sesame), how spicy, and a tip for ordering or eating it. "Not for you"
+    marks a dish that doesn't fit your diet plan's choice (eggs, fish or meat): worked out on your server, never
+    sent to any AI. Each day says which dishes to try at that day's places.
+  - **Food adviser:** under each day of the itinerary **Eat today**: the must-try
     places, cheapest well-reviewed first (a lunch near that day's sights, a dinner near the stay, and a breakfast,
     coffee, street food or dessert stop where it's special), each with **the dish to order there**, the rating and
     where it's from, the price per person and the area; a place the advice didn't give a day goes to the day whose

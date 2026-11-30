@@ -131,3 +131,37 @@ def test_every_day_has_must_try_places_with_the_dish_to_order_and_old_advice_is_
     assert myday._stale(t, datetime.now(timezone.utc).isoformat(), local_now().date(), old)  # remade at once
     assert not myday._stale(t, datetime.now(timezone.utc).isoformat(), local_now().date(),
                             {**old, "version": myday.ADVICE_VERSION})
+
+
+def test_dishes_in_detail_by_day_and_whether_they_fit_the_owner(mem):
+    from buddy import dietplan
+    c = Connect(mem)
+    c.save_plan({"kind": "flight", "flight": "MS988", "date": d(2), "title": "MS988", "from": "EWR", "to": "CAI"}, "x")
+    c.save_plan({"kind": "flight", "flight": "MS987", "date": d(5), "title": "MS987", "from": "CAI", "to": "EWR"}, "x")
+    t = myday.trips(mem)[0]
+    raw = {**RAW, "food": {"tips": [], "places": [
+        {"city": "Cairo", "name": "Koshary Abou Tarek", "speciality": "koshary", "meal": "lunch", "day": d(3)}],
+        "dishes": [{"name": "Koshary", "local_name": "كشري", "what": "rice, lentils, macaroni, spiced tomato sauce, "
+                    "crispy onions", "how": "street food, any time; add the garlic vinegar and chilli to taste",
+                    "where": ["Koshary Abou Tarek"], "price": "EGP 40-80", "veg": True, "contains": ["gluten", "Gluten"],
+                    "spicy": 1, "tip": "Ask for 'wasat' (medium)", "must_try": True},
+                   {"name": "Hawawshi", "what": "spiced minced beef baked in bread", "veg": False,
+                    "contains": ["beef", "gluten", "plutonium"], "spicy": 7, "day": d(4)}]}}
+    clean = myday._clean_advice(raw)
+    k, h = clean["food"]["dishes"]
+    assert k["local_name"] == "كشري" and k["where"] == ["Koshary Abou Tarek"] and k["spicy"] == 1 and k["must_try"]
+    assert k["contains"] == ["gluten"]
+    assert h["contains"] == ["beef", "gluten"] and h["spicy"] == 3  # only known words; spiciness 0 to 3
+    mem.db.execute("INSERT INTO trip_advice (trip, hash, data, at) VALUES (?, ?, ?, ?)",
+                   (t["key"], "x", json.dumps({**clean, "version": myday.ADVICE_VERSION}),
+                    datetime.now(timezone.utc).isoformat()))
+    mem.db.commit()
+    plan = myday.trip_plan(mem, t["key"])["advice"]
+    assert plan["dishes_by_day"][d(3)] == ["Koshary"] and plan["dishes_by_day"][d(4)] == ["Hawawshi"]
+    assert all(x["fits_you"] is True for x in plan["food"]["dishes"])  # eats everything by default
+    dietplan.set_prefs(mem, "keep", [], ["american"], ["kerala"])  # vegetarian
+    plan = myday.trip_plan(mem, t["key"])["advice"]
+    assert [x["fits_you"] for x in plan["food"]["dishes"]] == [True, False]
+    import asyncio
+    told = asyncio.run(myday.run_tool(mem, {"action": "trip", "trip": t["key"]}))
+    assert "fits_you" not in told and "Koshary" in told  # the diet plan stays out of the conversation

@@ -862,7 +862,11 @@ airport arrival and each city, the cheapest option that reviews rate well (metro
 that works there, an official taxi), its typical price in the local currency and in dollars, and a tip (how to \
 pay, what to avoid: touts, unmetered taxis).
 - food: a food adviser from reviews (Google, Tripadvisor, Yelp, travel forums, Reddit, food writers; say which): \
-the local dishes to try (what each is), and the must-try places, cheapest well-reviewed first, for every day of \
+the dishes to try there, must-try first (8 to 12): each with its local name, what it is (ingredients, taste, \
+texture), how and when it's eaten (breakfast, street food, with bread...), the best places to try it (by name, the \
+same names as the places below), the typical price, whether it's vegetarian, what it contains (meat, fish, dairy, \
+egg, gluten, nuts, sesame), how spicy (0 to 3), a tip for ordering or eating it, and the day (YYYY-MM-DD) it fits \
+best; and the must-try places, cheapest well-reviewed first, for every day of \
 the trip: for each day, a lunch near that day's sights and a dinner near the stay, plus a breakfast, coffee, \
 street food or dessert stop where it's special. For each place: the day (YYYY-MM-DD) and meal it fits, its \
 speciality (the dish to order there), rating and where it's from, typical price per person, why, the area, and \
@@ -881,7 +885,8 @@ End with one line of JSON, exactly this shape:
 "link": "https://...", "lat": 0.0, "lng": 0.0, "best_time": "HH:MM", "why_time": "...", "visit_min": 120}}], \
 "transport": [{{"city": "...", "route": "...", "how": "...", \
 "price": "...", "rating": "...", "tip": "...", "link": "https://..."}}], "food": {{"dishes": [{{"name": "...", \
-"what": "..."}}], "places": [{{"city": "...", "name": "...", "area": "...", "price": "...", "rating": "...", \
+"local_name": "...", "what": "...", "how": "...", "where": ["..."], "price": "...", "veg": true, "contains": \
+["..."], "spicy": 0, "tip": "...", "must_try": true, "day": "YYYY-MM-DD"}}], "places": [{{"city": "...", "name": "...", "area": "...", "price": "...", "rating": "...", \
 "why": "...", "speciality": "...", "day": "YYYY-MM-DD", "meal": "breakfast|lunch|dinner|coffee|snack", \
 "must_try": true, "link": "https://...", "lat": 0.0, "lng": 0.0}}], "tips": ["..."]}}, "money_plan": {{"currency": \
 "...", "rate": "...", "verdict": "...", "options": [{{"option": "...", "cost": "...", "why": "..."}}], "cards": \
@@ -946,7 +951,7 @@ async def _ask_advice(memory: Memory, prompt: str) -> dict | None:
     return _last_json(text)
 
 
-ADVICE_VERSION = 2   # food by day with specialities, transport, money plan: advice made before is remade
+ADVICE_VERSION = 3   # dishes in detail, food by day with specialities, transport, money plan: older is remade
 
 
 def _stale(t: dict, made_at: str, today: date, data: dict | None = None) -> bool:
@@ -1040,10 +1045,64 @@ def eat_by_day(t: dict, advice: dict) -> dict[str, list[dict]]:
     return out
 
 
+CONTAINS = ("meat", "beef", "lamb", "chicken", "pork", "fish", "seafood", "dairy", "egg", "gluten", "nuts", "peanuts",
+            "sesame", "soy", "alcohol")
+
+
+def _clean_dish(d: dict) -> dict:
+    try:
+        spicy = max(0, min(3, int(d.get("spicy") or 0)))
+    except (TypeError, ValueError):
+        spicy = 0
+    return {"name": str(d.get("name"))[:80], "local_name": str(d.get("local_name") or "")[:80],
+            "what": str(d.get("what") or "")[:300], "how": str(d.get("how") or "")[:240],
+            "where": [str(w)[:80] for w in (d.get("where") or []) if str(w).strip()][:4],
+            "price": str(d.get("price") or "")[:60], "veg": d.get("veg") if isinstance(d.get("veg"), bool) else None,
+            "contains": list(dict.fromkeys(c for c in (str(x).lower().strip() for x in d.get("contains") or [])
+                                           if c in CONTAINS))[:8],
+            "spicy": spicy, "tip": str(d.get("tip") or "")[:240], "must_try": bool(d.get("must_try")),
+            "day": _day(d.get("day"))}
+
+
+def dishes_by_day(t: dict, advice: dict, eat: dict[str, list[dict]]) -> dict[str, list[str]]:
+    """The dishes to try each day: the day the advice gave, else the day whose places serve them."""
+    out: dict[str, list[str]] = {d: [] for d in eat}
+    for dish in (advice.get("food") or {}).get("dishes") or []:
+        days = [dish["day"]] if dish.get("day") in out else \
+            [d for d, places in eat.items() if any(_named_in(w, p["name"]) or _named_in(dish["name"], p.get("speciality", ""))
+                                                   for p in places for w in dish.get("where") or [""])]
+        for d in days[:2]:
+            if dish["name"] not in out[d]:
+                out[d].append(dish["name"])
+    return out
+
+
+def _named_in(a: str, b: str) -> bool:
+    a, b = (a or "").lower().strip(), (b or "").lower()
+    return bool(a) and (a in b or b in a and bool(b))
+
+
+def _fits(memory: Memory, dish: dict) -> bool | None:
+    """Whether a dish fits what the owner eats (their diet plan's choice: eggs, fish or meat), by code; None when
+    Buddy can't tell."""
+    try:
+        from . import dietplan  # noqa: PLC0415
+        eats = set(dietplan.prefs(memory)["eats"])
+    except Exception:  # noqa: BLE001
+        return None
+    contains = set(dish.get("contains") or [])
+    if "nonveg" in eats:
+        return True
+    if contains & {"meat", "beef", "lamb", "chicken", "pork", "fish", "seafood"} or dish.get("veg") is False:
+        return False
+    if "egg" in contains and "egg" not in eats:
+        return False
+    return True if dish.get("veg") is True or contains else None
+
+
 def _clean_food(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
-    return {"dishes": [{"name": str(d.get("name"))[:80], "what": str(d.get("what") or "")[:240]}
-                       for d in raw.get("dishes") or [] if isinstance(d, dict) and d.get("name")][:12],
+    return {"dishes": [_clean_dish(d) for d in raw.get("dishes") or [] if isinstance(d, dict) and d.get("name")][:14],
             "places": [{**{k: (str(p.get(k) or "")[:200] if k != "link" else _https(p.get(k)))
                            for k in ("city", "name", "area", "price", "rating", "why", "speciality", "link")},
                         "day": _day(p.get("day")), "meal": p.get("meal") if p.get("meal") in MEALS else "",
@@ -1186,6 +1245,9 @@ def trip_plan(memory: Memory, key: str, today: date | None = None) -> dict:
     advice = json.loads(row["data"]) if row else None
     if advice:
         advice["eat_by_day"] = eat_by_day(t, advice)
+        advice["dishes_by_day"] = dishes_by_day(t, advice, advice["eat_by_day"])
+        for dish in (advice.get("food") or {}).get("dishes") or []:
+            dish["fits_you"] = _fits(memory, dish)  # by code, from the diet plan: never sent to Claude
         advice["outdated"] = int(advice.get("version") or 1) < ADVICE_VERSION
         for p in advice.get("packing") or []:
             p["key"] = f"{t['key']}:pack:{_id(p['item'])}"
@@ -1997,7 +2059,10 @@ async def run_tool(memory: Memory, args: dict) -> str:
                      "forwards_waiting": held(memory)} if rows else
                     {"trips": [], "note": "No trips in your booking emails or plans yet.", "forwards_waiting": held(memory)})
     if a == "trip":
-        return dump(await asyncio.to_thread(trip_plan, memory, str(args.get("trip") or args.get("key") or "")))
+        got = await asyncio.to_thread(trip_plan, memory, str(args.get("trip") or args.get("key") or ""))
+        for dish in ((got.get("advice") or {}).get("food") or {}).get("dishes") or []:
+            dish.pop("fits_you", None)  # worked out from the diet plan: kept from the conversation (Claude)
+        return dump(got)
     if a == "advise":
         return dump(await advise(memory, str(args.get("trip") or args.get("key") or ""), force=True))
     if a == "plan":

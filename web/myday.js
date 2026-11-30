@@ -298,9 +298,16 @@ function dayPlan(dp) {
 }
 
 const MEAL = { breakfast: "🥐 Breakfast", lunch: "🍽️ Lunch", dinner: "🍽️ Dinner", coffee: "☕ Coffee", snack: "🥙 Snack" };
-function eatToday(list) {
-  if (!list.length) return "";
-  return `<p class="grp">Eat today</p>` + list.map((p) => `<div class="slot"><span class="t">${esc((MEAL[p.meal] || "🍴").split(" ")[0])}</span><span class="what">${p.must_try ? "<b>Must try:</b> " : ""}${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}
+function dishRow(d) {
+  const tags = [d.veg === true ? "🌱 vegetarian" : "", d.spicy ? "🌶️".repeat(d.spicy) : "", d.price, (d.contains || []).length ? `contains ${d.contains.join(", ")}` : ""].filter(Boolean);
+  return `<div class="slot"><span class="t">${d.must_try ? "⭐" : "•"}</span><span class="what"><b>${esc(d.name)}</b>${d.local_name && d.local_name !== d.name ? ` <span class="muted">(${esc(d.local_name)})</span>` : ""}${d.must_try ? ' <span class="pill good">must try</span>' : ""}${d.fits_you === false ? ' <span class="pill warn">not for you</span>' : ""}
+    <small>${esc(d.what)}</small>${d.how ? `<small>🍴 ${esc(d.how)}</small>` : ""}${(d.where || []).length ? `<small>📍 Try it at ${esc(d.where.join(", "))}</small>` : ""}
+    ${tags.length ? `<small>${tags.map(esc).join(" · ")}</small>` : ""}${d.tip ? `<small>💡 ${esc(d.tip)}</small>` : ""}</span></div>`;
+}
+
+function eatToday(list, dishes) {
+  if (!list.length && !(dishes || []).length) return "";
+  return `<p class="grp">Eat today</p>` + ((dishes || []).length ? `<p class="note" style="margin:0 0 4px">🥘 Try: ${dishes.map(esc).join(", ")} (details under Dishes to try)</p>` : "") + list.map((p) => `<div class="slot"><span class="t">${esc((MEAL[p.meal] || "🍴").split(" ")[0])}</span><span class="what">${p.must_try ? "<b>Must try:</b> " : ""}${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}
       ${p.speciality ? `<small>Order: <b>${esc(p.speciality)}</b></small>` : ""}<small>${[p.meal && (MEAL[p.meal] || "").split(" ").slice(1).join(" "), p.rating, p.price].filter(Boolean).map(esc).join(" · ")}</small>
       ${p.why ? `<small>${esc(p.why)}</small>` : ""}${p.links && Object.keys(p.links).length ? `<small>${srcLinks(p.links)}${ratingsBtn(p.ids)}</small>` : ""}</span></div>`).join("");
 }
@@ -317,7 +324,7 @@ async function showTrip(key) {
     + (d.entries.map((e) => `<div class="slot"><span class="t">${esc(e.time)}</span><span class="what">${esc(e.what)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}${e.confirmation ? `<small>Confirmation ${esc(e.confirmation)}</small>` : ""}</span></div>`).join("") || `<p class="muted">${d.free ? "Free day: see the guide's picks below." : "Nothing booked."}</p>`)
     + (d.night ? `<small class="muted">🛏️ ${esc(d.night)}</small>` : "") + (d.no_stay ? '<p class="pill bad">No place to stay booked for this night</p>' : "")
     + (a ? (a.guide || []).filter((g) => g.day === d.day).map((g) => `<p class="note">⭐ ${link(g.link, g.title)} — ${esc(g.why)}${g.links && Object.keys(g.links).length ? `<br><small>${srcLinks(g.links)}${ratingsBtn(g.ids)}</small>` : ""}</p>`).join("") : "")
-    + (a ? eatToday((a.eat_by_day || {})[d.day] || []) : "")
+    + (a ? eatToday((a.eat_by_day || {})[d.day] || [], (a.dishes_by_day || {})[d.day] || []) : "")
     + (a ? dayPlan((a.days_plan || []).find((x) => x.day === d.day)) : "")).join(""),
     a && (a.review_sources || []).length > 1 ? `Ratings from ${esc(a.review_sources.join(", "))}; times to leave from opening hours, the best time to be there and the travel time from your stay.` : ""));
   parts.push(card("To do", p.todo.map((c) => `<div class="check${c.done ? " done" : ""}"><input type="checkbox" data-done="${esc(c.key)}" ${c.done ? "checked" : ""} aria-label="Done"><span class="what">${esc(c.text)}<small>By ${esc(day(c.by))}${c.why ? ` · ${esc(c.why)}` : ""}</small></span></div>`).join("")));
@@ -334,8 +341,10 @@ async function showTrip(key) {
     if ((a.transport || []).length) parts.push(card("🚇 Getting around (cheapest well-reviewed)", a.transport.map((x) => `<div class="slot"><span class="t">${esc(x.city)}</span><span class="what"><b>${esc(x.route || x.city)}</b>: ${link(x.link, x.how)}<small>${[x.price, x.rating].filter(Boolean).map(esc).join(" · ")}</small>${x.tip ? `<small>💡 ${esc(x.tip)}</small>` : ""}</span></div>`).join(""),
       "From what travellers' reviews say; prices change, so check before you go."));
     const f = a.food || { dishes: [], places: [], tips: [] };
-    if (f.dishes.length || f.places.length) parts.push(card("🍽️ Food adviser", (f.dishes.length ? `<p class="grp">Try</p><ul class="plain">${f.dishes.map((d) => `<li><b>${esc(d.name)}</b>: ${esc(d.what)}</li>`).join("")}</ul>` : "")
-      + (f.places.length ? `<p class="grp">Cheap and well reviewed</p>${f.places.map((p) => `<div class="slot"><span class="t">${esc(p.city)}</span><span class="what">${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}<small>${[p.rating, p.price].filter(Boolean).map(esc).join(" · ")}${p.links && Object.keys(p.links).length ? ` · ${srcLinks(p.links)}${ratingsBtn(p.ids)}` : ""}</small><small>${esc(p.why)}</small></span></div>`).join("")}` : "")
+    if (f.dishes.length) parts.push(card("🥘 Dishes to try", f.dishes.map(dishRow).join(""),
+      "Must-try first. 🌱 vegetarian · 🌶️ how spicy. \"Not for you\" is worked out on your server from your diet plan (eggs, fish or meat), never sent to any AI."));
+    if (f.places.length || f.tips.length) parts.push(card("🍽️ Food adviser", ""
+      + (f.places.length ? `<p class="grp">Cheap and well reviewed</p>${f.places.map((p) => `<div class="slot"><span class="t">${esc(p.city)}</span><span class="what">${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}${p.speciality ? `<small>Order: <b>${esc(p.speciality)}</b></small>` : ""}<small>${[p.rating, p.price].filter(Boolean).map(esc).join(" · ")}${p.links && Object.keys(p.links).length ? ` · ${srcLinks(p.links)}${ratingsBtn(p.ids)}` : ""}</small><small>${esc(p.why)}</small></span></div>`).join("")}` : "")
       + (f.tips.length ? `<p class="grp">Food and water</p><ul class="plain">${f.tips.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""),
       "When you're near one of these at a mealtime, Buddy tells you."));
     const m = a.money_plan || {};
