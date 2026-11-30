@@ -64,8 +64,11 @@ private appointment. For each trip:
   - **Getting around:** for each airport arrival and city, the cheapest option travellers' reviews rate well
     (metro, bus, train, a ride-hailing app that works there, an official taxi), its typical price in the local
     money and in dollars, and a tip (how to pay, touts and unmetered taxis to avoid).
-  - **Food adviser:** the local dishes to try, the cheapest well-reviewed places to eat them in each city (rating,
-    price per person, area), and food and water tips.
+  - **Food adviser:** the local dishes to try, and under each day of the itinerary **Eat today**: the must-try
+    places, cheapest well-reviewed first (a lunch near that day's sights, a dinner near the stay, and a breakfast,
+    coffee, street food or dessert stop where it's special), each with **the dish to order there**, the rating and
+    where it's from, the price per person and the area; a place the advice didn't give a day goes to the day whose
+    sights are nearest, else to the day with least to eat. Plus food and water tips.
   - **Money plan:** today's rate; the cheapest way to get cash (change dollars in the US, change cash there, or
     an ATM there with your debit card), each with what it really costs and a verdict; which of your cards to pay
     with (no foreign transaction fee, from the card catalog) and which bank's card to use at ATMs; always pay in
@@ -74,6 +77,8 @@ private appointment. For each trip:
   - **Money and customs,** and a **packing list** for the forecast and the activities (tick as you pack).
   - **What research says:** the strongest papers in your research library for travellers (jet lag, staying
     well), picked by code and cited; the health advice rests on them.
+  Advice made before a new part was added (restaurants by day, transport, the money plan) is remade on the next
+  round, and the trip shows "tap Refresh the advice" until it is.
   Buddy's own intelligence goes in: your learned taste, the research library, the forecast, and the debt engine
   for money advice (a card payment says what paying in full saves in interest). Made once a trip is within 45
   days, again whenever its bookings change, refreshed weekly ahead of it and every 3 days in its last two weeks

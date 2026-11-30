@@ -463,7 +463,7 @@ def reminder(memory: Memory, now: datetime | None = None) -> str | None:
     elif day["flight"]:
         why = " You're flying today."
     from . import daytalk  # noqa: PLC0415
-    daytalk.asked(memory, "water")
+    daytalk.asked(memory, "water", now=now)
     return (f"Time for a glass of water: {w['had_ml'] / 1000:.2f} of {w['target_ml'] / 1000:.1f} L so far.{why} "
             "Tell me when you've had it.")
 
@@ -516,7 +516,7 @@ def meal_question(memory: Memory, now: datetime | None = None) -> str | None:
         ignored[slot] = int(ignored.get(slot) or 0) + 1  # until answered
         memory.set(IGNORED, json.dumps(ignored))
         from . import daytalk  # noqa: PLC0415
-        daytalk.asked(memory, "meal", slot)
+        daytalk.asked(memory, "meal", slot, now)
         names = ", ".join(i["name"].split(",")[0].lower() for i in m["items"][:3])
         return f"Did you have {slot}? Tell me what you ate, or say “the suggested one” ({names})."
     return None

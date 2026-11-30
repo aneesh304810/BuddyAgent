@@ -99,3 +99,35 @@ def test_near_a_good_place_on_a_trip_day(mem):
     assert tripnear.nudge(mem, later + timedelta(hours=3), geocode, {**stale, "lng": 31.2620, "lat": 30.0477}) is None
     assert tripnear.nudge(mem, local_now().replace(hour=23), geocode, here) is None  # not at night
     assert tripnear.metres((30.0500, 31.2380), (30.0507, 31.2394)) == pytest.approx(155, abs=10)
+
+
+def test_every_day_has_must_try_places_with_the_dish_to_order_and_old_advice_is_remade(mem):
+    c = Connect(mem)
+    c.save_plan({"kind": "flight", "flight": "MS988", "date": d(2), "title": "MS988", "from": "EWR", "to": "CAI"}, "x")
+    c.save_plan({"kind": "flight", "flight": "MS987", "date": d(5), "title": "MS987", "from": "CAI", "to": "EWR"}, "x")
+    t = myday.trips(mem)[0]
+    raw = {**RAW, "guide": [{"day": d(3), "city": "Giza", "title": "Giza Pyramids", "kind": "see", "lat": 29.979,
+                             "lng": 31.134}],
+           "food": {"dishes": [], "tips": [], "places": [
+               {"city": "Cairo", "name": "Koshary Abou Tarek", "speciality": "koshary with extra crispy onions",
+                "meal": "lunch", "must_try": True, "day": d(2), "rating": "4.5 on Google"},
+               {"city": "Giza", "name": "Felfela Giza", "speciality": "ta'ameya (Egyptian falafel)", "meal": "lunch",
+                "lat": 29.98, "lng": 31.13},
+               {"city": "Cairo", "name": "Zooba", "speciality": "street-food platter", "meal": "dinner"},
+               {"city": "Cairo", "name": "El Fishawy", "speciality": "mint tea", "meal": "coffee", "day": "bad"}]}}
+    clean = myday._clean_advice(raw)
+    assert clean["food"]["places"][0]["speciality"] == "koshary with extra crispy onions"
+    assert clean["food"]["places"][3]["day"] == "" and clean["food"]["places"][1]["meal"] == "lunch"
+    by = myday.eat_by_day(t, clean)
+    assert [p["name"] for p in by[d(2)]] == ["Koshary Abou Tarek"]  # the day the advice gave
+    assert "Felfela Giza" in [p["name"] for p in by[d(3)]]  # nearest that day's sights
+    assert all(by[x] for x in (d(2), d(3), d(4)))  # the rest spread so every day has somewhere to eat
+    old = {**clean}
+    old.pop("version", None)
+    mem.db.execute("INSERT INTO trip_advice (trip, hash, data, at) VALUES (?, ?, ?, ?)",
+                   (t["key"], "x", json.dumps(old), datetime.now(timezone.utc).isoformat()))
+    mem.db.commit()
+    assert myday.trip_plan(mem, t["key"])["advice"]["outdated"]
+    assert myday._stale(t, datetime.now(timezone.utc).isoformat(), local_now().date(), old)  # remade at once
+    assert not myday._stale(t, datetime.now(timezone.utc).isoformat(), local_now().date(),
+                            {**old, "version": myday.ADVICE_VERSION})

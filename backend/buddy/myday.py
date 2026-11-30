@@ -861,9 +861,12 @@ and how to stay safe at each place on the itinerary.
 airport arrival and each city, the cheapest option that reviews rate well (metro, bus, train, a ride-hailing app \
 that works there, an official taxi), its typical price in the local currency and in dollars, and a tip (how to \
 pay, what to avoid: touts, unmetered taxis).
-- food: a food adviser from reviews: the local dishes to try (what each is), and for each city the cheapest \
-well-reviewed places to eat them (rating and where it's from, typical price per person, why, the area), plus \
-food and water tips for there. Give each place's latitude and longitude when you know them.
+- food: a food adviser from reviews (Google, Tripadvisor, Yelp, travel forums, Reddit, food writers; say which): \
+the local dishes to try (what each is), and the must-try places, cheapest well-reviewed first, for every day of \
+the trip: for each day, a lunch near that day's sights and a dinner near the stay, plus a breakfast, coffee, \
+street food or dessert stop where it's special. For each place: the day (YYYY-MM-DD) and meal it fits, its \
+speciality (the dish to order there), rating and where it's from, typical price per person, why, the area, and \
+its latitude and longitude when you know them. Plus food and water tips for there.
 - money_plan: the currency and today's rate (with its source); the cheapest way to get cash: changing dollars in \
 the US before leaving, changing cash there, or an ATM there with their own debit card, each with what it really \
 costs (the exchange markup, the ATM's fee, their bank's foreign ATM fee), and the verdict; which of their cards to \
@@ -879,7 +882,8 @@ End with one line of JSON, exactly this shape:
 "transport": [{{"city": "...", "route": "...", "how": "...", \
 "price": "...", "rating": "...", "tip": "...", "link": "https://..."}}], "food": {{"dishes": [{{"name": "...", \
 "what": "..."}}], "places": [{{"city": "...", "name": "...", "area": "...", "price": "...", "rating": "...", \
-"why": "...", "link": "https://...", "lat": 0.0, "lng": 0.0}}], "tips": ["..."]}}, "money_plan": {{"currency": \
+"why": "...", "speciality": "...", "day": "YYYY-MM-DD", "meal": "breakfast|lunch|dinner|coffee|snack", \
+"must_try": true, "link": "https://...", "lat": 0.0, "lng": 0.0}}], "tips": ["..."]}}, "money_plan": {{"currency": \
 "...", "rate": "...", "verdict": "...", "options": [{{"option": "...", "cost": "...", "why": "..."}}], "cards": \
 [{{"card": "...", "use_for": "...", "why": "..."}}], "cash": "...", "tips": ["..."]}}, "safety": {{"advisory": "...", "source": "https://...", "emergency": [{{"what": "...", \
 "number": "..."}}], "embassy": {{"name": "...", "phone": "...", "address": "...", "link": "https://..."}}, \
@@ -942,8 +946,14 @@ async def _ask_advice(memory: Memory, prompt: str) -> dict | None:
     return _last_json(text)
 
 
-def _stale(t: dict, made_at: str, today: date) -> bool:
-    """Advice is refreshed weekly ahead of a trip, and every 3 days in its last two weeks and during it."""
+ADVICE_VERSION = 2   # food by day with specialities, transport, money plan: advice made before is remade
+
+
+def _stale(t: dict, made_at: str, today: date, data: dict | None = None) -> bool:
+    """Advice is refreshed weekly ahead of a trip, and every 3 days in its last two weeks and during it; advice made
+    before its newest parts were added is remade at once."""
+    if data is not None and int(data.get("version") or 1) < ADVICE_VERSION:
+        return True
     days_out = (date.fromisoformat(t["start"]) - today).days
     every = DURING_REFRESH_DAYS if t["status"] == "now" or days_out <= 14 else AHEAD_REFRESH_DAYS
     return made_at < (datetime.now(timezone.utc) - timedelta(days=every)).isoformat()
@@ -1000,13 +1010,45 @@ def _timing(g: dict) -> dict:
     return out
 
 
+MEALS = ("breakfast", "lunch", "dinner", "coffee", "snack")
+
+
+def eat_by_day(t: dict, advice: dict) -> dict[str, list[dict]]:
+    """The food places for each day of the trip: the day the advice gave, else the day whose sights are nearest,
+    else spread over the free days in the same city, so every day has somewhere to eat."""
+    days = [d["day"] for d in itinerary(t)]
+    places = (advice.get("food") or {}).get("places") or []
+    out: dict[str, list[dict]] = {d: [] for d in days}
+    sights = {d: [g for g in advice.get("guide") or [] if g.get("day") == d and g.get("lat") is not None] for d in days}
+    loose = []
+    for p in places:
+        if p.get("day") in out:
+            out[p["day"]].append(p)
+        elif p.get("lat") is not None and any(sights.values()):
+            def near(d):
+                return min((abs(g["lat"] - p["lat"]) + abs(g["lng"] - p["lng"]) for g in sights[d]), default=99)
+            out[min(days, key=near)].append(p)
+        else:
+            loose.append(p)
+    for p in loose:  # the days with least to eat first
+        day = min(days, key=lambda d: (len(out[d]), days.index(d))) if days else None
+        if day:
+            out[day].append(p)
+    order = {m: n for n, m in enumerate(MEALS)}
+    for d in out:
+        out[d].sort(key=lambda p: (order.get(p.get("meal") or "", 9), not p.get("must_try")))
+    return out
+
+
 def _clean_food(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     return {"dishes": [{"name": str(d.get("name"))[:80], "what": str(d.get("what") or "")[:240]}
                        for d in raw.get("dishes") or [] if isinstance(d, dict) and d.get("name")][:12],
             "places": [{**{k: (str(p.get(k) or "")[:200] if k != "link" else _https(p.get(k)))
-                           for k in ("city", "name", "area", "price", "rating", "why", "link")}, **_where(p)}
-                       for p in raw.get("places") or [] if isinstance(p, dict) and p.get("name")][:24],
+                           for k in ("city", "name", "area", "price", "rating", "why", "speciality", "link")},
+                        "day": _day(p.get("day")), "meal": p.get("meal") if p.get("meal") in MEALS else "",
+                        "must_try": bool(p.get("must_try")), **_where(p)}
+                       for p in raw.get("places") or [] if isinstance(p, dict) and p.get("name")][:40],
             "tips": [str(t)[:240] for t in raw.get("tips") or [] if str(t).strip()][:8]}
 
 
@@ -1090,7 +1132,7 @@ async def advise(memory: Memory, key: str, today: date | None = None, ask=None, 
     head, days = _trip_text(t)
     digest = _id(head, days)
     old = memory.db.execute("SELECT * FROM trip_advice WHERE trip = ?", (t["key"],)).fetchone()
-    fresh_enough = old and old["hash"] == digest and not _stale(t, old["at"], today)
+    fresh_enough = old and old["hash"] == digest and not _stale(t, old["at"], today, json.loads(old["data"] or "{}"))
     if old and fresh_enough and not force:
         return json.loads(old["data"])
     try:
@@ -1122,7 +1164,8 @@ async def advise(memory: Memory, key: str, today: date | None = None, ask=None, 
                                                                    cards=money_context(memory)))
     if not raw:
         raise ToolError("I couldn't put the trip's advice together just now; try again in a little while.")
-    data = {**_clean_advice(raw), "made": today.isoformat(), "forecast": weather, "research": research}
+    data = {**_clean_advice(raw), "made": today.isoformat(), "forecast": weather, "research": research,
+            "version": ADVICE_VERSION}
     try:  # each place's ratings from Google, Tripadvisor and Yelp (official APIs), and each day's times to leave
         import asyncio  # noqa: PLC0415
         from . import placereviews  # noqa: PLC0415
@@ -1142,6 +1185,8 @@ def trip_plan(memory: Memory, key: str, today: date | None = None) -> dict:
     row = memory.db.execute("SELECT data, at FROM trip_advice WHERE trip = ?", (t["key"],)).fetchone()
     advice = json.loads(row["data"]) if row else None
     if advice:
+        advice["eat_by_day"] = eat_by_day(t, advice)
+        advice["outdated"] = int(advice.get("version") or 1) < ADVICE_VERSION
         for p in advice.get("packing") or []:
             p["key"] = f"{t['key']}:pack:{_id(p['item'])}"
             p["done"] = bool(memory.db.execute("SELECT 1 FROM myday_done WHERE key = ?", (p["key"],)).fetchone())
@@ -1861,8 +1906,9 @@ async def round_(memory: Memory, today: date | None = None, advise_fn=None) -> l
         if t["status"] == "past" or (date.fromisoformat(t["start"]) - today).days > ADVICE_DAYS:
             continue
         head, days = _trip_text(t)
-        row = memory.db.execute("SELECT hash, at FROM trip_advice WHERE trip = ?", (t["key"],)).fetchone()
-        stale = row is None or row["hash"] != _id(head, days) or _stale(t, row["at"], today)
+        row = memory.db.execute("SELECT hash, at, data FROM trip_advice WHERE trip = ?", (t["key"],)).fetchone()
+        stale = row is None or row["hash"] != _id(head, days) or \
+            _stale(t, row["at"], today, json.loads(row["data"] or "{}"))
         if stale:
             try:
                 await (advise_fn or advise)(memory, t["key"], today)

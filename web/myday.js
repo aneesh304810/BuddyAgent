@@ -297,17 +297,27 @@ function dayPlan(dp) {
   return sights + eat("Lunch near the sights (cheap, well reviewed)", dp.lunch || []) + eat(`Dinner near ${esc(dp.stay || "your stay")}`, dp.dinner || []);
 }
 
+const MEAL = { breakfast: "🥐 Breakfast", lunch: "🍽️ Lunch", dinner: "🍽️ Dinner", coffee: "☕ Coffee", snack: "🥙 Snack" };
+function eatToday(list) {
+  if (!list.length) return "";
+  return `<p class="grp">Eat today</p>` + list.map((p) => `<div class="slot"><span class="t">${esc((MEAL[p.meal] || "🍴").split(" ")[0])}</span><span class="what">${p.must_try ? "<b>Must try:</b> " : ""}${link(p.link, p.name)}${p.area ? ` <span class="muted">· ${esc(p.area)}</span>` : ""}
+      ${p.speciality ? `<small>Order: <b>${esc(p.speciality)}</b></small>` : ""}<small>${[p.meal && (MEAL[p.meal] || "").split(" ").slice(1).join(" "), p.rating, p.price].filter(Boolean).map(esc).join(" · ")}</small>
+      ${p.why ? `<small>${esc(p.why)}</small>` : ""}${p.links && Object.keys(p.links).length ? `<small>${srcLinks(p.links)}${ratingsBtn(p.ids)}</small>` : ""}</span></div>`).join("");
+}
+
 async function showTrip(key) {
   const p = await api(`/api/myday?view=trip&trip=${encodeURIComponent(key)}`);
   const a = p.advice;
   const parts = [`<p><a href="#" id="back">‹ All trips</a></p>`,
     `<section class="card"><p class="hero">✈️ ${esc(p.title)}</p><p class="muted" style="margin:0">${esc(day(p.start))} – ${esc(day(p.end))} · ${p.days} days</p>
      <div class="f" style="margin-top:10px"><button class="btn solid" id="advise">${a ? "Refresh the advice" : "Make the whole plan: agent, guide, safety"}</button></div>
+     ${a && a.outdated ? '<p class="pill warn" style="display:inline-block;margin-top:8px">Made before restaurants by day, transport and the money plan were added: tap Refresh the advice</p>' : ""}
      ${a ? `<p class="note">Advice made ${esc(a.made)}, refreshed weekly (every 3 days near and during the trip)${a.weather ? ` · ${esc(a.weather)}` : ""}</p>` : ""}</section>`];
   parts.push(card("Day by day", p.itinerary.map((d, n) => `<p class="day">Day ${n + 1} · ${esc(day(d.day))}${d.city ? ` · ${esc(d.city)}` : ""}</p>`
     + (d.entries.map((e) => `<div class="slot"><span class="t">${esc(e.time)}</span><span class="what">${esc(e.what)}${e.detail ? `<small>${esc(e.detail)}</small>` : ""}${e.confirmation ? `<small>Confirmation ${esc(e.confirmation)}</small>` : ""}</span></div>`).join("") || `<p class="muted">${d.free ? "Free day: see the guide's picks below." : "Nothing booked."}</p>`)
     + (d.night ? `<small class="muted">🛏️ ${esc(d.night)}</small>` : "") + (d.no_stay ? '<p class="pill bad">No place to stay booked for this night</p>' : "")
     + (a ? (a.guide || []).filter((g) => g.day === d.day).map((g) => `<p class="note">⭐ ${link(g.link, g.title)} — ${esc(g.why)}${g.links && Object.keys(g.links).length ? `<br><small>${srcLinks(g.links)}${ratingsBtn(g.ids)}</small>` : ""}</p>`).join("") : "")
+    + (a ? eatToday((a.eat_by_day || {})[d.day] || []) : "")
     + (a ? dayPlan((a.days_plan || []).find((x) => x.day === d.day)) : "")).join(""),
     a && (a.review_sources || []).length > 1 ? `Ratings from ${esc(a.review_sources.join(", "))}; times to leave from opening hours, the best time to be there and the travel time from your stay.` : ""));
   parts.push(card("To do", p.todo.map((c) => `<div class="check${c.done ? " done" : ""}"><input type="checkbox" data-done="${esc(c.key)}" ${c.done ? "checked" : ""} aria-label="Done"><span class="what">${esc(c.text)}<small>By ${esc(day(c.by))}${c.why ? ` · ${esc(c.why)}` : ""}</small></span></div>`).join("")));
