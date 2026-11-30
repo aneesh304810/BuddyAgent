@@ -283,5 +283,5 @@ Each source has a daily cap.
 ## How it connects
 
 - Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Home and health; Memory; Money; Security and privacy; Travel and getting around
-- Relied on by: Claude: the brain; Memory; Speaking up on its own: briefing, reminders and alerts; The server and the app
+- Relied on by: Claude: the brain; Home and health; Memory; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

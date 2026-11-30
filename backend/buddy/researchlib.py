@@ -271,26 +271,33 @@ def openalex(memory: Memory, collection: str, query: str, since: str, page: int 
          "sort": "cited_by_count:desc", "per-page": PAGE_SIZE, "page": page,
          "select": "id,doi,display_name,publication_date,authorships,primary_location,best_oa_location,"
                    "abstract_inverted_index,type,cited_by_count,is_retracted"}), fetch)
-    out = []
-    for w in (got or {}).get("results") or []:
-        title = _clean(w.get("display_name"), 500)
-        primary, best = w.get("primary_location") or {}, w.get("best_oa_location") or {}
-        venue = _clean((primary.get("source") or {}).get("display_name"), 120)
-        landing = str(primary.get("landing_page_url") or "")
-        abstract = _abstract_from_index(w.get("abstract_inverted_index"))
-        names = [str((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])][:8]
-        kind, reviewed = kind_of(title, (), str(w.get("type") or ""), venue, landing)  # where it was published,
-        # not where a free copy sits (a journal article's accepted version on arXiv is still a journal article)
-        arxiv = re.search(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", f"{landing} {best.get('pdf_url') or ''}")
-        doi = re.sub(r"(?i)^https?://(?:dx\.)?doi\.org/", "", str(w.get("doi") or ""))
-        out.append({"title": title, "abstract": _clean(abstract, 8000), "venue": venue, "authors": ", ".join(n for n in names if n),
-                    "published": str(w.get("publication_date") or "")[:10], "doi": doi,
-                    "openalex": str(w.get("id") or "").rsplit("/", 1)[-1], "arxiv": arxiv.group(1) if arxiv else "",
-                    "url": landing if landing.startswith("https://") else str(w.get("doi") or w.get("id") or ""),
-                    "kind": kind, "reviewed": reviewed, "sample": sample_of(abstract),
-                    "cited": int(w.get("cited_by_count") or 0), "license": str(best.get("license") or ""),
-                    "pdf_url": str(best.get("pdf_url") or ""), "retracted": bool(w.get("is_retracted"))})
-    return out
+    return [work(w) for w in (got or {}).get("results") or []]
+
+
+OPENALEX_SELECT = ("id,doi,display_name,publication_date,authorships,primary_location,best_oa_location,"
+                   "abstract_inverted_index,type,cited_by_count,is_retracted")
+
+
+def work(w: dict) -> dict:
+    """One OpenAlex work as the library keeps it."""
+    title = _clean(w.get("display_name"), 500)
+    primary, best = w.get("primary_location") or {}, w.get("best_oa_location") or {}
+    venue = _clean((primary.get("source") or {}).get("display_name"), 120)
+    landing = str(primary.get("landing_page_url") or "")
+    abstract = _abstract_from_index(w.get("abstract_inverted_index"))
+    names = [str((a.get("author") or {}).get("display_name") or "") for a in (w.get("authorships") or [])][:8]
+    kind, reviewed = kind_of(title, (), str(w.get("type") or ""), venue, landing)  # where it was published,
+    # not where a free copy sits (a journal article's accepted version on arXiv is still a journal article)
+    arxiv = re.search(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", f"{landing} {best.get('pdf_url') or ''}")
+    doi = re.sub(r"(?i)^https?://(?:dx\.)?doi\.org/", "", str(w.get("doi") or ""))
+    return {"title": title, "abstract": _clean(abstract, 8000), "venue": venue,
+            "authors": ", ".join(n for n in names if n),
+            "published": str(w.get("publication_date") or "")[:10], "doi": doi,
+            "openalex": str(w.get("id") or "").rsplit("/", 1)[-1], "arxiv": arxiv.group(1) if arxiv else "",
+            "url": landing if landing.startswith("https://") else str(w.get("doi") or w.get("id") or ""),
+            "kind": kind, "reviewed": reviewed, "sample": sample_of(abstract),
+            "cited": int(w.get("cited_by_count") or 0), "license": str(best.get("license") or ""),
+            "pdf_url": str(best.get("pdf_url") or ""), "retracted": bool(w.get("is_retracted"))}
 
 
 def _count(memory: Memory, collection: str) -> int:
@@ -303,13 +310,16 @@ def grow(memory: Memory, fetch=None, per_night: int = PER_NIGHT) -> dict:
     _ready(memory)
     added: dict[str, int] = {}
     total = 0
+    from . import researchadd  # noqa: PLC0415  the owner's own topics
     for name, c in COLLECTIONS.items():
         have = _count(memory, name)
-        if have >= c["target"] or total >= per_night:
+        mine, defaults = researchadd.searches(memory, name)
+        target = c["target"] + researchadd.TOPIC_ALLOWANCE * len(mine)
+        if have >= target or total >= per_night:
             continue
-        room = min(c["target"] - have, PER_COLLECTION, per_night - total)
+        room = min(target - have, PER_COLLECTION, per_night - total)
         got = 0
-        for search in c["searches"]:
+        for search in mine + defaults:
             if got >= room:
                 break
             mark = f"{CURSOR_KEY}{name}:{search}"
@@ -340,6 +350,8 @@ def grow(memory: Memory, fetch=None, per_night: int = PER_NIGHT) -> dict:
                 key = _keep(memory, name, **p)
                 if key and _count(memory, name) > before:
                     _abstract_passage(memory, key, p["abstract"])
+                    if search in mine:
+                        researchadd.mark(memory, key, "your topic", search)
                     got += 1
         memory.db.commit()
         if got:
@@ -1169,6 +1181,12 @@ def nightly(memory: Memory, fetch=None, embed=None) -> dict:
     except Exception:  # noqa: BLE001 - the lab's queue is another store: the library's night still counts
         log.exception("research library: handing papers to the strategy lab failed")
         lab = 0
+    try:  # the week's "worth reading", once a week
+        from . import researchadd  # noqa: PLC0415
+        if researchadd.digest_due(memory):
+            researchadd.make_digest(memory)
+    except Exception:  # noqa: BLE001
+        log.exception("research library: the weekly digest failed")
     return {"added": added, "full_text": full, "indexed": indexed, "retracted": retracted, "to_lab": lab}
 
 
@@ -1187,11 +1205,19 @@ TOOL = {
     "population research. search (q, collection?): papers by words. paper (key): one paper's details and summary if "
     "made. summarise (key): Claude reads the paper once and keeps a summary (costs a little; only when the user "
     "asks). status: collections and progress. pause / resume: the nightly growth. ideas: this month's ideas from "
-    "research for money, investing and travel (each with the papers it rests on; ideas to weigh, not advice).",
+    "research for money, investing and travel (each with the papers it rests on; ideas to weigh, not advice). "
+    "add (text = a DOI or a paper's link, collection?): add that paper (only when the owner asked). find (q = a "
+    "study's title words, authors, year): papers on OpenAlex that match, to offer. from_link (url): the paper a "
+    "shared article or news link is, or cites (offer it; add only on the owner's yes; with none found, read its "
+    "text, name the study and use find). topics: each collection's search topics, the owner's own first. "
+    "add_topic / remove_topic (collection, topic). digest: this week's strongest new papers. mine: papers that "
+    "came in through the owner.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["ask", "search", "paper", "summarise", "status", "pause", "resume",
-                                              "ideas"]},
+                                              "ideas", "add", "find", "from_link", "topics", "add_topic",
+                                              "remove_topic", "digest", "mine"]},
         "question": {"type": "string"}, "q": {"type": "string"}, "key": {"type": "string"},
+        "text": {"type": "string"}, "url": {"type": "string"}, "topic": {"type": "string"},
         "collection": {"type": "string", "enum": list(COLLECTIONS)}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -1216,6 +1242,21 @@ async def run_tool(memory: Memory, args: dict) -> str:
         return json.dumps(await summarise(memory, str(args.get("key") or "")), ensure_ascii=False)
     if action == "ideas":
         return json.dumps(await asyncio.to_thread(ideas_view, memory), ensure_ascii=False)
+    if action in ("add", "find", "from_link", "topics", "add_topic", "remove_topic", "digest", "mine"):
+        from . import researchadd  # noqa: PLC0415
+        coll, topic = str(args.get("collection") or ""), str(args.get("topic") or "")
+        calls = {"add": lambda: researchadd.add(memory, str(args.get("text") or args.get("url") or ""), coll),
+                 "find": lambda: {"papers": [researchadd._brief(p) for p in researchadd.find(
+                     memory, str(args.get("q") or args.get("text") or ""))]},
+                 "from_link": lambda: researchadd.from_link(memory, str(args.get("url") or args.get("text") or "")),
+                 "topics": lambda: {"topics": researchadd.topics(memory)},
+                 "add_topic": lambda: {"said": researchadd.add_topic(memory, coll, topic)},
+                 "remove_topic": lambda: {"said": researchadd.remove_topic(memory, coll, topic)},
+                 "digest": lambda: researchadd.digest(memory), "mine": lambda: {"papers": researchadd.mine(memory)}}
+        try:
+            return json.dumps(await asyncio.to_thread(calls[action]), ensure_ascii=False)
+        except ToolError as e:
+            return str(e)
     if action in ("pause", "resume"):
         set_paused(memory, action == "pause")
         return "Paused: no new papers until you resume." if action == "pause" else "Resumed: it grows again tonight."

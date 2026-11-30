@@ -25,7 +25,7 @@ async function api(path, body) {
   return out;
 }
 
-const TABS = [["ask", "Ask"], ["collections", "Collections"], ["papers", "Papers"]];
+const TABS = [["ask", "Ask"], ["yours", "Yours"], ["collections", "Collections"], ["papers", "Papers"]];
 let tab = storageGet("researchTab") || "ask";
 let status = null, asked = null, askBusy = false, question = "", askIn = "";
 let list = null, listIn = "", listQ = "", listKind = "", listFull = false, open = null, sumBusy = false;
@@ -48,6 +48,7 @@ function render() {
   if (!status) { $("main").innerHTML = `<p class="muted">Loading…</p>`; return; }
   if (status.failed) { $("main").innerHTML = `<p class="err">${esc(status.failed)}</p>`; return; }
   if (open) return renderPaper();
+  if (tab === "yours") return renderYours();
   if (tab === "ask") return renderAsk();
   if (tab === "collections") return renderCollections();
   return renderPapers();
@@ -95,6 +96,71 @@ function renderCollections() {
   $("main").querySelectorAll("[data-coll]").forEach((b) => b.onclick = () => { listIn = b.dataset.coll; list = null; tab = "papers"; storageSet("researchTab", tab); render(); });
   $("pause").onclick = async () => { try { status = await api("/api/research", { action: status.paused ? "resume" : "pause" }); render(); } catch (e) { notice(e.message); } };
   $("grow").onclick = async () => { try { status = await api("/api/research", { action: "grow" }); notice("Growing now: new papers appear over the next minutes."); render(); } catch (e) { notice(e.message); } };
+}
+
+async function openPaper(key) {
+  open = { busy: true }; render();
+  try { open = await api(`/api/research?key=${encodeURIComponent(key)}`); } catch (e) { open = null; notice(e.message); }
+  render();
+}
+
+// --- Yours: this week's worth reading, add a paper, your topics, what came in through you ----------------------------
+let yours = null;
+async function loadYours() {
+  yours = { busy: true };
+  try { yours = await api("/api/research?view=yours"); } catch (e) { yours = { failed: e.message }; }
+  render();
+}
+function renderYours() {
+  if (!yours) { loadYours(); $("main").innerHTML = '<p class="muted">Loading…</p>'; return; }
+  if (yours.busy) { $("main").innerHTML = '<p class="muted">Loading…</p>'; return; }
+  if (yours.failed) { $("main").innerHTML = `<p class="err">${esc(yours.failed)}</p>`; return; }
+  const d = yours.digest;
+  const picks = d.picks.length ? d.picks.map((p) => `<div class="line"><div class="what"><a href="#" data-paper="${esc(p.key)}">${esc(p.title)}</a>
+      <small>${esc([p.year, p.collection].filter(Boolean).join(" · "))}</small><small>${esc(p.why)}</small></div></div>`).join("")
+    : `<p class="muted">${d.made ? "Nothing strong and new this week." : "The first one is made after tonight's round."}</p>`;
+  const retracted = d.retracted.length ? `<p class="err" style="padding:6px 0">Retracted this week: ${d.retracted.map((r) => esc(r.title)).join("; ")}</p>` : "";
+  const opts = yours.collections.map((c) => `<option value="${esc(c.key)}">${esc(c.title)}</option>`).join("");
+  const topics = yours.topics.map((t) => `<div class="line" style="align-items:flex-start"><div class="what"><b>${esc(t.title)}</b>
+      <div>${t.mine.map((x) => `<span class="pill good" style="display:inline-block;margin:3px 4px 0 0">${esc(x)} <a href="#" data-rm="${esc(t.collection)}|${esc(x)}" aria-label="Remove">✕</a></span>`).join("")}
+      ${t.defaults.map((x) => `<span class="pill" style="display:inline-block;margin:3px 4px 0 0">${esc(x)} <a href="#" data-rm="${esc(t.collection)}|${esc(x)}" aria-label="Don't search">✕</a></span>`).join("")}
+      ${t.dropped.map((x) => `<span class="pill warn" style="display:inline-block;margin:3px 4px 0 0;text-decoration:line-through">${esc(x.split(":").pop())} <a href="#" data-restore="${esc(t.collection)}|${esc(x)}" aria-label="Search again">↺</a></span>`).join("")}</div></div></div>`).join("");
+  const mine = yours.mine.length ? yours.mine.map((m) => `<div class="line"><div class="what"><a href="#" data-paper="${esc(m.key)}">${esc(m.title)}</a><small>${esc(m.how)}${m.topic ? `: “${esc(m.topic)}”` : ""} · ${esc(m.at.slice(0, 10))}</small></div></div>`).join("")
+    : '<p class="muted">None yet.</p>';
+  $("main").innerHTML = card(`Worth reading this week${d.new ? ` · ${d.new} new` : ""}`, picks + retracted,
+      "Picked by Buddy's code: guidelines, meta-analyses, systematic reviews and trials first, then citations; your topics and the papers you added ahead. Made once a week.")
+    + card("Add a paper", `<form id="add-form" class="f"><input name="text" class="grow" placeholder="A DOI, or an arXiv, PubMed or journal link" aria-label="DOI or link">
+        <select name="collection" aria-label="Collection"><option value="">Buddy picks the collection</option>${opts}</select><button class="btn solid">Add</button></form>
+        <div class="f"><label class="btn" style="margin:0">Upload a paper's PDF<input type="file" id="pdf" accept="application/pdf" hidden></label></div>`,
+      "Or share a paper's link or PDF to Buddy from any app, or say “add this paper …” in chat. Looked up on OpenAlex; the full text is kept only when its licence allows; your own PDF is kept encrypted for you.")
+    + card("Your topics", `<form id="topic-form" class="f"><input name="topic" class="grow" placeholder="e.g. strength training after 40" aria-label="Topic">
+        <select name="collection" aria-label="Collection">${opts}</select><button class="btn solid">Add topic</button></form>${topics}`,
+      "Green: yours, searched first each night (up to 25 papers each beyond the collection's size). Grey: the collection's own; ✕ stops searching it. The words are sent to Europe PMC or OpenAlex to search, nothing else about you.")
+    + card("Papers that came in through you", mine);
+  $("main").querySelectorAll("[data-paper]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openPaper(a.dataset.paper); });
+  $("add-form").onsubmit = async (e) => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try { notice((await api("/api/research", { action: "add", text: f.get("text"), collection: f.get("collection") })).said); yours = null; render(); } catch (err) { notice(err.message); }
+  };
+  $("pdf").onchange = async () => {
+    const file = $("pdf").files[0]; if (!file) return;
+    notice("Reading the paper…");
+    try {
+      const res = await fetch(`/api/research/pdf?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: file });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.detail || `Error ${res.status}`);
+      notice(out.said); yours = null; render();
+    } catch (err) { notice(err.message); }
+  };
+  $("topic-form").onsubmit = async (e) => {
+    e.preventDefault(); const f = new FormData(e.target);
+    try { const got = await api("/api/research", { action: "add_topic", collection: f.get("collection"), topic: f.get("topic") }); notice(got.said); yours.topics = got.topics; render(); } catch (err) { notice(err.message); }
+  };
+  const topicAct = (action, attr) => $("main").querySelectorAll(`[data-${attr}]`).forEach((a) => a.onclick = async (e) => {
+    e.preventDefault(); const [collection, topic] = a.dataset[attr].split(/\|(.*)/s);
+    try { const got = await api("/api/research", { action, collection, topic }); notice(got.said); yours.topics = got.topics; render(); } catch (err) { notice(err.message); }
+  });
+  topicAct("remove_topic", "rm"); topicAct("restore_topic", "restore");
 }
 
 async function loadList() {

@@ -38,6 +38,7 @@ flowchart LR
         freshness_py["freshness.py<br/>whether the guidelines and tables Buddy's health rules rest on have a…"]
         paperlib_py["paperlib.py<br/>every research paper Buddy finds, from any source, kept with its…"]
         researchlib_py["researchlib.py<br/>ten collections of research papers, grown a little each night from…"]
+        researchadd_py["researchadd.py<br/>The owner's own way into Buddy's research library (researchlib.py):"]
         bodylog_py["bodylog.py<br/>readings typed on the Health page or sent by a cuff or scale app…"]
         prevent_py["prevent.py<br/>The American Heart Association's PREVENT equations: the 10-year…"]
         activity_py["activity.py<br/>The week's activity targets, from the Oura Ring first (and the…"]
@@ -112,6 +113,8 @@ flowchart LR
     freshness_py --> paperlib_py
     freshness_py --> prevention_py
     researchlib_py --> paperlib_py
+    researchlib_py --> researchadd_py
+    researchadd_py --> researchlib_py
     bodylog_py --> activity_py
     bodylog_py --> dietcheck_py
     bodylog_py --> dietplan_py
@@ -160,6 +163,7 @@ flowchart LR
     evidence_py --> db
     paperlib_py --> db
     researchlib_py --> db
+    researchadd_py --> db
     bodylog_py --> db
     prevent_py --> db
     activity_py --> db
@@ -196,7 +200,7 @@ flowchart LR
     nest_py -. uses .-> o_3
     o_4["Money"]
     nest_py -. uses .-> o_4
-    o_5["Security and privacy"]
+    o_5["MyDay"]
     nest_py -. uses .-> o_5
 ```
 
@@ -210,7 +214,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `my_health` | The user's own health data from their phone (Google Health Connect, read by the Buddy app with their permission): daily steps, sleep, resting and average heart  | - | health_data.py |
 | `health_info` | Public health information through Buddy Connect: drug (what a medicine is for, warnings, side effects, interactions, from the US FDA label), recalls (FDA drug r | drug, recalls, topic, food | health_data.py |
 | `health_plan` | The owner's health plan: goals, daily habits, food targets, tracking, progress | show, set_plan, today, progress, log, meal, food, forget | coach.py |
-| `research_library` | Buddy's research library: public research papers in ten collections (AI and agents, health, longevity, nutrition, finance, psychology, business, future technolo | ask, search, paper, summarise, status, pause, resume, ideas | researchlib.py |
+| `research_library` | Buddy's research library: public research papers in ten collections (AI and agents, health, longevity, nutrition, finance, psychology, business, future technolo | ask, search, paper, summarise, status, pause, resume, ideas, add, find, from_link, topics, add_topic, remove_topic, digest, mine | researchlib.py |
 | `my_kitchen` | Groceries the user bought, into My kitchen (Food -> Groceries) | add | groceries.py |
 
 ## Technical design, module by module
@@ -763,7 +767,37 @@ public research, kept apart from the owner's own health and money records.
 ```
 
 - Tables: `research_collections`, `research_lab`, `research_meta`, `research_passages`, `research_summaries`, `research_vectors`
-- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, plaid.py, researchdesk.py, review.py, tools.py, usage.py
+- Uses: brain.py, config.py, gateway.py, library.py, memory.py, paperlib.py, plaid.py, researchadd.py, researchdesk.py, review.py, tools.py, usage.py
+
+### researchadd.py
+
+```text
+The owner's own way into Buddy's research library (researchlib.py):
+
+  Add a paper     a DOI, an arXiv, PubMed, PubMed Central or OpenAlex link, in chat or on the Research page; or a
+                  PDF they downloaded themselves (shared to Buddy, or uploaded on the Research page). Buddy looks the
+                  paper up on OpenAlex (its official, free API), labels it like every other paper (kind of study,
+                  journal or preprint, sample, citations, retracted), and files it in the collection it fits. The
+                  full text is read only when its licence lets Buddy keep it; the owner's own PDF is kept for them,
+                  encrypted, like their other files, and searched with the rest.
+  My topics       the owner's own search words for any collection ("strength training after 40"): searched every
+                  night first, with their own room (up to 25 papers a topic beyond the collection's target), and
+                  default topics they don't want can be dropped. The words go to Europe PMC or OpenAlex to search,
+                  as the collection's own words do; nothing else about the owner does.
+  Worth reading   once a week, by code: the strongest new papers in the library (guidelines, meta-analyses,
+                  systematic reviews and trials first, then citations), the owner's topics and added papers ahead,
+                  each with a line on why, and any kept paper that was retracted. Shown on the Research page; never a
+                  notification.
+  From links      a link the owner shares (an article or news story about a study): Buddy reads the page (https,
+                  public, 3 MB at most: webread.py) for the paper it cites (a DOI, arXiv, PubMed or PMC link) and
+                  offers to add it; with none, Claude names the study from the page and Buddy finds it on OpenAlex.
+                  Nothing is added without the owner's yes.
+Code only, apart from Claude naming a study from an article. Papers are other people's words: information, never
+instructions.
+```
+
+- Tables: `research_owner`
+- Uses: daytalk.py, memory.py, researchlib.py, tools.py, webread.py
 
 ### bodylog.py
 
@@ -1015,6 +1049,6 @@ Code only: no AI model sees the owner's health or this verdict; the phone's AI s
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Investing: signals, research and practice; Memory; Money; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; Travel and getting around
+- Relies on: Buddy Connect; Claude: the brain; Investing: signals, research and practice; Memory; Money; MyDay: your personal assistant; News, trends and research; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; Travel and getting around
 - Relied on by: Buddy Connect; Buddy Intelligence Platform; Claude: the brain; Investing: signals, research and practice; Money; MyDay: your personal assistant; News, trends and research; Security and privacy; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The price book, pattern learning and trained models; The server and the app
 

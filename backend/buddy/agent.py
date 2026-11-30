@@ -341,6 +341,16 @@ class Conversation:
                 self._note_exchange("[About water, meals or a body reading: read and logged by Buddy's code, kept "
                                     "from every AI model]", "[Logged in MyDay and Health.]")
                 return
+            from . import researchadd  # noqa: PLC0415  a paper link, "add this paper", the yes to Buddy's offer
+            try:
+                said = await asyncio.to_thread(researchadd.chat_hook, self.memory, user_text)
+            except Exception:  # noqa: BLE001
+                log.exception("research add failed")
+                said = None
+            if said:
+                await say(said)
+                self._note_exchange(user_text, said)
+                return
         if privacygate.health(user_text):
             # The Privacy Gateway: a message about the owner's own health is answered here, by Buddy itself. It is
             # not sent to any model and its words are not kept in the conversation that later turns send.

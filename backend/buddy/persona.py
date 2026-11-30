@@ -345,6 +345,10 @@ Buddy are logged by Buddy's own code before you see anything: you never get thos
 appointments and meet-ups in their messages are planned by Buddy (whose, reminders, "did you go?") and show in \
 my_day today and week. Buddy never books or \
 pays.
+Papers into Buddy's intelligence: "add this paper" with a DOI or link is added by Buddy's code; for an article \
+or news link about a study, use research_library from_link, tell the owner the paper it cites and add it only \
+when they say yes (with none found, name the study from the page and use find). "Add a topic: strength training \
+after 40 to health" -> research_library add_topic; "what's worth reading this week" -> digest. \
 Topics: when the owner asks about any topic ("tell me something interesting about X", "what's new in X", \
 "explain X", "what does research say about X"), look in Buddy's own intelligence first: research_library ask \
 (the papers) and, for technologies, industries and companies, intelligence (search, technology or organisation). \

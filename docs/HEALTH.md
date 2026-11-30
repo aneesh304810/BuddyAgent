@@ -350,6 +350,23 @@ sub-tabs under them, and the page remembers where you were.
     guidelines and meta-analyses first, never a retracted one. Buddy's code picks them by the topic's words, on your
     server: your numbers never go into it and no AI model sees them. The recommendation itself still follows the
     guidelines and your own numbers; the papers are the evidence to read, not a second opinion.
+  - **Your papers into the research library** (`researchadd.py`, the Research page's **Yours** tab). Four ways in:
+    **Add a paper**: paste a DOI, an arXiv, PubMed, PMC or OpenAlex link (or say "add this paper" with one in
+    chat); Buddy looks up its public record on OpenAlex (only the paper's ID is sent), labels it by code like every
+    other paper, files it in the collection whose words it shares most (or the one you pick), and fetches the full
+    text only when it's free to keep. **Upload a PDF** (the Yours tab, or share one to Buddy): it is kept encrypted on
+    your server as your own copy, its text becomes searchable passages, and Buddy looks for its DOI to fill in the
+    public details; a PDF shared to the library that reads like a paper (an abstract, methods, references) gets a
+    "add it to the research library?" and is added on a yes. **Papers from links you share**: share a paper's page
+    (or a news story about a study) and Buddy finds the paper's ID in the link or the page, tells you what it is,
+    and asks; nothing is added without your yes (60 minutes to answer). **Your topics**: up to ten of your own search
+    words per collection ("strength training after 40"), searched first each night, with 25 extra places in that
+    collection for each; the ready-made searches can be dropped (✕) and brought back (↺). The words go to Europe PMC
+    or OpenAlex, like the ready-made ones; nothing else about you. **Worth reading** (once a week, in the app only):
+    the six strongest papers that came in that week, ranked by code (guidelines and meta-analyses over single
+    studies, then citations, with papers you added or your topics found first), each with a one-line why, and any
+    paper that was retracted that week. No AI model ranks them. **Papers that came in through you** lists what you
+    added, shared or your topics found.
     The **finance** collection also feeds the strategy lab (INTELLIGENCE.md):
     up to three testable papers a night, and **Make a strategy** on a finance paper's page.
 - **Learn → Supplements:** look up a product in the NIH Office of Dietary Supplements' Label Database (no key):

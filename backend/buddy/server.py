@@ -1314,6 +1314,15 @@ async def api_library(request: Request, name: str = "upload", note: str = "", va
                 return lib.save_facts(done["id"], facts)
             thrift.ask_action("Shall I remember these?", keep)
             text += " I found: " + "; ".join(facts) + ". Shall I remember these?"
+        elif not done.get("vault"):
+            try:  # a research paper shared from the phone: offered to the research library (a yes adds it)
+                from . import researchadd  # noqa: PLC0415
+                offer = await asyncio.to_thread(researchadd.offer_library_item, memory, done["id"],
+                                                done.get("title") or done.get("name") or "It")
+                if offer:
+                    text += " " + offer
+            except Exception:
+                log.exception("research: offering a shared paper failed")
         await deliver("library", text)
     asyncio.create_task(read_it())
     return {"id": item["id"], "status": "reading", "name": item["name"]}
@@ -2319,9 +2328,30 @@ async def api_research(view: str = "", collection: str = "", q: str = "", kind: 
             return await asyncio.to_thread(researchlib.paper, memory, key[:300])
         if view == "papers":
             return await asyncio.to_thread(researchlib.papers, memory, collection, q[:120], kind[:40], full, offset)
+        if view == "yours":  # worth reading this week, the owner's topics, the papers they added
+            from . import researchadd  # noqa: PLC0415
+            return {"digest": researchadd.digest(memory), "topics": researchadd.topics(memory),
+                    "mine": researchadd.mine(memory), "collections": [{"key": k, "title": c["title"]}
+                                                                     for k, c in researchlib.COLLECTIONS.items()]}
         return await asyncio.to_thread(researchlib.status, memory)
     except ToolError as e:
         raise HTTPException(400, str(e)) from None
+
+
+@app.post("/api/research/pdf", dependencies=[Depends(require_admin)])
+async def api_research_pdf(request: Request, name: str = "paper.pdf", collection: str = "") -> dict:
+    """A paper's PDF the owner downloaded themselves (the raw file is the body): looked up by the DOI in it, kept
+    encrypted for them, and searched with the rest of the research library."""
+    from . import library as lib_module, researchadd  # noqa: PLC0415
+    data = await request.body()
+    if len(data) > lib_module.MAX_UPLOAD:
+        raise HTTPException(status_code=413, detail="That file is over 25 MB.")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="That isn't a PDF.")
+    try:
+        return await asyncio.to_thread(researchadd.add_pdf, memory, name[:120], data, collection[:40])
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @app.get("/api/research/evidence", dependencies=[Depends(require_admin)])
@@ -2347,10 +2377,21 @@ async def api_research_ideas() -> dict:
 
 @app.post("/api/research", dependencies=[Depends(require_admin)])
 async def api_research_act(body: dict) -> dict:
-    """summarise (key), answer (question, collection), pause, resume, grow (one night's round now)."""
-    from . import researchlib  # noqa: PLC0415
+    """summarise (key), answer (question, collection), pause, resume, grow (one night's round now); the owner's
+    own: add (text: a DOI or link, collection?), add_topic / remove_topic / restore_topic (collection, topic),
+    digest (make this week's now)."""
+    from . import researchlib, researchadd  # noqa: PLC0415
     action = str(body.get("action") or "")
     try:
+        if action == "add":
+            return await asyncio.to_thread(researchadd.add, memory, str(body.get("text") or "")[:600],
+                                           str(body.get("collection") or "")[:40])
+        if action in ("add_topic", "remove_topic", "restore_topic"):
+            said = await asyncio.to_thread(getattr(researchadd, action), memory, str(body.get("collection") or "")[:40],
+                                           str(body.get("topic") or "")[:80])
+            return {"said": said, "topics": researchadd.topics(memory)}
+        if action == "digest":
+            return await asyncio.to_thread(researchadd.make_digest, memory)
         if action == "summarise":
             return await researchlib.summarise(memory, str(body.get("key") or "")[:300])
         if action == "answer":
