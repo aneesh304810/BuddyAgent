@@ -175,7 +175,7 @@ fun titleOf(screen: Screen): String = when (screen) {
 // --- icons: line shapes on a 24 by 24 grid ------------------------------------------------------------------
 enum class Glyph {
     BUDDY, MONEY, TRIPS, DISCOVER, MORE, BELL, MIC, STOP, BACK, NEXT, MAESTRO, PLUG, SHIELD, GEAR, PULSE, PERSON,
-    DOC, MAIL, MEAL, SCAN, TAG, CART, CALENDAR
+    DOC, MAIL, MEAL, SCAN, TAG, CART, CALENDAR, CHART
 }
 
 @Composable
@@ -230,6 +230,7 @@ private fun DrawScope.draw(glyph: Glyph, color: Color) {
         }
         Glyph.SHIELD -> shape(12f, 3f, 20f, 6f, 20f, 12f, 12f, 21f, 4f, 12f, 4f, 6f, closed = true)
         Glyph.PULSE -> shape(3f, 12f, 8f, 12f, 10f, 6f, 14f, 18f, 16f, 12f, 21f, 12f)
+        Glyph.CHART -> { shape(4f, 4f, 4f, 20f, 20f, 20f); shape(7f, 15f, 11f, 11f, 14f, 13f, 19f, 7f); shape(15f, 7f, 19f, 7f, 19f, 11f) }
         Glyph.PERSON -> {
             drawCircle(color, 4f * u, at(12f, 8f), style = pen)
             drawArc(color, 180f, 180f, false, at(4f, 15f), Size(16f * u, 12f * u), style = pen)

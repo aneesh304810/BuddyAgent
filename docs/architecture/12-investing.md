@@ -26,6 +26,7 @@ flowchart LR
         dayplan_py["dayplan.py<br/>a plan before the trade, the odds by replay, the size and the limits"]
         stratlab_py["stratlab.py<br/>well-known trading rules, each paper-traded every weekday, to see…"]
         readiness_py["readiness.py<br/>Ready for real money? Buddy's paper trading checked by code, rule by…"]
+        portfolio_py["portfolio.py<br/>the owner's $100,000 of pretend money (the Signals book) as a…"]
         stratrules_py["stratrules.py<br/>a document that describes a trading strategy becomes a rule the…"]
         strategy_seeds_py["strategy_seeds.py<br/>Strategies read from research papers the owner supplied, shipped as…"]
         researchdesk_py["researchdesk.py<br/>finds strategy research Buddy is allowed to fetch, queues it, and…"]
@@ -89,6 +90,9 @@ flowchart LR
     stratlab_py --> stratrules_py
     readiness_py --> simbook_py
     readiness_py --> stratlab_py
+    portfolio_py --> markets_py
+    portfolio_py --> simbook_py
+    portfolio_py --> stratlab_py
     stratrules_py --> strategy_seeds_py
     researchdesk_py --> docread_py
     researchdesk_py --> stratrules_py
@@ -396,6 +400,26 @@ passing its own tests. Everything here is public market figures and pretend mone
 ```
 
 - Uses: memory.py, modeltrain.py, pricebook.py, simbook.py, stratlab.py, tools.py
+
+### portfolio.py
+
+```text
+My portfolio: the owner's $100,000 of pretend money (the Signals book) as a portfolio, with the strategy lab's
+paper trades shown apart (the lab has no pot: $1,000 on every pick, so it is never added into the $100,000).
+
+  value      what the $100,000 is worth now (closed results plus open positions at the latest daily close), the
+             change since the close before, and the same money in the S&P 500 fund since the first trade
+  positions  each open buy: shares, bought at, now, gain or loss, stop and target, days held, why it was bought
+  mix        cash against invested, and the invested money by kind (stocks, funds, crypto...)
+  closed     the closed buys with their result and why they closed
+  lab        the lab's open trades at the latest close and its closed record, on their own
+
+Prices are the daily closes Buddy keeps (pricestore.py). The full page refreshes the ones that are missing or old
+(only ticker symbols go to the price service); the Home card reads only what is kept, so it never waits. Pretend
+money only: Buddy never places a real order. No AI model is used.
+```
+
+- Uses: markets.py, memory.py, pricebook.py, pricestore.py, simbook.py, stratlab.py, tools.py
 
 ### stratrules.py
 

@@ -17,7 +17,7 @@ const TABS = [["strategy", "Overview"], ["practice", "Trading"], ["themes", "The
 let setupData = null, setupBusy = false, deskData = null, deskBusy = false, labNow = {};
 let picksData = null, picksBusy = false, researchData = null, researchBusy = false, ideasData = null, ideasBusy = false;
 let themesData = null, themesBusy = false, practiceData = null, practiceBusy = false, signalsData = null, signalsBusy = false;
-let posData = null, posBusy = false, readyData = null, readyBusy = false;
+let posData = null, posBusy = false, readyData = null, readyBusy = false, folioData = null, folioBusy = false;
 let data = null, tab = TABS.some(([k]) => k === storageGet("investTab")) ? storageGet("investTab") : "strategy", busy = false;
 
 const px = (v, m) => v == null ? "–" : (m === "india" ? "₹" : "$") +
@@ -59,7 +59,9 @@ async function load() {
 // with Trading, Themes and Watchlist listed under it ("Also in Invest"), each opened full-page with "‹ Invest"
 // and the phone's Back. ?tabs=1 brings back the row for one release.
 const OLD_TABS = params.get("tabs") === "1";
-const PARTS = [["practice", "Trading", "The strategies in use, closed trades and the strategy lab"],
+if (["portfolio", "practice", "themes", "watch"].includes(params.get("part"))) tab = params.get("part");
+const PARTS = [["portfolio", "My portfolio", "Your $100,000 of pretend money: value, positions, mix and closed trades"],
+  ["practice", "Trading", "The strategies in use, closed trades and the strategy lab"],
   ["themes", "Themes", "Technology themes and the evidence behind each basket"], ["watch", "Watchlist", "The symbols you follow"]];
 function openTab(t, push = true) {
   tab = t; storageSet("investTab", t);
@@ -226,6 +228,45 @@ const pct = (v, d = 1) => v == null ? "–" : `<span class="${v > 0 ? "gain" : v
 const money = (v) => v == null ? "–" : `<span class="${v > 0 ? "gain" : v < 0 ? "loss" : ""}">${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>`;
 const why = (list) => `<ul class="why">${(list || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
 const kpi = (value, label) => `<div class="kpi"><b>${value}</b><span>${esc(label)}</span></div>`;
+
+async function loadFolio() {
+  if (folioBusy) return;
+  folioBusy = true;
+  try { folioData = (await api("/api/portfolio")).portfolio; }
+  catch (e) { folioData = { failed: e.message }; }
+  folioBusy = false;
+  if (tab === "portfolio") render();
+}
+
+// My portfolio: the $100,000 Signals book as a portfolio, the strategy lab apart (portfolio.py).
+function portfolioTab() {
+  if (!folioData) { loadFolio(); return card("My portfolio", `<p class="muted">Loading your paper portfolio…</p>`); }
+  if (folioData.failed) return card("My portfolio", `<p class="err">${esc(folioData.failed)}</p>`);
+  const f = folioData, p = f.pot, lab = f.lab;
+  const usd = (v) => v == null ? "–" : "$" + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const value = `<div class="kpis">${kpi(usd(p.value), "worth now")}${kpi(pct(p.change), "since you started with " + usd(p.started_with))}
+      ${kpi(money(p.today), "since the close before")}${kpi(p.vs_sp500 != null ? money(p.vs_sp500) : "–", "against the S&P 500")}</div>
+    <p class="note">${p.sp500_would_be ? `The same ${usd(p.started_with)} in the S&amp;P 500 fund since ${esc(p.since)} would be ${usd(p.sp500_would_be)}. ` : ""}Closed trades: ${money(p.realised)}; open positions: ${money(p.unrealised)}.${p.unpriced ? ` ${esc(p.unpriced)} positions have no price yet and count at what they cost.` : ""} Prices as of ${esc(p.as_of || "–")}.</p>`;
+  const pos = (x) => `<div class="idea"><div class="top"><b>${esc(x.symbol)}</b><span class="pill">${esc(x.kind)}</span>
+      <span class="muted">${esc(x.shares)} shares · ${esc(x.days)} days · ${esc(x.rule)}</span></div>
+    <div class="levels"><div>Bought at<b>${px(x.bought_at)}</b></div><div>Now<b>${px(x.now)}</b></div><div>Gain or loss<b>${money(x.gain)} ${pct(x.change)}</b></div>
+      <div>Stop · target<b>${px(x.stop)} · ${px(x.target)}</b></div></div></div>`;
+  const mix = f.mix.map((m) => `<div class="tx" style="grid-template-columns:1fr auto"><span><b>${esc(m.part)}</b>
+      <div style="height:6px;border-radius:3px;background:var(--line);margin-top:4px"><div style="height:6px;border-radius:3px;background:var(--accent, #1f6f5c);width:${Math.max(1, Math.round(m.share * 100))}%"></div></div></span>
+      <span class="amt">${usd(m.amount)} <small class="muted">${Math.round(m.share * 100)}%</small></span></div>`).join("");
+  const closed = f.closed.map((c) => `<div class="tx" style="grid-template-columns:1fr auto"><span><b>${esc(c.symbol)}</b>
+      <small>${esc(c.opened)} → ${esc(c.closed)} · bought ${px(c.bought_at)}, sold ${px(c.sold_at)} · ${esc(c.why_closed)}</small></span>
+      <span class="amt">${money(c.result)} ${pct(c.change)}</span></div>`).join("");
+  const labRow = (x) => `<div class="tx" style="grid-template-columns:1fr auto"><span><b>${esc(x.symbol)}</b>
+      <small>${esc(x.rule)} · bought ${esc(x.opened)} at ${px(x.bought_at)}${x.now != null ? `, now ${px(x.now)}` : ", no price yet"}</small></span>
+      <span class="amt">${money(x.gain)} ${pct(x.change)}</span></div>`;
+  return card("My portfolio", value + `<p><button class="btn" id="folio-refresh">Refresh</button></p>`, f.note) +
+    card(`Positions (${f.positions.length})`, f.positions.length ? f.positions.map(pos).join("") : `<p class="muted">No open positions: all ${usd(p.cash)} is cash.</p>`) +
+    card("Mix", mix, "Cash against invested, and the invested money by kind, at the latest close.") +
+    card(`Closed trades (${f.closed.length})`, closed || `<p class="muted">Nothing has closed yet.</p>`) +
+    card(`The strategy lab, apart (${lab.open} open)`, `<p>${usd(lab.in_trades)} in open trades, ${money(lab.gain)} at the latest close · ${esc(lab.closed)} closed, ${money(lab.closed_result)} after costs.</p>` +
+      (lab.positions.length ? lab.positions.map(labRow).join("") : `<p class="muted">No open lab trades.</p>`), lab.note);
+}
 
 async function loadReady() {
   if (readyBusy) return;
@@ -665,7 +706,8 @@ function overviewTab() {
 
 function render() {
   tabs();
-  $("main").innerHTML = { strategy: overviewTab, practice: practiceTab, themes: themesTab, watch: watchTab }[tab]();
+  $("main").innerHTML = { strategy: overviewTab, practice: practiceTab, themes: themesTab, watch: watchTab, portfolio: portfolioTab }[tab]();
+  if ($("folio-refresh")) $("folio-refresh").onclick = () => { folioData = null; render(); };
   parts();
   document.querySelectorAll("[data-sigcat]").forEach((b) => b.onclick = () => switchSignal(b.dataset.sigcat));
   if ($("themes-refresh")) $("themes-refresh").onclick = () => { themesData = null; render(); };

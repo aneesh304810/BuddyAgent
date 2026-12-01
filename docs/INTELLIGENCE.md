@@ -309,6 +309,27 @@ That lean is added to the price trend, insiders and analysts exactly as the Redd
 needs the evidence and the trend to agree; the trend alone opens nothing. "The Intelligence evidence" is
 re-weighed from closed trades like the other reasons. Nothing real is ever bought or sold.
 
+## My portfolio (`portfolio.py`)
+
+Your $100,000 of pretend money (the Signals book) as a portfolio. Open it from the **Portfolio** chip on Home (next to
+Deals), from the portfolio card under the quick actions (in the side panel on the open Fold), or under Money →
+Invest → My portfolio.
+
+- **Value**: what the $100,000 is worth now (the closed trades' results plus the open positions at the latest daily
+  close), the change since the close before, since you started, and against the same money in the S&P 500 fund
+  since the first trade.
+- **Positions**: each open buy with its shares, price bought at, price now, gain or loss in dollars and percent,
+  stop and target, days held and why it was bought.
+- **Mix**: cash against invested, and the invested money by kind (stocks, funds, crypto...).
+- **Closed trades**: each with its result and why it closed (stop, target, time up, a sell signal).
+- **The strategy lab, apart**: its open trades at the latest close and its closed result. The lab has no pot (it
+  puts $1,000 on every pick), so its money is never added into the $100,000.
+
+Prices are the daily closes Buddy keeps. The page fetches only the ones that are missing or older than the last
+weekday's close (only ticker symbols are sent); the Home card reads only what is kept, so Home never waits on a
+price service. Pretend money only: nothing real is bought or sold, Buddy never places a real order, and no AI model
+is used.
+
 ## Ready for real money? (`readiness.py`)
 
 A card on the Trading tab (Money → Invest), under Buddy's paper trading, and in chat ("are we ready for real

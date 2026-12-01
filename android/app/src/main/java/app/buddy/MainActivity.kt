@@ -349,6 +349,7 @@ private fun BuddyScreen(
     // The Today strip and the bell's count (Today.kt): read again whenever the screen changes. Opening Alerts
     // tells the server they were seen, so the count starts again from there.
     var today by remember { mutableStateOf(TodayState()) }
+    var folio by remember { mutableStateOf<PortfolioCard?>(null) }  // the paper portfolio card (Portfolio.kt)
     // The phone's update levels for the Security page, once each time the app starts (PhoneCheck.kt).
     LaunchedEffect(prefs.link) { prefs.link?.let { PhoneCheck.send(it) } }
     LaunchedEffect(screen, prefs.link) {
@@ -358,6 +359,7 @@ private fun BuddyScreen(
             today = today.copy(newAlerts = 0)
         } else {
             today = TodayApi.load(link)
+            folio = PortfolioApi.load(link)
         }
     }
 
@@ -437,7 +439,8 @@ private fun BuddyScreen(
                 return@Column
             }
             Screen.Investments -> {  // trade strategy, market trends, Plaid accounts, watchlist (web/invest.html)
-                BuddyPage(prefs.link, "invest.html")
+                val part = remember { Jump.invest.also { Jump.invest = null } }  // read once: a Home chip or card
+                BuddyPage(prefs.link, "invest.html", if (part != null) "part=$part" else "")
                 return@Column
             }
             Screen.Deals -> {  // deals from the feeds and the deals inbox, with price history (web/deals.html)
@@ -521,12 +524,14 @@ private fun BuddyScreen(
                 Column(Modifier.width(340.dp).fillMaxHeight().verticalScroll(rememberScrollState())
                     .padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     QuickActions(grid = true, onPick = quick)
+                    folio?.let { PortfolioTile(it) { quick(Quick.PORTFOLIO) } }
                     ui.approval?.let { question -> ApprovalCard(question) }
                     TodayStrip(today, { onNavigate(Screen.Dashboard) }) { Jump.groceries = "list"; onNavigate(Screen.Groceries) }
                 }
             }
         } else {
             if (NavLayout.v2) QuickActions(grid = false, onPick = quick)  // Home: one tap to the six things done most
+            if (NavLayout.v2) folio?.let { PortfolioTile(it, slim = true) { quick(Quick.PORTFOLIO) } }
             TodayStrip(today, { onNavigate(Screen.Dashboard) }) { Jump.groceries = "list"; onNavigate(Screen.Groceries) }
             Transcript(ui.lines, Modifier.weight(1f), { onNavigate(Screen.Insights) }, { onNavigate(Screen.Card(it)) }) {
                 onNavigate(Screen.Report(it))

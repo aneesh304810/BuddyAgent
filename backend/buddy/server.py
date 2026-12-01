@@ -2891,6 +2891,16 @@ async def api_invest_lab() -> dict:
     return {"ran": ran, "said": stratlab.said(ran, len(lab["open"])), "lab": lab}
 
 
+@app.get("/api/portfolio", dependencies=[Depends(require_admin)])
+async def api_portfolio(view: str = "") -> dict:
+    """My portfolio (portfolio.py): the $100,000 paper pot, its positions, mix and closed trades, the lab apart.
+    view=card: the Home card, from the kept prices only."""
+    from . import portfolio  # noqa: PLC0415
+    if view == "card":
+        return {"card": await asyncio.to_thread(portfolio.card, memory)}
+    return {"portfolio": await asyncio.to_thread(portfolio.view, memory)}
+
+
 @app.get("/api/invest/readiness", dependencies=[Depends(require_admin)])
 async def api_invest_readiness() -> dict:
     """Ready for real money? Each paper-trading rule against the tests, worked out by code (readiness.py)."""
