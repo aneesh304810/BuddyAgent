@@ -204,7 +204,7 @@ def test_coupons_from_emails_reach_the_list_and_the_advice(memory):
     groceries.add_buy(memory, "greek yogurt")
     assert grocerysavings.advice(memory, "greek yogurt", found=[], coupon_list=found)["do"] == "clip"
     grocerysavings.mark_coupon(memory, fage["key"], "clipped", fage["title"], fage["store"])
-    assert grocerysavings.savings(memory, today)["this_month"]["estimated"] == 1.0
+    assert grocerysavings.savings(memory)["this_month"]["estimated"] == 1.0  # clipped now: this month, by the clock
     later = grocerysavings.coupons(memory, found=[], today=date(2026, 12, 4))  # Fage ended on Dec 3
     assert all("Fage" not in c["title"] for c in later) and any("Chobani" in c["title"] for c in later)
     assert grocerysavings.coupons(memory, found=[], today=date(2027, 1, 5)) == []  # no end date: listed 30 days

@@ -25,6 +25,7 @@ flowchart LR
         simbook_py["simbook.py<br/>every signal Buddy makes is paper-traded automatically, by fixed…"]
         dayplan_py["dayplan.py<br/>a plan before the trade, the odds by replay, the size and the limits"]
         stratlab_py["stratlab.py<br/>well-known trading rules, each paper-traded every weekday, to see…"]
+        readiness_py["readiness.py<br/>Ready for real money? Buddy's paper trading checked by code, rule by…"]
         stratrules_py["stratrules.py<br/>a document that describes a trading strategy becomes a rule the…"]
         strategy_seeds_py["strategy_seeds.py<br/>Strategies read from research papers the owner supplied, shipped as…"]
         researchdesk_py["researchdesk.py<br/>finds strategy research Buddy is allowed to fetch, queues it, and…"]
@@ -86,6 +87,8 @@ flowchart LR
     stratlab_py --> markets_py
     stratlab_py --> strategy_seeds_py
     stratlab_py --> stratrules_py
+    readiness_py --> simbook_py
+    readiness_py --> stratlab_py
     stratrules_py --> strategy_seeds_py
     researchdesk_py --> docread_py
     researchdesk_py --> stratrules_py
@@ -366,6 +369,33 @@ unproven until 30 of its trades have closed.
 
 - Tables: `lab_trades`
 - Uses: benchmarks.py, finnhub.py, fundamentals.py, market_school.py, markets.py, memory.py, modeltrain.py, pricebook.py, pricestore.py, strategy_seeds.py, stratrules.py, tools.py, watchpicks.py
+
+### readiness.py
+
+```text
+Ready for real money? Buddy's paper trading checked by code, rule by rule, against the tests a strategy should
+pass before anyone risks real money on it. Buddy never places a real order: this says what the paper record shows,
+never what to do.
+
+Trades are judged only once they have run their course (opened at least their holding time ago). Before that a
+trade can close only at its stop or its target, and the stop is half as far away, so early closes are mostly
+losses while the winners are still open: judging every closed trade early makes a rule look worse than it is, and
+judging the open ones makes it look better.
+
+Each strategy-lab rule, and the Signals book (the owner's $100,000 pretend pot), must pass every test:
+  finished   30 or more trades that ran their course
+  money      made money on average after the 0.2% costs
+  market     beat the S&P 500 fund over the same days, after costs
+  both       10 or more finished trades opened in a rising market and 10 in a falling one (the S&P 500 fund above or
+             below its 200-day average that day), beating the S&P 500 in each
+  time       finished trades spread over three months or more
+  replay     (lab rules) its five-year replay beat the market in both the earlier years and the latest stretch, and
+             the live record is no more than 2 points a trade behind the replay's
+The trained model (modeltrain.py) is shown on its own: it only adds odds to a rule's picks, and is used only after
+passing its own tests. Everything here is public market figures and pretend money; no AI model is used.
+```
+
+- Uses: memory.py, modeltrain.py, pricebook.py, simbook.py, stratlab.py, tools.py
 
 ### stratrules.py
 

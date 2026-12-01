@@ -105,9 +105,9 @@ TOOL = {
     "owner's yes (the tool asks). pause (what): stops it opening new trades. remove (what): deletes it and its trades "
     "(the tool asks). make (paper = a research-library paper's key, or words from its title): Claude reads it into a "
     "rule and it's tested on past prices; the result comes in the app. Say records as they are: a test on past prices "
-    "flatters (today's list of companies), live paper trades are the real test.",
+    "flatters (today's list of companies), live paper trades are the real test. ready: \"are we ready for real money / real trading?\": each rule and the owner's $100,000 Signals book against the tests (finished trades, after costs, against the S&P 500, rising and falling markets, time, the replay) and the models, with one verdict; say the verdict and what is missing. Buddy never places a real order.",
     "input_schema": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["waiting", "list", "approve", "pause", "remove", "make"]},
+        "action": {"type": "string", "enum": ["waiting", "list", "approve", "pause", "remove", "make", "ready"]},
         "what": {"type": "string"}, "paper": {"type": "string"}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -116,6 +116,15 @@ TOOL = {
 async def run_tool(memory: Memory, args: dict, thrift=None, deliver=None) -> str:
     from . import stratrules  # noqa: PLC0415
     action = args.get("action")
+    if action == "ready":
+        from . import readiness  # noqa: PLC0415
+        got = await asyncio.to_thread(readiness.check, memory)
+        brief = lambda x: {"name": x["name"], "passed": f"{x['passed']} of {x['of']}", "missing": x["missing"],  # noqa: E731
+                           "finished_trades": x["finished"]["closed"],
+                           "per_trade_vs_sp500": x["finished"]["average_vs_market"]}
+        return json.dumps({"verdict": got["verdict"], "your_100000": got["signals"]["pot"],
+                           "signals_book": brief(got["signals"]), "lab_rules": [brief(r) for r in got["rules"]],
+                           "models": got["models"], "notes": got["notes"], "how": got["how"]}, ensure_ascii=False)
     if action in ("waiting", "list"):
         rows = await asyncio.to_thread(_strategies, memory)
         if action == "waiting":

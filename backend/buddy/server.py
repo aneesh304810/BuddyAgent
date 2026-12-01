@@ -2891,6 +2891,13 @@ async def api_invest_lab() -> dict:
     return {"ran": ran, "said": stratlab.said(ran, len(lab["open"])), "lab": lab}
 
 
+@app.get("/api/invest/readiness", dependencies=[Depends(require_admin)])
+async def api_invest_readiness() -> dict:
+    """Ready for real money? Each paper-trading rule against the tests, worked out by code (readiness.py)."""
+    from . import readiness  # noqa: PLC0415
+    return {"readiness": await asyncio.to_thread(readiness.check, memory)}
+
+
 @app.get("/api/invest/lab", dependencies=[Depends(require_admin)])
 async def api_invest_lab_view() -> dict:
     from . import stratlab  # noqa: PLC0415

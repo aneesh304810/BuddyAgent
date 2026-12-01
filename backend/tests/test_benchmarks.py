@@ -2,14 +2,14 @@
 
 import asyncio
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from buddy import benchmarks, factors, newssent, pricebook, stratlab
 from buddy.connectors.hub import ConnectorHub
 from buddy.memory import Memory
-from buddy.tools import ToolError
+from buddy.tools import ToolError, local_now
 
 FRENCH = """This file was created using CRSP data.
 
@@ -64,7 +64,8 @@ def test_a_holdings_file_becomes_a_dated_list_the_lab_can_use(memory):
 
     got = asyncio.run(benchmarks.upload_list(memory, "My List", "holdings.csv", b"...", reader))
     assert got["name"] == "my_list" and got["symbols"] == 6
-    benchmarks.keep_list(memory, "my_list", "My List", ["AAPL", "MSFT", "NEWW", "QQQA", "QQQB"], "uploaded", date(2026, 12, 1))
+    benchmarks.keep_list(memory, "my_list", "My List", ["AAPL", "MSFT", "NEWW", "QQQA", "QQQB"], "uploaded",
+                         local_now().date() + timedelta(days=1))  # a day after the upload: a new version
     one = benchmarks.lists(memory)[0]
     assert one["versions"] == 2 and one["symbols"] == 5 and not one["in_use"]  # the older version is kept, dated
     assert "ZZZT" not in stratlab.universe(memory)

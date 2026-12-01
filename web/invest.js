@@ -17,7 +17,7 @@ const TABS = [["strategy", "Overview"], ["practice", "Trading"], ["themes", "The
 let setupData = null, setupBusy = false, deskData = null, deskBusy = false, labNow = {};
 let picksData = null, picksBusy = false, researchData = null, researchBusy = false, ideasData = null, ideasBusy = false;
 let themesData = null, themesBusy = false, practiceData = null, practiceBusy = false, signalsData = null, signalsBusy = false;
-let posData = null, posBusy = false;
+let posData = null, posBusy = false, readyData = null, readyBusy = false;
 let data = null, tab = TABS.some(([k]) => k === storageGet("investTab")) ? storageGet("investTab") : "strategy", busy = false;
 
 const px = (v, m) => v == null ? "–" : (m === "india" ? "₹" : "$") +
@@ -226,6 +226,34 @@ const pct = (v, d = 1) => v == null ? "–" : `<span class="${v > 0 ? "gain" : v
 const money = (v) => v == null ? "–" : `<span class="${v > 0 ? "gain" : v < 0 ? "loss" : ""}">${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>`;
 const why = (list) => `<ul class="why">${(list || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
 const kpi = (value, label) => `<div class="kpi"><b>${value}</b><span>${esc(label)}</span></div>`;
+
+async function loadReady() {
+  if (readyBusy) return;
+  readyBusy = true;
+  try { readyData = (await api("/api/invest/readiness")).readiness; }
+  catch (e) { readyData = { failed: e.message }; }
+  readyBusy = false;
+  if (tab === "practice") render();
+}
+
+// Ready for real money? Each rule's tests, worked out by code on the server (readiness.py).
+function readyCard() {
+  if (!readyData) { loadReady(); return card("Ready for real money?", `<p class="muted">Checking…</p>`); }
+  if (readyData.failed) return card("Ready for real money?", `<p class="muted">${esc(readyData.failed)}</p>`);
+  const r = readyData, s = r.signals, pot = s.pot || {};
+  const usd = (v) => "$" + Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const tick = (t) => `<li><span class="${t.ok ? "gain" : "loss"}">${t.ok ? "✓" : "✗"}</span> ${esc(t.test)} <small class="muted">${esc(t.shows)}</small></li>`;
+  const block = (x) => `<details${x.ready ? " open" : ""}><summary><b>${esc(x.name)}</b> <span class="pill">${esc(x.passed)} of ${esc(x.of)} tests</span>
+      <small class="muted">${esc(x.finished.closed)} finished · ${x.finished.closed ? pct(x.finished.average_vs_market) + " a trade vs the S&amp;P 500" : "none finished yet"}${x.waiting && x.waiting.closed ? ` · ${esc(x.waiting.closed)} closed early, waiting` : ""}</small></summary>
+      <ul class="why" style="list-style:none;padding-left:4px">${x.tests.map(tick).join("")}</ul></details>`;
+  const potLine = `<p>You started with <b>${usd(pot.started_with)}</b>. It is worth <b>${usd(pot.now)}</b> now (${pct(pot.change)})${pot.sp500_would_be ? `; the same money in the S&amp;P 500 fund since ${esc(pot.since)} would be ${usd(pot.sp500_would_be)} (${money(pot.vs_sp500)} against it)` : ""}.${pot.unpriced ? ` ${esc(pot.unpriced)} open trades have no price yet.` : ""}</p>`;
+  const models = (r.models || []).map((m) => `<li><span class="${m.ok ? "gain" : "loss"}">${m.ok ? "✓" : "✗"}</span> <b>${esc(m.name)}</b>: ${esc(m.says)}</li>`).join("");
+  return card("Ready for real money?", `<p><b>${esc(r.verdict)}</b></p>${potLine}
+    <h3 class="group">Your ${usd(pot.started_with)}: the Signals book</h3>${block(s)}
+    <h3 class="group">The strategy lab's rules</h3>${(r.rules || []).map(block).join("")}
+    ${models ? `<h3 class="group">The trained models</h3><ul class="why" style="list-style:none;padding-left:4px">${models}</ul>` : ""}
+    ${(r.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}`, r.how);
+}
 
 async function loadPractice(fresh) {
   if (practiceBusy) return;
@@ -495,7 +523,7 @@ function practiceTab() {
     ? (rows || []).map(tradeCard).join("") + (labRows.length ? `<h3 class="group" style="margin:10px 0 4px">From the strategy lab's rules</h3>` + labRows.map(labRow).join("") : "")
     : `<p class="muted">${empty}</p>`;
   const list = (rows, empty) => rows && rows.length ? rows.map(tradeCard).join("") : `<p class="muted">${empty}</p>`;
-  return card("Buddy's paper trading", summary + labLine) +
+  return card("Buddy's paper trading", summary + labLine) + readyCard() +
     card(`Bought and holding (${all.open ?? (p.open || []).length + lab.open.length})`, (all.open > (p.open || []).length + lab.open.length ? `<p class="note">Showing the latest ${(p.open || []).length + lab.open.length} of ${esc(all.open)}.</p>` : "") + both(p.open, lab.open, "No paper positions are open. The lab opens trades each weekday morning, or press Run the lab now below.")) +
     card(`Sold and judged (${(p.closed || []).length + lab.closed.length})`, both(p.closed, lab.closed, "Nothing has closed yet. A trade closes at its stop, its target, a sell signal, or its time limit.")) +
     ((p.skipped || []).length ? card("Signals not traded", list(p.skipped, "")) : "") +

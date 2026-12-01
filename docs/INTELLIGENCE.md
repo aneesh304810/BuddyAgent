@@ -309,6 +309,39 @@ That lean is added to the price trend, insiders and analysts exactly as the Redd
 needs the evidence and the trend to agree; the trend alone opens nothing. "The Intelligence evidence" is
 re-weighed from closed trades like the other reasons. Nothing real is ever bought or sold.
 
+## Ready for real money? (`readiness.py`)
+
+A card on the Trading tab (Money → Invest), under Buddy's paper trading, and in chat ("are we ready for real
+trading?" → strategy_lab ready). Buddy's code checks each strategy-lab rule, and the Signals book (your $100,000
+pretend pot), against the tests a strategy should pass before anyone risks real money on it:
+
+| Test | Passes when |
+|---|---|
+| Finished trades | 30 or more trades that ran their course |
+| Made money | the average trade made money after the 0.2% costs |
+| Beat the market | the average trade beat the S&P 500 fund over the same days, after costs |
+| Rising and falling markets | 10 or more finished trades opened in each (the S&P 500 fund above or below its 200-day average that day), beating the S&P 500 in each |
+| Time | the finished trades are spread over three months or more |
+| The replay (lab rules) | the five-year replay beat the market in the earlier years and the latest stretch, and the live record is no more than 2 points a trade behind it |
+
+**Only finished trades count.** A trade counts once it was opened at least its holding time ago (28 days for most
+rules, 10 for buy the dip). Before that it can close only at its stop or its target, and the stop is half as far
+away, so early closes are mostly losses while the winners are still open: judging every closed trade early makes a
+rule look worse than it is, and the open ones make it look better. The card says how many closed trades are
+waiting, and how many of those hit their stop.
+
+**Your $100,000.** What the Signals book's pot is worth now (closed trades plus open ones at the latest stored
+close) and what the same money in the S&P 500 fund would be worth since its first trade. The strategy lab has no
+pot: it puts $1,000 on every pick, so it can hold more than $100,000 at once; the card says so when it does. Judge
+the lab by its result a trade. The Signals book's avoid calls hold no money and are listed apart.
+
+**The models** are shown on their own: in use (passed every test on trades they never saw, and still holding up),
+trained but not used (the tests they failed), or not trained yet (how many judged trades they have of 200).
+
+One verdict on top: "Not ready for real money", with the closest rule and what it still needs, or "On paper, …
+meets every test", with what paper leaves out (slippage, taxes, the pull to break the rules). No AI model is used,
+and Buddy never places a real order: any real trade is the owner's decision, through their own broker.
+
 ## Day-trade practice (`dayplan.py`)
 
 Practice on paper, one US stock at a time. Nothing here can reach a broker. Tool: `day_trade_practice`.
