@@ -55,14 +55,20 @@ FAMILIES = [  # key, name, what Buddy learns from it, the research it goes back 
     ("reversal", "Mean reversion", "A hard short-term fall inside a longer rise tends to recover", "Jegadeesh; Lehmann",
      ("dip", "u_one_spread_below_average")),
     ("insiders", "Insider buying", "Company insiders buying their own shares", "Lakonishok and Lee", ("insiders",)),
+    ("classic", "Classic trading playbooks", "Breakouts and leaders, as well-known traders traded them",
+     "Dennis and Eckhardt (the Turtles); Minervini; O'Neil; Darvas",
+     ("u_turtle_55", "u_minervini_template", "u_canslim_price", "u_darvas_box")),
+    ("pros", "Copy the pros", "What well-known investment firms bought, from their 13F filings",
+     "Cohen, Polk and Silli (best ideas); studies of 13F filings", ("u_copy_the_pros",)),
 ]
 FAMILY_TOPICS = {"dual_momentum": "dual momentum", "high_52": "52-week high", "sma_10": "trend following",
                  "momentum": "momentum returns", "quality": "profitability anomaly", "value": "value stocks",
                  "low_vol": "low volatility anomaly", "bab": "betting against beta", "qmj": "quality minus junk",
                  "sectors": "industry momentum", "pead": "post-earnings announcement drift",
-                 "reversal": "short-term reversal", "insiders": "insider trading returns"}
+                 "reversal": "short-term reversal", "insiders": "insider trading returns",
+                 "classic": "trend following breakout", "pros": "13F institutional holdings returns"}
 BY_FIELD = (  # for a rule nobody has filed: the first field it reads that names a family
-    ("earnings_surprise", "pead"), ("pe", "value"), ("pb", "value"), ("roe", "quality"), ("gross_margin", "quality"),
+    ("pros_buying", "pros"), ("pros_holding", "pros"), ("earnings_surprise", "pead"), ("pe", "value"), ("pb", "value"), ("roe", "quality"), ("gross_margin", "quality"),
     ("eps_growth", "quality"), ("beta", "bab"), ("vol_63", "low_vol"), ("lottery", "bab"), ("rsi", "reversal"),
     ("zscore_30", "reversal"), ("below_high", "high_52"), ("high_252", "high_52"), ("ret_126", "momentum"),
     ("ret_252", "momentum"), ("ret_63", "momentum"), ("above_200", "sma_10"), ("avg50_above_200", "sma_10"),

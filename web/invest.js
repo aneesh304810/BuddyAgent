@@ -18,6 +18,7 @@ let setupData = null, setupBusy = false, deskData = null, deskBusy = false, labN
 let picksData = null, picksBusy = false, researchData = null, researchBusy = false, ideasData = null, ideasBusy = false;
 let themesData = null, themesBusy = false, practiceData = null, practiceBusy = false, signalsData = null, signalsBusy = false;
 let posData = null, posBusy = false, readyData = null, readyBusy = false, folioData = null, folioBusy = false;
+let prosData = null, prosBusy = false;
 let data = null, tab = TABS.some(([k]) => k === storageGet("investTab")) ? storageGet("investTab") : "strategy", busy = false;
 
 const px = (v, m) => v == null ? "–" : (m === "india" ? "₹" : "$") +
@@ -59,8 +60,9 @@ async function load() {
 // with Trading, Themes and Watchlist listed under it ("Also in Invest"), each opened full-page with "‹ Invest"
 // and the phone's Back. ?tabs=1 brings back the row for one release.
 const OLD_TABS = params.get("tabs") === "1";
-if (["portfolio", "practice", "themes", "watch"].includes(params.get("part"))) tab = params.get("part");
+if (["portfolio", "pros", "practice", "themes", "watch"].includes(params.get("part"))) tab = params.get("part");
 const PARTS = [["portfolio", "My portfolio", "Your $100,000 of pretend money: value, positions, mix and closed trades"],
+  ["pros", "Copy the pros", "What well-known investment firms bought last quarter (their SEC 13F filings)"],
   ["practice", "Trading", "The strategies in use, closed trades and the strategy lab"],
   ["themes", "Themes", "Technology themes and the evidence behind each basket"], ["watch", "Watchlist", "The symbols you follow"]];
 function openTab(t, push = true) {
@@ -229,6 +231,46 @@ const money = (v) => v == null ? "–" : `<span class="${v > 0 ? "gain" : v < 0 
 const why = (list) => `<ul class="why">${(list || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
 const kpi = (value, label) => `<div class="kpi"><b>${value}</b><span>${esc(label)}</span></div>`;
 
+async function loadPros() {
+  if (prosBusy) return;
+  prosBusy = true;
+  try { prosData = (await api("/api/invest/pros")).pros; }
+  catch (e) { prosData = { failed: e.message }; }
+  prosBusy = false;
+  if (tab === "pros") render();
+}
+
+async function prosDo(body) {
+  try { const out = await api("/api/invest/pros", body); prosData = out.pros; notice(out.text); render(); }
+  catch (e) { notice(e.message); }
+}
+
+// Copy the pros: the tracked firms' latest 13F filings (pros.py).
+function prosTab() {
+  if (!prosData) { loadPros(); return card("Copy the pros", `<p class="muted">Loading the firms' filings…</p>`); }
+  if (prosData.failed) return card("Copy the pros", `<p class="err">${esc(prosData.failed)}</p>`);
+  const d = prosData;
+  const chips = (list) => (list || []).length ? (list || []).map((t) => `<span class="pill">${esc(t)}</span>`).join(" ") : `<span class="muted">none</span>`;
+  const together = d.together.length ? d.together.map((t) => `<div class="tx" style="grid-template-columns:1fr auto"><span><b>${esc(t.ticker)}</b>
+      <small>${esc(t.buying)} firm${t.buying === 1 ? "" : "s"} bought or added · ${esc(t.holding)} hold${t.holding === 1 ? "s" : ""} it</small></span><span></span></div>`).join("")
+    : `<p class="muted">Nothing that two or more firms bought in their latest filings.</p>`;
+  const firm = (f) => card(`${esc(f.firm)}${f.investor ? ` <small class="muted">(${esc(f.investor)})</small>` : ""}`,
+    (f.error ? `<p class="err">Could not read its filings: ${esc(f.error)}</p>` : "") +
+    (f.check ? `<p class="err">SEC names this number "${esc(f.sec_name)}": check that it is the right firm (SEC number ${esc(f.cik)}).</p>` : "") +
+    (f.filed ? `<p class="note">Latest filing ${esc(f.filed)}, for the quarter to ${esc(f.period)} · ${esc(f.positions)} positions${f.unmatched ? `, ${esc(f.unmatched)} not matched to a ticker` : ""}${f.sec_name && !f.check ? ` · SEC: ${esc(f.sec_name)}` : ""}</p>
+      <p><b>New</b> ${chips(f.new)}</p><p><b>Added a quarter or more</b> ${chips(f.added)}</p><p><b>Sold out</b> ${chips(f.sold)}</p>
+      <p><b>Biggest positions</b></p>${(f.top || []).map((h) => `<div class="tx" style="grid-template-columns:1fr auto"><span><b>${esc(h.ticker)}</b> <small>${esc(h.issuer)}</small></span><span class="amt">${(h.share * 100).toFixed(1)}%</span></div>`).join("")}`
+      : `<p class="muted">No filings read yet.</p>`) +
+    `<p><button class="btn small" data-pros-rm="${esc(f.cik)}">Stop following</button></p>`);
+  return card("Copy the pros", `<p>What several of the firms bought or added in their latest filings:</p>${together}
+      <p><button class="btn" id="pros-refresh">Read new filings now</button></p>`,
+      `${esc(d.note)} Last checked: ${esc(d.checked || "not yet")}. The lab's "Copy the pros" rule paper-trades what two or more bought, once you approve it.`) +
+    d.firms.map(firm).join("") +
+    card("Follow another firm", `<div class="add"><input id="pros-cik" placeholder="SEC number (CIK)" inputmode="numeric" maxlength="10" aria-label="SEC number">
+      <input id="pros-name" placeholder="Name (optional)" maxlength="80" aria-label="Firm name"><button class="btn solid" id="pros-add">Follow</button></div>`,
+      "The number is on the firm's page at sec.gov/edgar. Only firms that file 13Fs (managers of more than $100 million in US stocks) have them.");
+}
+
 async function loadFolio() {
   if (folioBusy) return;
   folioBusy = true;
@@ -300,7 +342,8 @@ function readyCard() {
     <h3 class="group">The strategy lab's rules</h3>${focusLine}${trading.map(block).join("")}
     ${paused.length ? `<details><summary class="muted">Paused, not in the focus (${paused.length})</summary>${paused.map(block).join("")}</details>` : ""}
     ${models ? `<h3 class="group">The trained models</h3><ul class="why" style="list-style:none;padding-left:4px">${models}</ul>` : ""}
-    ${(r.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}`, r.how);
+    ${(r.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}
+    <p><button class="btn" id="model-export">Download the lab model and its data</button></p>`, r.how);
 }
 
 async function loadPractice(fresh) {
@@ -714,7 +757,20 @@ function overviewTab() {
 
 function render() {
   tabs();
-  $("main").innerHTML = { strategy: overviewTab, practice: practiceTab, themes: themesTab, watch: watchTab, portfolio: portfolioTab }[tab]();
+  $("main").innerHTML = { strategy: overviewTab, practice: practiceTab, themes: themesTab, watch: watchTab, portfolio: portfolioTab, pros: prosTab }[tab]();
+  if ($("pros-refresh")) $("pros-refresh").onclick = () => prosDo({ action: "refresh" });
+  if ($("pros-add")) $("pros-add").onclick = () => prosDo({ action: "add", cik: $("pros-cik").value, name: $("pros-name").value });
+  document.querySelectorAll("[data-pros-rm]").forEach((b) => b.onclick = () => prosDo({ action: "remove", cik: b.dataset.prosRm }));
+  if ($("model-export")) $("model-export").onclick = async () => {
+    try {
+      const res = await fetch("/api/invest/model-export", { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(`Error ${res.status}`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await res.blob());
+      a.download = "buddy-lab-model.zip";
+      document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { notice(e.message); }
+  };
   if ($("folio-refresh")) $("folio-refresh").onclick = () => { folioData = null; render(); };
   parts();
   document.querySelectorAll("[data-sigcat]").forEach((b) => b.onclick = () => switchSignal(b.dataset.sigcat));

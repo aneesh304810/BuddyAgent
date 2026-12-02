@@ -72,6 +72,20 @@ FIELDS = {  # what a condition may read -> what it means (shown to the model and
     "pe": "price against twelve months of profits",
     "pb": "price against book value",
     "debt_to_equity": "total debt against shareholders' equity (under 1 is modest)",
+    "high_55": "1 when today's close is the highest of 55 days, else 0",
+    "low_20": "1 when today's close is the lowest of 20 days, else 0",
+    "above_150": "price against its 150-day average, as a fraction",
+    "avg150_above_200": "1 when the 150-day average is above the 200-day average, else 0",
+    "avg50_above_150": "1 when the 50-day average is above the 150-day average, else 0",
+    "avg200_rising": "1 when the 200-day average is higher than a month ago, else 0",
+    "box_20": "how wide the 20 closes before today were, as a fraction of their high (0.1 is a 10% box)",
+    "above_box": "today's close against the highest of the 20 closes before it (above 0 breaks out of the box)",
+    "rs_rank": "the stock's strength over a year, the latest three months counting double, as a percentile 1 to 99 "
+               "among the stocks Buddy watches (80 is stronger than 80% of them)",
+    "market_up": "1 when the S&P 500 fund is above its 200-day average (a rising market), else 0",
+    "pros_buying": "how many of the tracked investment firms newly bought or added a quarter or more to it in their "
+                   "latest 13F filing (known only from the filing's date)",
+    "pros_holding": "how many of the tracked investment firms held it in their latest 13F filing",
 }
 LIVE_ONLY = ("earnings_surprise", "roe", "gross_margin", "eps_growth", "pe", "pb", "debt_to_equity")  # no past record
 OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
@@ -129,7 +143,7 @@ def _ready(memory: Memory) -> None:
         _run(memory, statement)
 
 
-def _conditions(raw, limit: int = 5) -> list[dict]:
+def _conditions(raw, limit: int = 9) -> list[dict]:
     out = []
     for c in raw if isinstance(raw, list) else []:
         if not isinstance(c, dict) or c.get("field") not in FIELDS or c.get("op") not in OPS:
@@ -173,7 +187,7 @@ def validate(raw: dict) -> dict:
         hold = 28
     return {"name": name, "summary": re.sub(r"\s+", " ", str(raw.get("summary") or "")).strip()[:300],
             "universe": universe, "buy": buy, "rank": rank, "sell": _conditions(raw.get("sell"), 3),
-            "hold_days": hold, "needs": needs}
+            "hold_days": hold, "needs": needs, **({"let_run": True} if raw.get("let_run") is True else {})}
 
 
 def words(rule: dict) -> str:

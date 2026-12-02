@@ -137,6 +137,70 @@ SEEDS = [
                       {"field": "pe", "op": ">", "value": 0}, {"field": "pe", "op": "<=", "value": 20}],
               "rank": {"field": "pe", "order": "low", "top": 10}, "sell": [], "hold_days": 120,
               "needs": ["a fuller measure of value and quality: cash flow and several years of profits"]}},
+
+    # --- Classic trading playbooks (the owner asked for them on 2 December 2026): well-known public methods, each
+    # written in Buddy's own words from what is commonly described about it, long only, using the lab's figures.
+    # Only the parts that can be measured from daily prices (and so replayed) are in each rule; the rest is listed.
+    {"id": "u_turtle_55", "source": "The Turtle trading rules (Richard Dennis and William Eckhardt, 1983), system 2",
+     "source_url": "", "licence": "a public method, in Buddy's own words",
+     "rule": {"name": "Turtle breakout", "universe": "all",
+              "summary": "Buys a new 55-day high and lets it run: no profit target, sold on a close at a 20-day low or "
+                         "at the stop (about two average daily ranges below). Trend following as the Turtles traded it.",
+              "buy": [{"field": "high_55", "op": ">=", "value": 1}],
+              "rank": {"field": "volume_times", "order": "high", "top": 10},
+              "sell": [{"field": "low_20", "op": ">=", "value": 1}], "hold_days": 120, "let_run": True,
+              "needs": ["futures across many markets: Buddy tests large US stocks and funds",
+                        "adding to a winner every half a daily range (pyramiding)",
+                        "position size set by the daily range (the lab puts the same $1,000 on each)",
+                        "skipping a breakout after a winning one (system 1's filter)"]}},
+    {"id": "u_minervini_template", "source": "Mark Minervini: the trend template (Trade Like a Stock Market Wizard, 2013)",
+     "source_url": "", "licence": "a public method, in Buddy's own words",
+     "rule": {"name": "Minervini trend template", "universe": "stocks",
+              "summary": "Buys leaders in a confirmed uptrend: above the 50, 150 and 200-day averages in that order, "
+                         "the 200-day rising, at least 30% above the year's low and within 25% of its high, stronger "
+                         "than 70% of stocks. Sold on a close below the 50-day average or at the stop.",
+              "buy": [{"field": "above_50", "op": ">", "value": 0}, {"field": "avg50_above_150", "op": ">=", "value": 1},
+                      {"field": "avg150_above_200", "op": ">=", "value": 1}, {"field": "avg200_rising", "op": ">=", "value": 1},
+                      {"field": "above_200", "op": ">", "value": 0}, {"field": "above_low", "op": ">=", "value": 0.3},
+                      {"field": "below_high", "op": ">=", "value": -0.25}, {"field": "rs_rank", "op": ">=", "value": 70}],
+              "rank": {"field": "rs_rank", "order": "high", "top": 10},
+              "sell": [{"field": "above_50", "op": "<", "value": 0}], "hold_days": 90, "let_run": True,
+              "needs": ["buying only on a tight base breakout (the volatility contraction pattern)",
+                        "earnings and sales growth (his SEPA checks)",
+                        "the 200-day average rising for five months: Buddy checks one month"]}},
+    {"id": "u_canslim_price", "source": "William O'Neil: CAN SLIM (How to Make Money in Stocks), the price parts",
+     "source_url": "", "licence": "a public method, in Buddy's own words",
+     "rule": {"name": "CAN SLIM (price parts)", "universe": "stocks",
+              "summary": "Buys a market leader breaking out to a new high on heavy volume in a rising market (the N, S, "
+                         "L and M of CAN SLIM). Sold at the stop (about 7 to 8%) or the target (about 20 to 25%), as "
+                         "O'Neil advised.",
+              "buy": [{"field": "above_box", "op": ">", "value": 0}, {"field": "below_high", "op": ">=", "value": -0.15},
+                      {"field": "volume_times", "op": ">=", "value": 1.4}, {"field": "rs_rank", "op": ">=", "value": 80},
+                      {"field": "market_up", "op": ">=", "value": 1}],
+              "rank": {"field": "rs_rank", "order": "high", "top": 10}, "sell": [], "hold_days": 60,
+              "needs": ["C and A: quarterly and yearly earnings growth of 25% or more (live only, so not replayable)",
+                        "I: big funds buying it (see Copy the pros)", "a proper base (cup with handle) before the breakout"]}},
+    {"id": "u_darvas_box", "source": "Nicolas Darvas: the box method (How I Made $2,000,000 in the Stock Market, 1960)",
+     "source_url": "", "licence": "a public method, in Buddy's own words",
+     "rule": {"name": "Darvas box", "universe": "stocks",
+              "summary": "Buys a stock near its year's high that has been resting in a tight box (20 days within 10%) "
+                         "and closes above the box on heavy volume. Lets it run, sold on a close at a 20-day low or "
+                         "at the stop.",
+              "buy": [{"field": "box_20", "op": "<=", "value": 0.1}, {"field": "above_box", "op": ">", "value": 0},
+                      {"field": "volume_times", "op": ">=", "value": 1.5}, {"field": "below_high", "op": ">=", "value": -0.05}],
+              "rank": {"field": "volume_times", "order": "high", "top": 10},
+              "sell": [{"field": "low_20", "op": ">=", "value": 1}], "hold_days": 90, "let_run": True,
+              "needs": ["boxes drawn from daily highs and lows: Buddy uses closes", "raising the stop as each new box forms"]}},
+    {"id": "u_copy_the_pros", "source": "SEC 13F filings of well-known investment firms (pros.py)",
+     "source_url": "https://www.sec.gov/edgar/search/", "licence": "public SEC filings",
+     "rule": {"name": "Copy the pros", "universe": "stocks",
+              "summary": "Buys what two or more of the tracked investment firms newly bought or added to in their latest "
+                         "quarterly 13F filing, while its price is above its 50-day average. Held about a quarter.",
+              "buy": [{"field": "pros_buying", "op": ">=", "value": 2}, {"field": "above_50", "op": ">", "value": 0}],
+              "rank": {"field": "pros_buying", "order": "high", "top": 10}, "sell": [], "hold_days": 90,
+              "needs": ["13F filings come up to 45 days after the quarter ends: the firms may have sold since",
+                        "what they sold short or hold outside US stocks (13F shows only US long positions)",
+                        "how big each position is in the firm's portfolio (Buddy counts firms, not dollars)"]}},
 ]
 NOT_RULES = [
     {"source": "Marmi, Pacati, Reno and Risso: A quantitative approach to Faber's tactical asset allocation",

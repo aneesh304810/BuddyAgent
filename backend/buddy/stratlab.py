@@ -120,6 +120,11 @@ def universe(memory: Memory | None = None) -> list[str]:
             extra = benchmarks.lab_symbols(memory)
         except Exception:
             log.info("lab: no chosen stock list", exc_info=True)
+    try:  # the stocks the tracked investment firms bought (pros.py), so "Copy the pros" can be priced and replayed
+        from . import pros  # noqa: PLC0415
+        extra = list(extra) + (pros.symbols(memory) if memory is not None else [])
+    except Exception:  # noqa: BLE001
+        log.info("lab: the pros' stocks are unavailable", exc_info=True)
     return sorted(set(US) | set(market_school.SECTORS) | set(extra))
 
 
@@ -133,6 +138,8 @@ def figures(bars: list[dict]) -> dict | None:
     line = [a - b for a, b in zip(ema_series(recent, 12), ema_series(recent, 26))]
     macd = line[-1] - ema_series(line, 9)[-1]
     price, a50, a200 = closes[-1], sma(closes, 50), sma(closes, 200)
+    a150, a200_before = sma(closes, 150), sma(closes[:-21], 200)  # the 200-day average a month ago
+    box = closes[-21:-1]  # the 20 closes before today: the "box" a breakout leaves
     swing = atr(bars)
     jumps = sorted((b / a - 1 for a, b in zip(closes[-22:], closes[-21:]) if a), reverse=True)[:5]
     volumes = [b.get("v") or 0 for b in bars]
@@ -160,6 +167,11 @@ def figures(bars: list[dict]) -> dict | None:
             "volume_trend": (round((sum(volumes[-63:]) / 63) / (sum(volumes[-252:]) / 252), 2)
                              if sum(volumes[-252:]) else None),
             "high_20": price >= max(closes[-20:]), "high_252": price >= max(closes[-252:]),
+            "high_55": price >= max(closes[-55:]), "low_20": price <= min(closes[-20:]),
+            "above_150": round(price / a150 - 1, 4), "avg150_above_200": a150 > a200, "avg50_above_150": a50 > a150,
+            "avg200_rising": a200 > a200_before,
+            "box_20": round((max(box) - min(box)) / max(box), 4) if max(box) else None,
+            "above_box": round(price / max(box) - 1, 4) if max(box) else None,
             "volume_times": round(volumes[-1] / usual, 2) if usual else None, "spike_days": spike,
             "atr_pct": round(swing / price, 4) if swing else None}
 
@@ -270,6 +282,23 @@ def _with_sector(figs: dict, sectors: dict) -> dict:
         if mine is not None and spy is not None:
             f["sector_63"] = round(mine - spy, 4)
             f["vs_sector_63"] = round(f["ret_63"] - mine, 4)
+    return figs
+
+
+def _with_rank(figs: dict) -> dict:
+    """rs_rank: each stock's strength over the year, the latest three months counting double (the way trading
+    books rank leaders), as a percentile 1-99 among the stocks Buddy watches that day. market_up: 1 when the S&P 500
+    fund is above its 200-day average."""
+    from . import market_school  # noqa: PLC0415
+    funds = set(market_school.SECTORS) | set(market_school.INDEXES) | set(market_school.COMMODITIES) | {"SPY"}
+    scored = sorted(((f["ret_63"] + f["ret_252"], s) for s, f in figs.items()
+                     if s not in funds and f.get("ret_63") is not None and f.get("ret_252") is not None))
+    n = len(scored)
+    for i, (_, s) in enumerate(scored):
+        figs[s]["rs_rank"] = max(1, min(99, round(100 * (i + 0.5) / n))) if n else None
+    spy = (figs.get("SPY") or {}).get("above_200")
+    for f in figs.values():
+        f["market_up"] = None if spy is None else spy > 0
     return figs
 
 
@@ -422,6 +451,33 @@ def model_rows(memory: Memory, limit: int = 6000) -> list[dict]:
              "y": int(t["ret"] - COST > 0), **({"regime": t["regime"]} if t["regime"] else {})} for t in reversed(got)]
 
 
+def _target(price: float, stop_pct: float, spec: dict) -> float:
+    """Twice as far above as the stop is below; a rule that lets winners run (let_run) has none it can reach."""
+    if (spec.get("custom") or {}).get("let_run"):
+        return round(price * 100, 4)
+    return round(price * (1 + 2 * stop_pct), 4)
+
+
+def _pros_line(memory: Memory):
+    try:
+        from . import pros  # noqa: PLC0415
+        return pros.timeline(memory)
+    except Exception:  # noqa: BLE001 - no 13F filings read yet
+        log.info("lab: the pros' filings are unavailable", exc_info=True)
+        return None
+
+
+def _with_pros(figs: dict, day: str, line) -> dict:
+    """pros_buying / pros_holding: how many of the tracked funds newly bought or added to (by a quarter or more) a
+    stock in their latest 13F filed by that day, and how many hold it. Known only from each filing's date."""
+    if line is None:
+        return figs
+    got = line(day)
+    for s, f in figs.items():
+        f["pros_buying"], f["pros_holding"] = got.get(s, (0, 0))
+    return figs
+
+
 def _stop_pct(f: dict) -> float:
     return max(STOP_MIN, min(2 * f["atr_pct"], STOP_MAX)) if f["atr_pct"] else STOP
 
@@ -445,6 +501,7 @@ def replay(memory: Memory, data=None, months: int = REPLAY_MONTHS, keys: list[st
     spy_close = {b["d"]: b["c"] for b in spy}
     index = market_index(bars)
     sectors = sector_map(bars, first=True)
+    pro_line = _pros_line(memory)
     held: dict[str, dict[str, dict]] = {k: {} for k in specs}
     done: list[tuple] = []
     for day in [b["d"] for b in spy][WINDOW:]:
@@ -459,6 +516,8 @@ def replay(memory: Memory, data=None, months: int = REPLAY_MONTHS, keys: list[st
             if f:
                 figs[s] = _with_market(f, index, s, day)
         _with_sector(figs, sectors)
+        _with_rank(figs)
+        _with_pros(figs, day, pro_line)
         for key, spec in specs.items():
             for s, t in list(held[key].items()):
                 b = bar.get(s)
@@ -489,7 +548,7 @@ def replay(memory: Memory, data=None, months: int = REPLAY_MONTHS, keys: list[st
                 pct = _stop_pct(f)
                 held[key][s] = {"opened": today, "regime": _regime(figs), "entry": f["price"],
                                 "stop": round(f["price"] * (1 - pct), 4),
-                                "target": round(f["price"] * (1 + 2 * pct), 4), "why": why,
+                                "target": _target(f["price"], pct, spec), "why": why,
                                 "features": {k: v for k, v in f.items() if k != "price"}, "spy": spy_close.get(day)}
                 opened += 1
     for key in specs:
@@ -499,6 +558,7 @@ def replay(memory: Memory, data=None, months: int = REPLAY_MONTHS, keys: list[st
                      "spy_entry, closed, exit, ret, spy_ret, why_closed, regime, status, backfilled) VALUES (?, ?, ?, ?, ?, ?, "
                      "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'closed', TRUE)", row)
     counts = {k: sum(1 for r in done if r[0] == k) for k in specs}
+    memory.set("modeltrain:fresh:lab", local_now().date().isoformat())  # the model learns the new history next week
     memory.set(REPLAY_KEY, json.dumps({"state": "done", "at": local_now().isoformat(timespec="minutes"), "months": months,
                                        "from": spy[WINDOW]["d"], "to": spy[-1]["d"], "trades": sum(counts.values())}))
     return {"trades": counts, "from": spy[WINDOW]["d"], "to": spy[-1]["d"]}
@@ -608,6 +668,8 @@ def run(memory: Memory, today: date | None = None, data=None, insiders: dict | N
         company = {}
     figs = {s: {**_with_market(f, index, s, bars[s][-1]["d"]), **company.get(s, {})} for s, f in figs.items()}
     _with_sector(figs, sector_map(bars))
+    _with_rank(figs)
+    _with_pros(figs, today.isoformat(), _pros_line(memory))
     specs = rules_in_use(memory)
     from . import stratrules  # noqa: PLC0415
     for table in TABLES:
@@ -678,7 +740,7 @@ def run(memory: Memory, today: date | None = None, data=None, insiders: dict | N
         why = c["why"] + (f"; the trained model gives it a {c['p']:.0%} chance of making money" if c["p"] is not None
                           else "")
         row = (key, symbol, today.isoformat(), f["price"], round(f["price"] * (1 - stop_pct), 4),
-               round(f["price"] * (1 + 2 * stop_pct), 4), specs[key]["hold"], why, json.dumps(c["kept"]), spy, regime)
+               _target(f["price"], stop_pct, specs[key]), specs[key]["hold"], why, json.dumps(c["kept"]), spy, regime)
         if funded[key] < A_DAY and slots > 0:
             _run(memory, "INSERT INTO lab_trades (strategy, symbol, opened, entry, stop, target, hold_days, why, "
                          "features, spy_entry, regime, shares) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

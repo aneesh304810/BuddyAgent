@@ -88,9 +88,11 @@ def readiness(memory: Memory, domain: str) -> dict:
     yes = sum(r["y"] for r in data)
     last = latest(memory, domain)
     enough = len(data) >= MIN_ROWS and min(yes, len(data) - yes) >= MIN_EACH
+    fresh = memory.get(f"modeltrain:fresh:{domain}") or ""  # its history was rebuilt (new figures) on this day
     return {"rows": len(data), "needed": MIN_ROWS, "of_each_outcome": [yes, len(data) - yes], "needed_of_each": MIN_EACH,
             "enough": enough, "last_trained_on_rows": last["n_rows"] if last else 0,
-            "train_now": enough and (not last or len(data) - last["n_rows"] >= RETRAIN_NEW)}
+            "train_now": enough and (not last or len(data) - last["n_rows"] >= RETRAIN_NEW
+                                     or fresh > last["trained_on"])}
 
 
 async def train(memory: Memory, domain: str, call=None) -> dict:

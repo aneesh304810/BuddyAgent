@@ -351,6 +351,42 @@ So the lab's rules and model can be judged in a couple of months instead of half
   the days since its last day on three times its usual volume (often earnings). Live picks also carry the week's
   news tone when the news keys are set.
 
+## Classic playbooks and copying the pros (`strategy_seeds.py`, `pros.py`)
+
+**Classic playbooks.** Four well-known trading methods, written as lab rules in Buddy's own words from their public
+descriptions, long only, using only what daily prices show (so each can be replayed over five years). Each lists
+what it leaves out. They load as proposed: nothing trades until you approve one in the Trading tab.
+
+| Rule | Buys | Sells |
+|---|---|---|
+| Turtle breakout (the Turtles' system 2) | a new 55-day high | a close at a 20-day low, or the stop; no profit target |
+| Minervini trend template | above the 50, 150 and 200-day averages in that order, the 200-day rising, 30%+ above the year's low, within 25% of its high, stronger than 70% of stocks | a close below the 50-day average, or the stop; no target |
+| CAN SLIM, the price parts (N, S, L, M) | a breakout above its last 20 days, within 15% of its high, on 1.4 times the usual volume, stronger than 80% of stocks, in a rising market | the stop or the target (about 7-8% and 20-25%, as O'Neil advised) |
+| Darvas box | 20 days resting within 10%, then a close above the box on 1.5 times the volume, near the year's high | a close at a 20-day low, or the stop; no target |
+
+New figures they read, all from daily prices: a 55-day high, a 20-day low, the 150-day average, whether the 200-day
+average is higher than a month ago, the 20-day box and a close above it, **strength rank** (the year's return with
+the latest three months counting double, as a percentile among the stocks Buddy watches) and whether the market is
+rising (the S&P 500 fund above its 200-day average).
+
+**Copy the pros.** Buddy reads the quarterly 13F filings of nine well-known firms at SEC EDGAR (Berkshire Hathaway,
+Pershing Square, Scion, Duquesne Family Office, Baupost, Greenlight, Third Point, Tiger Global, Himalaya), five years
+of them, once a week (Money → Invest → Copy the pros, or "what did the pros buy?"). Each firm shows its newest
+positions, the ones it added to by a quarter or more, what it sold, its biggest holdings, and the name SEC has for its
+number (so a wrong number is easy to see); you can follow another firm by its SEC number or stop following one.
+Issuers are matched to tickers through SEC's own list of companies; options and names that don't match are left out
+and counted. Every filing counts only from the day it was filed. The "Copy the pros" rule buys what two or more of the
+firms newly bought or added to in their latest filings (counted for 135 days), while the price is above its 50-day
+average, held about a quarter; the stocks they bought are added to the lab's list so it can be priced and replayed.
+13F filings come up to 45 days after the quarter, show only US stocks held long, and the firms may have sold since.
+Members of Congress's disclosed trades are not used: the law on those reports limits commercial use.
+
+**The model and its data.** The readiness card's **Download the lab model and its data** gives a zip: model.json
+(the latest training run: status, the tests it passed or failed, its weights), rows.csv (every closed lab trade and
+tracked pick, live and replayed: the figures it opened on, the rule, the market, and whether it made money after
+costs) and a README. Public market figures and pretend trades only. When the replay runs again (for example after new
+figures are added), the model is retrained on the new history at the next weekly training, even without 50 new trades.
+
 ## Ready for real money? (`readiness.py`)
 
 A card on the Trading tab (Money → Invest), under Buddy's paper trading, and in chat ("are we ready for real

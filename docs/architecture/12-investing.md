@@ -27,6 +27,7 @@ flowchart LR
         stratlab_py["stratlab.py<br/>well-known trading rules, each paper-traded every weekday, to see…"]
         readiness_py["readiness.py<br/>Ready for real money? Buddy's paper trading checked by code, rule by…"]
         portfolio_py["portfolio.py<br/>the owner's $100,000 of pretend money (the Signals book) as a…"]
+        pros_py["pros.py<br/>what well-known investment firms hold and newly bought, from their…"]
         stratrules_py["stratrules.py<br/>a document that describes a trading strategy becomes a rule the…"]
         strategy_seeds_py["strategy_seeds.py<br/>Strategies read from research papers the owner supplied, shipped as…"]
         researchdesk_py["researchdesk.py<br/>finds strategy research Buddy is allowed to fetch, queues it, and…"]
@@ -87,6 +88,7 @@ flowchart LR
     stratlab_py --> fundamentals_py
     stratlab_py --> markets_py
     stratlab_py --> newssent_py
+    stratlab_py --> pros_py
     stratlab_py --> strategy_seeds_py
     stratlab_py --> stratrules_py
     readiness_py --> simbook_py
@@ -128,6 +130,7 @@ flowchart LR
     simbook_py --> db
     dayplan_py --> db
     stratlab_py --> db
+    pros_py --> db
     stratrules_py --> db
     researchdesk_py --> db
     benchmarks_py --> db
@@ -387,7 +390,7 @@ unproven until 30 of its trades have closed.
 ```
 
 - Tables: `lab_shadow`, `lab_trades`
-- Uses: benchmarks.py, finnhub.py, fundamentals.py, market_school.py, markets.py, memory.py, modeltrain.py, newssent.py, pricebook.py, pricestore.py, strategy_seeds.py, stratrules.py, tools.py, watchpicks.py
+- Uses: benchmarks.py, finnhub.py, fundamentals.py, market_school.py, markets.py, memory.py, modeltrain.py, newssent.py, pricebook.py, pricestore.py, pros.py, strategy_seeds.py, stratrules.py, tools.py, watchpicks.py
 
 ### readiness.py
 
@@ -441,6 +444,34 @@ money only: Buddy never places a real order. No AI model is used.
 ```
 
 - Uses: markets.py, memory.py, pricebook.py, pricestore.py, simbook.py, stratlab.py, tools.py
+
+### pros.py
+
+```text
+Copy the pros: what well-known investment firms hold and newly bought, from their quarterly 13F filings at the SEC.
+
+A firm managing more than $100 million in US stocks files a 13F within 45 days of each quarter's end, listing its
+US stock positions (not short positions, not most foreign holdings). Buddy reads the filings of the firms below
+through SEC EDGAR, the SEC's official site (the firm's SEC number is all that is sent, with the contact email SEC
+asks every app for), and keeps:
+
+  holdings   each filing's positions, named by ticker (the issuer's name matched to SEC's own list of companies
+             and tickers; options and names that do not match are left out, and counted)
+  moves      against the firm's filing before: a new position, or one added to by a quarter or more
+  dates      every filing is known only from the day it was filed, never from the quarter it covers, so the
+             strategy lab's five-year replay uses nothing before it was public
+
+What the lab reads (stratlab.py): pros_buying, how many tracked firms newly bought or added to a stock in their
+latest filing (counted for 135 days after it was filed, until the next is due), and pros_holding, how many hold it.
+The "Copy the pros" rule buys what two or more of them bought. Five years of filings are read so the replay can test
+it. A firm's own name as SEC has it is shown beside each one, so a wrong SEC number is easy to see.
+
+No AI model is involved, and nothing is bought: these are paper picks like every other rule's.
+```
+
+- Tables: `pro_filings`, `pro_holdings`
+- Outside services: SEC EDGAR (company filings)
+- Uses: gateway.py, market_school.py, memory.py, tools.py
 
 ### stratrules.py
 

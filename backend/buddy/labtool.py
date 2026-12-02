@@ -105,9 +105,9 @@ TOOL = {
     "owner's yes (the tool asks). pause (what): stops it opening new trades. remove (what): deletes it and its trades "
     "(the tool asks). make (paper = a research-library paper's key, or words from its title): Claude reads it into a "
     "rule and it's tested on past prices; the result comes in the app. Say records as they are: a test on past prices "
-    "flatters (today's list of companies), live paper trades are the real test. ready: \"are we ready for real money / real trading?\": each rule and the owner's $100,000 Signals book against the tests (finished trades, after costs, against the S&P 500, rising and falling markets, time, the replay) and the models, with one verdict; say the verdict and what is missing. Buddy never places a real order.",
+    "flatters (today's list of companies), live paper trades are the real test. ready: \"are we ready for real money / real trading?\": each rule and the owner's $100,000 Signals book against the tests (finished trades, after costs, against the S&P 500, rising and falling markets, time, the replay) and the models, with one verdict; say the verdict and what is missing. Buddy never places a real order. pros: 'what did Buffett buy?', 'copy the pros': the tracked investment firms' latest 13F filings (new, added, sold, biggest positions) and what several bought; filings come up to 45 days after the quarter.",
     "input_schema": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["waiting", "list", "approve", "pause", "remove", "make", "ready"]},
+        "action": {"type": "string", "enum": ["waiting", "list", "approve", "pause", "remove", "make", "ready", "pros"]},
         "what": {"type": "string"}, "paper": {"type": "string"}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -116,6 +116,12 @@ TOOL = {
 async def run_tool(memory: Memory, args: dict, thrift=None, deliver=None) -> str:
     from . import stratrules  # noqa: PLC0415
     action = args.get("action")
+    if action == "pros":
+        from . import pros  # noqa: PLC0415
+        got = await asyncio.to_thread(pros.view, memory)
+        return json.dumps({"firms": [{k: f.get(k) for k in ("firm", "investor", "filed", "period", "new", "added", "sold",
+                                                            "top", "check", "error")} for f in got["firms"]],
+                           "bought_by_several": got["together"][:15], "note": got["note"]}, ensure_ascii=False)
     if action == "ready":
         from . import readiness  # noqa: PLC0415
         got = await asyncio.to_thread(readiness.check, memory)

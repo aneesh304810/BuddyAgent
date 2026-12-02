@@ -73,7 +73,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | Tool | What it is for | Actions | Module |
 |---|---|---|---|
 | `intelligence` | The Buddy Intelligence Platform: public evidence about emerging technologies and industries (research papers, registered clinical studies, company filings, US f | overview, technology, organisation, search, switch, scan, relationships, themes, patterns, predictions | bip.py |
-| `strategy_lab` | Buddy's strategy lab (paper trading only: pretend money, no real order ever) | waiting, list, approve, pause, remove, make, ready | labtool.py |
+| `strategy_lab` | Buddy's strategy lab (paper trading only: pretend money, no real order ever) | waiting, list, approve, pause, remove, make, ready, pros | labtool.py |
 
 ## Technical design, module by module
 
@@ -336,7 +336,7 @@ The strategy lab in conversation: "which strategies are waiting for me?", "appro
 Strategy records are public market figures; nothing here is personal. Code only, except the reading in make.
 ```
 
-- Uses: memory.py, readiness.py, researchdesk.py, researchlib.py, stratauto.py, stratrepo.py, stratrules.py, tools.py
+- Uses: memory.py, pros.py, readiness.py, researchdesk.py, researchlib.py, stratauto.py, stratrepo.py, stratrules.py, tools.py
 
 ## How it connects
 

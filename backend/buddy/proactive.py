@@ -806,6 +806,10 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                         from . import stratlab as lab_  # noqa: PLC0415
                         got = await asyncio.to_thread(fundamentals.refresh, memory, lab_.universe(memory))
                         log.info("company figures: asked %d, kept %d, failed %d", got["asked"], got["kept"], got["failed"])
+                    from . import pros  # noqa: PLC0415  the tracked firms' 13F filings, once a week
+                    if pros.due(memory):
+                        got = await asyncio.to_thread(pros.refresh, memory)
+                        log.info("pros: %d new 13F filings", got["new_filings"])
                     if benchmarks.factors_due(memory):
                         memory.set(benchmarks.MONTH_KEY, local_now().date().isoformat()[:7])
                         log.info("factor returns: %d month-values held", await benchmarks.refresh_factors(memory))

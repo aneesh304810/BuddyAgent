@@ -2901,6 +2901,75 @@ async def api_portfolio(view: str = "") -> dict:
     return {"portfolio": await asyncio.to_thread(portfolio.view, memory)}
 
 
+@app.get("/api/invest/pros", dependencies=[Depends(require_admin)])
+async def api_invest_pros() -> dict:
+    """Copy the pros (pros.py): the tracked firms' latest 13F filings and what several of them bought."""
+    from . import pros  # noqa: PLC0415
+    return {"pros": await asyncio.to_thread(pros.view, memory)}
+
+
+@app.post("/api/invest/pros", dependencies=[Depends(require_admin)])
+async def api_invest_pros_do(body: dict) -> dict:
+    """refresh: read new filings now (in the background) · add (cik, name?) · remove (cik)."""
+    from . import pros  # noqa: PLC0415
+    action = body.get("action")
+    try:
+        if action == "refresh":
+            async def run_refresh() -> None:
+                try:
+                    got = await asyncio.to_thread(pros.refresh, memory)
+                    log.info("pros: %d new filings", got["new_filings"])
+                except Exception:
+                    log.exception("reading the pros' filings failed")
+            asyncio.create_task(run_refresh())
+            text = "Reading the firms' 13F filings at the SEC: the first time takes a few minutes. Refresh to see them."
+        elif action == "add":
+            text = pros.add_fund(memory, str(body.get("cik") or ""), str(body.get("name") or ""))
+        elif action == "remove":
+            text = pros.remove_fund(memory, str(body.get("cik") or ""))
+        else:
+            raise HTTPException(status_code=400, detail="Unknown action.")
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"text": text, "pros": await asyncio.to_thread(pros.view, memory)}
+
+
+@app.get("/api/invest/model-export", dependencies=[Depends(require_admin)])
+async def api_invest_model_export():
+    """The strategy lab's model and the rows it learns from, as a zip: model.json (its weights, tests and result),
+    rows.csv (each closed lab trade or tracked pick: when, its figures, whether it made money after costs, the
+    market then) and README.txt. Public market figures and pretend trades only: nothing about the owner."""
+    import csv  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    import zipfile  # noqa: PLC0415
+    from . import modeltrain, stratlab  # noqa: PLC0415
+
+    def build() -> bytes:
+        rows = stratlab.model_rows(memory)
+        names = sorted({k for r in rows for k in r["x"]})
+        table = io.StringIO()
+        w = csv.writer(table)
+        w.writerow(["when", "opened", "made_money", "regime", *names])
+        for r in rows:
+            w.writerow([r["when"], r.get("opened", ""), r["y"], r.get("regime", ""), *[r["x"].get(n, "") for n in names]])
+        last = modeltrain.latest(memory, "lab")
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("model.json", json.dumps(last or {"status": "not trained yet"}, indent=1, default=str))
+            z.writestr("rows.csv", table.getvalue())
+            z.writestr("README.txt", "Buddy's strategy-lab model and its training rows.\n"
+                       "rows.csv: one row per closed lab trade or tracked pick (live and replayed over past prices): "
+                       "the figures it was opened on, the rule (rule_* = 1), the market then, and made_money "
+                       "(1 if it made money after the 0.2% costs).\n"
+                       "model.json: the latest training run: its status, the tests it passed or failed, and the "
+                       "model's weights.\nPublic market figures and pretend trades only.\n")
+        return out.getvalue()
+    from fastapi.responses import Response  # noqa: PLC0415
+    data = await asyncio.to_thread(build)
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="buddy-lab-model.zip"'})
+
+
 @app.get("/api/invest/readiness", dependencies=[Depends(require_admin)])
 async def api_invest_readiness() -> dict:
     """Ready for real money? Each paper-trading rule against the tests, worked out by code (readiness.py)."""
