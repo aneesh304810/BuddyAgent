@@ -190,6 +190,24 @@ def _last_closes(memory: Memory, symbols: list[str], today: date) -> dict[str, f
     return {r["symbol"]: r["c"] for r in rows}  # the latest day wins
 
 
+PLAIN = (  # a model's failed test, in plain words (the test names are sandbox_jobs/train_model.py's)
+    ("unseen calls", "too few trades it never saw to test it on"),
+    ("its odds beat always saying the average", "its odds were no better than always guessing the usual win rate"),
+    ("or more calls it liked", "it liked too few trades to judge"),
+    ("were right 5 points more often", "the trades it liked did not win clearly more often (5 points) than trades "
+                                       "overall"),
+    ("its odds mean what they say", "its odds did not match what happened (off by more than 10 points)"),
+    ("more accurate than the simple rule", "it was not better than the simple rule 'what is rising keeps rising'"),
+    ("tested in rising and falling markets", "too few trades in rising or in falling markets to test it in both"),
+    ("held up in both", "the trades it liked did not hold up in both rising and falling markets"),
+    ("later periods", "it did not hold up in enough later periods"),
+)
+
+
+def _plain(test: str) -> str:
+    return next((words for key, words in PLAIN if key in test), test)
+
+
 def _models(memory: Memory) -> list[dict]:
     try:
         from . import modeltrain  # noqa: PLC0415
@@ -209,9 +227,11 @@ def _models(memory: Memory) -> list[dict]:
                 + ("." if holding else ", so it is about to be retired."))
             ok = holding
         elif last:
-            failed = [k for k, v in (last.get("checks") or {}).items() if not v]
-            says = f"Trained on {last.get('on')}, not used: it failed " + (", ".join(failed) if failed else
-                                                                         str(last.get("status") or "its tests")) + "."
+            failed = [_plain(k) for k, v in (last.get("checks") or {}).items() if not v]
+            says = (f"Trained on {last.get('on')} and tested on trades it never saw; not used, so it has no say in any "
+                    "trade. " + (f"It failed {len(failed)} test{'s' if len(failed) != 1 else ''}: " +
+                                 "; ".join(failed) + "." if failed else f"Result: {last.get('status') or 'not passed'}.")
+                    + f" It is trained again once {modeltrain.RETRAIN_NEW} more trades have been judged.")
             ok = False
         else:
             says = (f"Not trained yet: {d.get('rows', 0)} of {d.get('needed', 200)} judged trades, with "

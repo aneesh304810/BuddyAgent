@@ -104,3 +104,18 @@ def test_the_100000_and_what_the_lab_holds(memory):
     assert "a $100,000 account could not hold them all" in notes
     assert "2 closed avoid calls hold no money: 1 were right" in notes
     assert got["signals"]["finished"]["closed"] == 1 and got["signals"]["missing"][0] == "30 or more finished trades"
+
+
+def test_a_failed_model_is_said_in_plain_words(memory, monkeypatch):
+    from buddy import modeltrain
+    monkeypatch.setattr(modeltrain, "status", lambda m: {"domains": {"strategy lab trades": {
+        "model_in_use": False, "last_run": {"on": "2026-11-16", "status": "rejected", "checks": {
+            "40 or more unseen calls": True, "its odds beat always saying the average": False,
+            "the calls it liked were right 5 points more often": False, "the calls it liked held up in both": False}}},
+        "investing signals": {"model_in_use": False, "rows": 6, "needed": 200, "needed_of_each": 30}}})
+    lab, signals = readiness.check(memory, TODAY)["models"]
+    assert lab["says"].startswith("Trained on 2026-11-16 and tested on trades it never saw; not used")
+    assert "It failed 3 tests: its odds were no better than always guessing the usual win rate; the trades it " \
+           "liked did not win clearly more often" in lab["says"]
+    assert "did not hold up in both rising and falling markets." in lab["says"] and "50 more trades" in lab["says"]
+    assert signals["says"] == "Not trained yet: 6 of 200 judged trades, with 30 of each outcome."
