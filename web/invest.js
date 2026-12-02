@@ -284,14 +284,21 @@ function readyCard() {
   const r = readyData, s = r.signals, pot = s.pot || {};
   const usd = (v) => "$" + Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
   const tick = (t) => `<li><span class="${t.ok ? "gain" : "loss"}">${t.ok ? "✓" : "✗"}</span> ${esc(t.test)} <small class="muted">${esc(t.shows)}</small></li>`;
-  const block = (x) => `<details${x.ready ? " open" : ""}><summary><b>${esc(x.name)}</b> <span class="pill">${esc(x.passed)} of ${esc(x.of)} tests</span>
-      <small class="muted">${esc(x.finished.closed)} finished · ${x.finished.closed ? pct(x.finished.average_vs_market) + " a trade vs the S&amp;P 500" : "none finished yet"}${x.waiting && x.waiting.closed ? ` · ${esc(x.waiting.closed)} closed early, waiting` : ""}</small></summary>
-      <ul class="why" style="list-style:none;padding-left:4px">${x.tests.map(tick).join("")}</ul></details>`;
+  const block = (x) => `<details${x.ready || (x.fast && x.fast.ready) ? " open" : ""}><summary><b>${esc(x.name)}</b> <span class="pill">${esc(x.passed)} of ${esc(x.of)} tests</span>${x.fast ? ` <span class="pill${x.fast.ready ? " hot" : ""}">fast track ${esc(x.fast.passed)} of ${esc(x.fast.of)}</span>` : ""}
+      <small class="muted">${esc(x.finished.closed)} finished${x.shadow_finished ? ` (${esc(x.shadow_finished)} tracked without money)` : ""} · ${x.finished.closed ? pct(x.finished.average_vs_market) + " a trade vs the S&amp;P 500" : "none finished yet"}${x.waiting && x.waiting.closed ? ` · ${esc(x.waiting.closed)} closed early, waiting` : ""}</small></summary>
+      <ul class="why" style="list-style:none;padding-left:4px">${x.tests.map(tick).join("")}</ul>
+      ${x.fast ? `<p class="note" style="margin:4px 0 0">Fast track</p><ul class="why" style="list-style:none;padding-left:4px">${x.fast.tests.map(tick).join("")}</ul>` : ""}</details>`;
+  const fo = r.focus || {};
+  const trading = (r.rules || []).filter((x) => x.trading), paused = (r.rules || []).filter((x) => !x.trading);
+  const focusLine = (fo.keys || []).length
+    ? `<p class="note">Focus this month (chosen ${esc(fo.chosen || "")} by the five-year replay): ${trading.filter((x) => !x.variant_of).map((x) => esc(x.name)).join(", ")}, each with a 10-day version where it holds longer.${(fo.filled || []).length ? ` ${(r.rules || []).filter((x) => (fo.filled || []).includes(x.key)).map((x) => esc(x.name)).join(", ")} only ${(fo.filled || []).length === 1 ? "fills a place" : "fill places"}: ${(fo.filled || []).length === 1 ? "its" : "their"} replay did not beat the market.` : ""} The other rules are paused; their records are kept.</p>`
+    : `<p class="note">No focus yet${fo.note ? ": " + esc(fo.note) : ""}. Every rule trades until the five-year replay can rank them.</p>`;
   const potLine = `<p>You started with <b>${usd(pot.started_with)}</b>. It is worth <b>${usd(pot.now)}</b> now (${pct(pot.change)})${pot.sp500_would_be ? `; the same money in the S&amp;P 500 fund since ${esc(pot.since)} would be ${usd(pot.sp500_would_be)} (${money(pot.vs_sp500)} against it)` : ""}.${pot.unpriced ? ` ${esc(pot.unpriced)} open trades have no price yet.` : ""}</p>`;
   const models = (r.models || []).map((m) => `<li><span class="${m.ok ? "gain" : "loss"}">${m.ok ? "✓" : "✗"}</span> <b>${esc(m.name)}</b>: ${esc(m.says)}</li>`).join("");
   return card("Ready for real money?", `<p><b>${esc(r.verdict)}</b></p>${potLine}
     <h3 class="group">Your ${usd(pot.started_with)}: the Signals book</h3>${block(s)}
-    <h3 class="group">The strategy lab's rules</h3>${(r.rules || []).map(block).join("")}
+    <h3 class="group">The strategy lab's rules</h3>${focusLine}${trading.map(block).join("")}
+    ${paused.length ? `<details><summary class="muted">Paused, not in the focus (${paused.length})</summary>${paused.map(block).join("")}</details>` : ""}
     ${models ? `<h3 class="group">The trained models</h3><ul class="why" style="list-style:none;padding-left:4px">${models}</ul>` : ""}
     ${(r.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}`, r.how);
 }

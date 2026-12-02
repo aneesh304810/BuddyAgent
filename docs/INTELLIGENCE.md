@@ -330,6 +330,27 @@ weekday's close (only ticker symbols are sent); the Home card reads only what is
 price service. Pretend money only: nothing real is bought or sold, Buddy never places a real order, and no AI model
 is used.
 
+## Learning faster: focus, 10-day versions, shadow picks, the budget (`stratlab.py`)
+
+So the lab's rules and model can be judged in a couple of months instead of half a year:
+
+- **Focus.** Up to five rules trade: those whose five-year replay beat the market after costs, the ones that did so
+  in both the earlier years and the latest stretch first. If fewer than four did, the next best fill in (and the
+  card says so). The rest are paused, their records kept. Chosen again at the start of each month, so one lucky
+  month cannot keep a rule in; with no replay yet, every rule trades.
+- **10-day versions.** Each focused rule that holds a trade longer also runs as a 10-day version (its replay runs
+  in the background the first time), so finished results come about three times sooner.
+- **Shadow picks.** Every other pick of a trading rule (up to ten a rule a day) is tracked without money: opened and
+  closed by the same stop, target and time. They count in the rule's record and teach the model, and are never
+  counted as money (kept apart in `lab_shadow`).
+- **The budget.** The lab's money in open trades stays within $100,000, at most three funded picks a rule a day;
+  picks over the budget become shadow picks. When a trained model is in use, the picks with its best odds are funded
+  first.
+- **More figures for the model**, worked out from prices so the five-year replay has them too: how the sector fund
+  the stock moves with most has done against the S&P 500 over three months, and the stock against that fund; and
+  the days since its last day on three times its usual volume (often earnings). Live picks also carry the week's
+  news tone when the news keys are set.
+
 ## Ready for real money? (`readiness.py`)
 
 A card on the Trading tab (Money → Invest), under Buddy's paper trading, and in chat ("are we ready for real
@@ -359,7 +380,14 @@ the lab by its result a trade. The Signals book's avoid calls hold no money and 
 **The models** are shown on their own: in use (passed every test on trades they never saw, and still holding up),
 trained but not used (the tests they failed), or not trained yet (how many judged trades they have of 200).
 
-One verdict on top: "Not ready for real money", with the closest rule and what it still needs, or "On paper, …
+**The fast track** (lab rules) is weaker evidence than all six tests and is shown as its own verdict: the
+five-year replay beat the market after costs in both the earlier years and the latest stretch, and in both rising
+and falling markets (10 or more replayed trades each); and the live picks agree: 30 or more finished over six
+weeks or more, beating the S&P 500 after costs, no more than 2 points a trade behind the replay. Live picks are the
+rule's funded trades and its shadow picks (below).
+
+One verdict on top: "Not ready for real money", with the closest rule and what it still needs and the one nearest
+the fast track; "On the fast track: …", which says to start small if trying it with real money; or "On paper, …
 meets every test", with what paper leaves out (slippage, taxes, the pull to break the rules). No AI model is used,
 and Buddy never places a real order: any real trade is the owner's decision, through their own broker.
 

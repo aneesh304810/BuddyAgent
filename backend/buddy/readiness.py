@@ -16,12 +16,19 @@ Each strategy-lab rule, and the Signals book (the owner's $100,000 pretend pot),
   time       finished trades spread over three months or more
   replay     (lab rules) its five-year replay beat the market in both the earlier years and the latest stretch, and
              the live record is no more than 2 points a trade behind the replay's
+
+The fast track (lab rules), weaker evidence than all six, shown as its own verdict: the five-year replay beat the
+market in both stretches and in both rising and falling markets (10 or more replayed trades each), and the live
+picks agree: 30 or more finished over six weeks or more, beating the S&P 500 after costs, no more than 2 points a
+trade behind the replay. Live picks are the rule's funded trades and its shadow picks (the same stop, target and
+time, tracked without money).
 The trained model (modeltrain.py) is shown on its own: it only adds odds to a rule's picks, and is used only after
 passing its own tests. Everything here is public market figures and pretend money; no AI model is used.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date, timedelta
 
@@ -30,7 +37,7 @@ from .tools import local_now
 
 log = logging.getLogger(__name__)
 
-FINISHED, EACH_MARKET, SPAN_DAYS, REPLAY_GAP = 30, 10, 91, 0.02
+FINISHED, EACH_MARKET, SPAN_DAYS, REPLAY_GAP, FAST_DAYS = 30, 10, 91, 0.02, 42
 
 
 def _run(memory: Memory, sql: str, params: tuple = ()) -> list[dict]:
@@ -104,14 +111,23 @@ def _lab(memory: Memory, today: date) -> tuple[list[dict], dict]:
     rows = _run(memory, "SELECT strategy, opened, closed, ret, spy_ret, why_closed, regime, hold_days, status, shares, "
                         "entry, COALESCE(backfilled, FALSE) AS backfilled FROM lab_trades WHERE status IN "
                         "('open', 'closed')")
+    shadow = _run(memory, "SELECT strategy, opened, closed, ret, spy_ret, why_closed, regime, hold_days, status "
+                          "FROM lab_shadow WHERE status IN ('open', 'closed')")
+    specs = stratlab.rules_in_use(memory)
+    trading = stratlab.trading(memory, specs)
     out = []
-    for key, spec in stratlab.rules_in_use(memory).items():
+    for key, spec in specs.items():
         mine = [r for r in rows if r["strategy"] == key]
         live = [r for r in mine if not r["backfilled"]]
-        closed = [r for r in live if r["status"] == "closed" and r["ret"] is not None]
-        ran = [(today - _day(r["opened"])).days >= (r["hold_days"] or spec["hold"]) for r in closed]
-        finished = [r for r, done in zip(closed, ran) if done]
-        early = [r for r, done in zip(closed, ran) if not done]
+        tracked = [r for r in shadow if r["strategy"] == key]
+
+        def split(group):
+            closed = [r for r in group if r["status"] == "closed" and r["ret"] is not None]
+            ran = [(today - _day(r["opened"])).days >= (r["hold_days"] or spec["hold"]) for r in closed]
+            return [r for r, d in zip(closed, ran) if d], [r for r, d in zip(closed, ran) if not d]
+        funded_done, early = split(live)
+        shadow_done, shadow_early = split(tracked)
+        finished = funded_done + shadow_done
         rec = stratlab._record(finished)
         up = stratlab._record([r for r in finished if r["regime"] == "up"])
         down = stratlab._record([r for r in finished if r["regime"] == "down"])
@@ -122,16 +138,41 @@ def _lab(memory: Memory, today: date) -> tuple[list[dict], dict]:
         verdict = past.get("verdict") or "not replayed yet"
         close_enough = rec["average_vs_market"] is not None and past_rec["average_vs_market"] is not None and \
             rec["average_vs_market"] >= past_rec["average_vs_market"] - REPLAY_GAP
+        replay_ok = verdict.startswith("beat the market in both")
         tests = _tests(rec, up, down, span) + [{
             "test": "Live trades match the five-year replay",
-            "ok": verdict.startswith("beat the market in both") and close_enough,
+            "ok": replay_ok and close_enough,
             "shows": f"replay: {verdict} ({past_rec['closed']} trades, {_pct(past_rec['average_vs_market'])} a trade "
                      f"vs the S&P 500); live: {_pct(rec['average_vs_market'])}" if history else verdict}]
+        p_up, p_down = past.get("rising_market") or {}, past.get("falling_market") or {}
+        vs = rec["average_vs_market"]
+        fast = [
+            {"test": "Five-year replay beat the market, earlier and lately", "ok": replay_ok,
+             "shows": f"{verdict} ({past_rec['closed']} trades)" if history else verdict},
+            {"test": "Replay held up in rising and falling markets",
+             "ok": (p_up.get("closed") or 0) >= EACH_MARKET and (p_down.get("closed") or 0) >= EACH_MARKET and
+             (p_up.get("average_vs_market") or 0) > 0 and (p_down.get("average_vs_market") or 0) > 0,
+             "shows": f"rising: {p_up.get('closed') or 0} trades, {_pct(p_up.get('average_vs_market'))}; falling: "
+                      f"{p_down.get('closed') or 0} trades, {_pct(p_down.get('average_vs_market'))}"},
+            {"test": f"{FINISHED} or more finished live picks", "ok": rec["closed"] >= FINISHED,
+             "shows": f"{rec['closed']} of {FINISHED} ({len(funded_done)} with money, {len(shadow_done)} tracked)"},
+            {"test": "Over six weeks or more", "ok": span >= FAST_DAYS, "shows": f"{span} days of finished picks"},
+            {"test": "Live picks beat the S&P 500 after costs", "ok": vs is not None and vs > 0,
+             "shows": f"{_pct(vs)} a pick" if vs is not None else "none finished yet"},
+            {"test": "Live picks not worse than the replay", "ok": close_enough,
+             "shows": f"live {_pct(vs)} against the replay's {_pct(past_rec['average_vs_market'])} a trade"},
+        ]
         out.append({"key": key, "name": spec["name"], "yours": bool(spec["custom"]), "hold_days": spec["hold"],
                     "finished": rec, "open": sum(1 for r in live if r["status"] == "open"),
-                    "waiting": {"closed": len(early), **_how_closed(early, "why_closed")},
+                    "funded_finished": len(funded_done), "shadow_finished": len(shadow_done),
+                    "shadow_open": sum(1 for r in tracked if r["status"] == "open"),
+                    "trading": key in trading, "variant_of": spec.get("variant_of") or "",
+                    "waiting": {"closed": len(early) + len(shadow_early), **_how_closed(early + shadow_early,
+                                                                                        "why_closed")},
                     "tests": tests, "passed": sum(t["ok"] for t in tests), "of": len(tests),
-                    "ready": all(t["ok"] for t in tests), "missing": [t["test"] for t in tests if not t["ok"]]})
+                    "ready": all(t["ok"] for t in tests), "missing": [t["test"] for t in tests if not t["ok"]],
+                    "fast": {"tests": fast, "passed": sum(t["ok"] for t in fast), "of": len(fast),
+                             "ready": all(t["ok"] for t in fast), "missing": [t["test"] for t in fast if not t["ok"]]}})
     live_open = [r for r in rows if not r["backfilled"] and r["status"] == "open"]
     money = {"open": len(live_open), "in_open_trades": round(sum((r["shares"] or 0) * (r["entry"] or 0)
                                                                  for r in live_open), 2),
@@ -249,12 +290,17 @@ def check(memory: Memory, today: date | None = None) -> dict:
     signals = _signals(memory, today, spy, _regimes(spy))
     models = _models(memory)
     ready = [r["name"] for r in rules if r["ready"]] + (["the Signals book"] if signals["ready"] else [])
+    fast = [r["name"] for r in rules if r["fast"]["ready"] and not r["ready"]]
     every = rules + [signals]
     closest = max(every, key=lambda r: (r["passed"], r["finished"]["closed"])) if every else None
     if ready:
         verdict = (f"On paper, {', '.join(ready)} {'meets' if len(ready) == 1 else 'meet'} every test. Paper trades "
                    "leave out slippage, taxes and the pull to break the rules, so a paper record is not a promise. "
                    "Buddy never places a real order: any real trade is your decision, through your own broker.")
+    elif fast:
+        verdict = (f"On the fast track: {', '.join(fast)} passed (a five-year replay that beat the market, and six "
+                   "weeks or more of live picks that agree with it). That is weaker evidence than all six tests: if "
+                   "you try it with real money, start small. Buddy never places a real order.")
     else:
         verdict = "Not ready for real money: no rule has passed every test yet."
         if not any(r["finished"]["closed"] for r in every):
@@ -262,11 +308,15 @@ def check(memory: Memory, today: date | None = None) -> dict:
         elif closest:
             verdict += (f" Closest: {closest['name']}, {closest['passed']} of {closest['of']} tests "
                         f"(still needs: {', '.join(t[0].lower() + t[1:] for t in closest['missing'])}).")
+        lab_fast = [r for r in rules if r["trading"]]
+        if lab_fast:
+            near = max(lab_fast, key=lambda r: (r["fast"]["passed"], r["finished"]["closed"]))
+            verdict += (f" Nearest the fast track: {near['name']}, {near['fast']['passed']} of {near['fast']['of']}.")
     waiting = sum(r["waiting"]["closed"] for r in rules)
     stops = sum(r["waiting"]["stop"] for r in rules)
     notes = []
     if waiting:
-        notes.append(f"{waiting} of the lab's closed trades were opened less than their holding time ago ({stops} at "
+        notes.append(f"{waiting} of the lab's closed trades and tracked picks were opened less than their holding time ago ({stops} at "
                      "their stop). They are left out until their full time has passed: early on, a trade can close "
                      "only at its stop or its target, and the stop is half as far away, so early closes are mostly "
                      "losses while the winners are still open.")
@@ -280,7 +330,12 @@ def check(memory: Memory, today: date | None = None) -> dict:
     if signals["avoid_calls"]["closed"]:
         notes.append(f"The Signals book's {signals['avoid_calls']['closed']} closed avoid calls hold no money: "
                      f"{signals['avoid_calls']['right']} were right (the price fell). They are not counted here.")
-    return {"verdict": verdict, "ready": ready, "rules": rules, "signals": signals, "lab_money": lab_money,
+    try:
+        from . import stratlab  # noqa: PLC0415
+        focus = json.loads(memory.get(stratlab.FOCUS_KEY) or "{}")
+    except (ValueError, ImportError):
+        focus = {}
+    return {"verdict": verdict, "ready": ready, "fast_track": fast, "focus": focus, "rules": rules, "signals": signals, "lab_money": lab_money,
             "models": models, "notes": notes, "as_of": today.isoformat(),
             "how": "Worked out by Buddy's code from the paper trades, after 0.2% costs, against the S&P 500 fund over "
                    "the same days. A trade counts once it has run its course. No AI model is used. Buddy never "

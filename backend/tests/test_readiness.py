@@ -75,7 +75,7 @@ def test_early_closes_wait_and_losses_fail(memory):
     trend, dip = rule(got, "trend"), rule(got, "dip")
     assert trend["finished"]["closed"] == 0 and trend["waiting"] == {"closed": 12, "stop": 12, "target": 0, "time": 0,
                                                                      "sell": 0}
-    assert "12 of the lab's closed trades were opened less than their holding time ago (12 at their stop)" in \
+    assert "12 of the lab's closed trades and tracked picks were opened less than their holding time ago (12 at their stop)" in \
         " ".join(got["notes"])
     assert not dip["ready"] and "Beat the S&P 500 after costs" in dip["missing"]
     assert "Held up in rising and falling markets" in dip["missing"]  # no falling-market trades
@@ -119,3 +119,29 @@ def test_a_failed_model_is_said_in_plain_words(memory, monkeypatch):
            "liked did not win clearly more often" in lab["says"]
     assert "did not hold up in both rising and falling markets." in lab["says"] and "50 more trades" in lab["says"]
     assert signals["says"] == "Not trained yet: 6 of 200 judged trades, with 30 of each outcome."
+
+
+def shadow(memory, strategy, opened, ret, spy_ret, regime):
+    pricebook.run(memory, "INSERT INTO lab_shadow (strategy, symbol, opened, entry, stop, target, hold_days, why, features, "
+                          "spy_entry, regime, status, closed, exit, ret, spy_ret, why_closed) VALUES (?, 'MSFT', ?, 100, "
+                          "93, 114, 28, 'x', '{}', 400, ?, 'closed', ?, ?, ?, ?, '28 days were up')",
+                  (strategy, opened.isoformat(), regime, opened.isoformat(), 100 * (1 + ret), ret, spy_ret))
+
+
+def test_the_fast_track(memory):
+    for i in range(40):  # the five-year replay: beat the market earlier and lately, rising and falling
+        lab(memory, "momentum", date(2022, 1, 3) + timedelta(days=30 * i), 0.04, 0.01, "up" if i % 2 else "down",
+            backfilled=True)
+    for i in range(36):  # eight weeks of live picks: 18 with money, 18 tracked, all past their 28 days
+        opened = TODAY - timedelta(days=40 + i * 2)
+        if i % 2:
+            lab(memory, "momentum", opened, 0.035, 0.01, "up" if i % 4 == 1 else "down")
+        else:
+            shadow(memory, "momentum", opened, 0.035, 0.01, "up" if i % 4 == 0 else "down")
+    got = readiness.check(memory, TODAY)
+    m = rule(got, "momentum")
+    assert m["fast"]["ready"] and not m["ready"] and m["missing"] == ["Over three months or more"]
+    assert m["funded_finished"] == 18 and m["shadow_finished"] == 18
+    assert "36 of 30 (18 with money, 18 tracked)" in m["fast"]["tests"][2]["shows"]
+    assert got["fast_track"] == ["Momentum"] and got["verdict"].startswith("On the fast track: Momentum passed")
+    assert "start small" in got["verdict"] and "never places a real order" in got["verdict"]

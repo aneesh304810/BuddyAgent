@@ -86,6 +86,7 @@ flowchart LR
     stratlab_py --> finnhub_py
     stratlab_py --> fundamentals_py
     stratlab_py --> markets_py
+    stratlab_py --> newssent_py
     stratlab_py --> strategy_seeds_py
     stratlab_py --> stratrules_py
     readiness_py --> simbook_py
@@ -367,12 +368,26 @@ rule below open paper trades by itself. No AI decides a trade, and no real order
                the market then. A model is used only if it passes the core's tests; then each new trade shows
                its odds. The rules keep trading either way, so the data keeps coming.
 
+  Focus        up to five rules with the strongest five-year replay (beat the market in both the earlier years and
+               the latest stretch first, then by how much) trade; the rest are paused, their records kept. Chosen
+               again at the start of each month, so luck in one month cannot keep a rule in.
+  10-day       each focused rule with a longer holding time also runs as a 10-day version, so finished results
+               come about three times sooner (more trades, a little more noise and cost per trade).
+  Budget       the lab's money in open trades stays within $100,000, at most three funded picks a rule a day; when
+               a trained model is in use, the picks with its best odds are funded first.
+  Shadow picks every other pick of a trading rule (up to ten a rule a day) is tracked without money: opened and
+               closed by the same stop, target and time, so the rule's record and the model's data grow several
+               times faster. They are kept apart (lab_shadow) and never counted as money.
+  More figures for the model, worked out from prices so the replay has them too: the strength of the sector
+               fund the stock moves with most (and the stock against it), and the days since its last big-volume
+               day (often earnings). Live trades also carry the week's news tone when that key is set.
+
 Daily prices decide stops and targets, so a real fill could differ; taxes are not taken off. A rule is called
 unproven until 30 of its trades have closed.
 ```
 
-- Tables: `lab_trades`
-- Uses: benchmarks.py, finnhub.py, fundamentals.py, market_school.py, markets.py, memory.py, modeltrain.py, pricebook.py, pricestore.py, strategy_seeds.py, stratrules.py, tools.py, watchpicks.py
+- Tables: `lab_shadow`, `lab_trades`
+- Uses: benchmarks.py, finnhub.py, fundamentals.py, market_school.py, markets.py, memory.py, modeltrain.py, newssent.py, pricebook.py, pricestore.py, strategy_seeds.py, stratrules.py, tools.py, watchpicks.py
 
 ### readiness.py
 
@@ -395,6 +410,12 @@ Each strategy-lab rule, and the Signals book (the owner's $100,000 pretend pot),
   time       finished trades spread over three months or more
   replay     (lab rules) its five-year replay beat the market in both the earlier years and the latest stretch, and
              the live record is no more than 2 points a trade behind the replay's
+
+The fast track (lab rules), weaker evidence than all six, shown as its own verdict: the five-year replay beat the
+market in both stretches and in both rising and falling markets (10 or more replayed trades each), and the live
+picks agree: 30 or more finished over six weeks or more, beating the S&P 500 after costs, no more than 2 points a
+trade behind the replay. Live picks are the rule's funded trades and its shadow picks (the same stop, target and
+time, tracked without money).
 The trained model (modeltrain.py) is shown on its own: it only adds odds to a rule's picks, and is used only after
 passing its own tests. Everything here is public market figures and pretend money; no AI model is used.
 ```

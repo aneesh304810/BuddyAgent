@@ -121,8 +121,12 @@ async def run_tool(memory: Memory, args: dict, thrift=None, deliver=None) -> str
         got = await asyncio.to_thread(readiness.check, memory)
         brief = lambda x: {"name": x["name"], "passed": f"{x['passed']} of {x['of']}", "missing": x["missing"],  # noqa: E731
                            "finished_trades": x["finished"]["closed"],
-                           "per_trade_vs_sp500": x["finished"]["average_vs_market"]}
-        return json.dumps({"verdict": got["verdict"], "your_100000": got["signals"]["pot"],
+                           "per_trade_vs_sp500": x["finished"]["average_vs_market"],
+                           **({"fast_track": f"{x['fast']['passed']} of {x['fast']['of']}",
+                               "fast_track_missing": x["fast"]["missing"], "trading": x["trading"]}
+                              if "fast" in x else {})}
+        return json.dumps({"verdict": got["verdict"], "fast_track": got["fast_track"],
+                           "focus": (got.get("focus") or {}).get("keys"), "your_100000": got["signals"]["pot"],
                            "signals_book": brief(got["signals"]), "lab_rules": [brief(r) for r in got["rules"]],
                            "models": got["models"], "notes": got["notes"], "how": got["how"]}, ensure_ascii=False)
     if action in ("waiting", "list"):

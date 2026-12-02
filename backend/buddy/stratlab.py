@@ -39,6 +39,20 @@ rule below open paper trades by itself. No AI decides a trade, and no real order
                the market then. A model is used only if it passes the core's tests; then each new trade shows
                its odds. The rules keep trading either way, so the data keeps coming.
 
+  Focus        up to five rules with the strongest five-year replay (beat the market in both the earlier years and
+               the latest stretch first, then by how much) trade; the rest are paused, their records kept. Chosen
+               again at the start of each month, so luck in one month cannot keep a rule in.
+  10-day       each focused rule with a longer holding time also runs as a 10-day version, so finished results
+               come about three times sooner (more trades, a little more noise and cost per trade).
+  Budget       the lab's money in open trades stays within $100,000, at most three funded picks a rule a day; when
+               a trained model is in use, the picks with its best odds are funded first.
+  Shadow picks every other pick of a trading rule (up to ten a rule a day) is tracked without money: opened and
+               closed by the same stop, target and time, so the rule's record and the model's data grow several
+               times faster. They are kept apart (lab_shadow) and never counted as money.
+  More figures for the model, worked out from prices so the replay has them too: the strength of the sector
+               fund the stock moves with most (and the stock against it), and the days since its last big-volume
+               day (often earnings). Live trades also carry the week's news tone when that key is set.
+
 Daily prices decide stops and targets, so a real fill could differ; taxes are not taken off. A rule is called
 unproven until 30 of its trades have closed.
 """
@@ -57,6 +71,8 @@ STAKE, A_DAY, PROVEN_AFTER = 1000.0, 3, 30
 COST = 0.002  # buying and selling, taken off every result shown (0.2% of the trade)
 STOP_MIN, STOP_MAX, STOP = 0.04, 0.12, 0.07
 DAY_KEY, REPLAY_KEY = "stratlab:day", "stratlab:replay"
+LAB_POT, SHADOW_A_DAY, FOCUS_N = 100_000.0, 10, 5
+SHORT_HOLD, SHORT_SUFFIX, FOCUS_KEY = 10, "_10d", "stratlab:focus"
 REPLAY_MONTHS, WINDOW = 60, 260  # how far back history is replayed; the days of prices a rule may look at
 STRATEGIES = {  # key -> (name, the rule in words, what it reads, days held at most)
     "trend": ("Trend following", "Above the 50-day average, itself above the 200-day, at a 20-day high", "Price", 28),
@@ -73,7 +89,14 @@ SCHEMA = ["CREATE SEQUENCE IF NOT EXISTS lab_id",
     stop DOUBLE, target DOUBLE, shares DOUBLE, hold_days INTEGER, why VARCHAR, features VARCHAR, spy_entry DOUBLE,
     status VARCHAR DEFAULT 'open', closed DATE, exit DOUBLE, ret DOUBLE, spy_ret DOUBLE, why_closed VARCHAR)""",
           "ALTER TABLE lab_trades ADD COLUMN IF NOT EXISTS backfilled BOOLEAN DEFAULT FALSE",
-          "ALTER TABLE lab_trades ADD COLUMN IF NOT EXISTS regime VARCHAR DEFAULT ''"]
+          "ALTER TABLE lab_trades ADD COLUMN IF NOT EXISTS regime VARCHAR DEFAULT ''",
+          "CREATE SEQUENCE IF NOT EXISTS lab_shadow_id",
+          """CREATE TABLE IF NOT EXISTS lab_shadow (
+    id BIGINT PRIMARY KEY DEFAULT nextval('lab_shadow_id'), strategy VARCHAR, symbol VARCHAR, opened DATE,
+    entry DOUBLE, stop DOUBLE, target DOUBLE, hold_days INTEGER, why VARCHAR, features VARCHAR, spy_entry DOUBLE,
+    regime VARCHAR DEFAULT '', status VARCHAR DEFAULT 'open', closed DATE, exit DOUBLE, ret DOUBLE, spy_ret DOUBLE,
+    why_closed VARCHAR)"""]
+TABLES = ("lab_trades", "lab_shadow")
 
 
 def _run(memory: Memory, sql: str, params: tuple = ()) -> list[dict]:
@@ -114,6 +137,16 @@ def figures(bars: list[dict]) -> dict | None:
     jumps = sorted((b / a - 1 for a, b in zip(closes[-22:], closes[-21:]) if a), reverse=True)[:5]
     volumes = [b.get("v") or 0 for b in bars]
     usual = sum(volumes[-21:-1]) / 20
+    run_sum = [0.0]
+    for v in volumes:
+        run_sum.append(run_sum[-1] + v)
+    spike = 63  # days since a day on 3 times its usual volume (often earnings), 63 when none in three months
+    for back in range(0, min(63, len(volumes) - 21)):
+        i = len(volumes) - 1 - back
+        before = (run_sum[i] - run_sum[i - 20]) / 20
+        if before and volumes[i] >= 3 * before:
+            spike = back
+            break
     return {**_more(closes, volumes), "price": price, "rsi": round((rsi(closes) or [50.0])[-1], 1),
             "above_20": round(price / sma(closes, 20) - 1, 4),
             "above_50": round(price / a50 - 1, 4), "above_200": round(price / a200 - 1, 4),
@@ -127,7 +160,7 @@ def figures(bars: list[dict]) -> dict | None:
             "volume_trend": (round((sum(volumes[-63:]) / 63) / (sum(volumes[-252:]) / 252), 2)
                              if sum(volumes[-252:]) else None),
             "high_20": price >= max(closes[-20:]), "high_252": price >= max(closes[-252:]),
-            "volume_times": round(volumes[-1] / usual, 2) if usual else None,
+            "volume_times": round(volumes[-1] / usual, 2) if usual else None, "spike_days": spike,
             "atr_pct": round(swing / price, 4) if swing else None}
 
 
@@ -197,6 +230,49 @@ def _with_market(f: dict, index: dict, symbol: str, day: str) -> dict:
     return {**f, "beta": beta, "vol_63": swing}
 
 
+def sector_map(bars: dict, first: bool = False) -> dict[str, str]:
+    """{symbol: the sector fund its daily moves follow most closely} over a year of prices: the latest year, or
+    (first=True, for the replay) its first year, so history never uses what came later."""
+    from . import market_school  # noqa: PLC0415
+
+    def moves(bs: list[dict]) -> dict[str, float]:
+        bs = bs[:253] if first else bs[-253:]
+        return {b["d"]: b["c"] / a["c"] - 1 for a, b in zip(bs, bs[1:]) if a["c"]}
+    funds = {k: moves(bars[k]) for k in market_school.SECTORS if bars.get(k)}
+    out = {}
+    for sym, bs in bars.items():
+        if sym in funds or sym == "SPY" or not bs:
+            continue
+        mine = moves(bs)
+        best, score = None, -2.0
+        for fund, theirs in funds.items():
+            days = [d for d in mine if d in theirs]
+            if len(days) < 60:
+                continue
+            xs, ys = [mine[d] for d in days], [theirs[d] for d in days]
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+            sxx, syy = sum((x - mx) ** 2 for x in xs), sum((y - my) ** 2 for y in ys)
+            r = sxy / (sxx * syy) ** 0.5 if sxx > 0 and syy > 0 else -2.0
+            if r > score:
+                best, score = fund, r
+        if best:
+            out[sym] = best
+    return out
+
+
+def _with_sector(figs: dict, sectors: dict) -> dict:
+    """The sector fund's three months against the S&P 500 fund, and the stock's against its sector fund."""
+    spy = (figs.get("SPY") or {}).get("ret_63")
+    for sym, f in figs.items():
+        fund = sym if sym in sectors.values() else sectors.get(sym)
+        mine = (figs.get(fund) or {}).get("ret_63") if fund else None
+        if mine is not None and spy is not None:
+            f["sector_63"] = round(mine - spy, 4)
+            f["vs_sector_63"] = round(f["ret_63"] - mine, 4)
+    return figs
+
+
 def _zscore(closes: list[float]) -> float | None:
     """How far today's price is from its 30-day average, in units of its own usual spread (-1 is one below)."""
     mean = sum(closes) / len(closes)
@@ -250,14 +326,70 @@ def rules_in_use(memory: Memory, proposed: bool = False) -> dict:
                              "hold": r["rule"]["hold_days"], "custom": r["rule"]}
     except Exception:
         log.info("lab: added rules unavailable", exc_info=True)
+    for key in focus(memory) or []:  # each focused rule's 10-day version
+        base = out.get(key)
+        if base and base["hold"] > SHORT_HOLD:
+            out[key + SHORT_SUFFIX] = {**base, "name": base["name"] + " (10-day)", "hold": SHORT_HOLD,
+                                       "rule": base["rule"] + "; held 10 days at most", "base": key,
+                                       "variant_of": key}
     return out
+
+
+def focus(memory: Memory) -> list[str] | None:
+    """The rules that trade now (None: no focus yet, every rule trades)."""
+    try:
+        return json.loads(memory.get(FOCUS_KEY) or "{}").get("keys") or None
+    except ValueError:
+        return None
+
+
+def trading(memory: Memory, specs: dict | None = None) -> dict:
+    """The rules in use that open trades now: the focused ones and their 10-day versions (all, with no focus)."""
+    specs = specs if specs is not None else rules_in_use(memory)
+    keys = focus(memory)
+    return {k: v for k, v in specs.items() if not keys or k in keys or v.get("variant_of") in keys}
+
+
+def choose_focus(memory: Memory, today: date | None = None, force: bool = False) -> dict:
+    """Up to FOCUS_N rules with the strongest five-year replay, chosen again at the start of each month: those that
+    beat the market in both the earlier years and the latest stretch first, then by their result a trade against
+    the market. Needs the replay (30 or more replayed trades a rule)."""
+    today = today or local_now().date()
+    try:
+        state = json.loads(memory.get(FOCUS_KEY) or "{}")
+    except ValueError:
+        state = {}
+    if not force and state.get("month") == today.strftime("%Y-%m"):
+        return state
+    _ready(memory)
+    rows = _run(memory, "SELECT strategy, ret, spy_ret, closed, regime FROM lab_trades WHERE status = 'closed' AND "
+                        "COALESCE(backfilled, FALSE) AND ret IS NOT NULL")
+    scored = []
+    for key, spec in rules_in_use(memory).items():
+        if spec.get("variant_of"):
+            continue
+        mine = [r for r in rows if r["strategy"] == key]
+        if len(mine) < PROVEN_AFTER:
+            continue
+        rec, split = _record(mine), _splits(mine)
+        both = split.get("verdict", "").startswith("beat the market in both")
+        scored.append((both, rec["average_vs_market"] if rec["average_vs_market"] is not None else -1.0, key))
+    scored.sort(reverse=True)
+    beat = [k for _, v, k in scored if v > 0][:FOCUS_N]  # rules whose replay beat the market after costs
+    filled = [k for _, _, k in scored if k not in beat][:max(0, 4 - len(beat))]  # so the lab keeps learning
+    state = {"keys": beat + filled, "filled": filled, "month": today.strftime("%Y-%m"),
+             "chosen": today.isoformat(),
+             "scores": {k: {"beat_both": b, "vs_market": v} for b, v, k in scored},
+             "note": "" if scored else "no rule has been replayed yet: every rule trades until the replay is done"}
+    memory.set(FOCUS_KEY, json.dumps(state))
+    return state
 
 
 def _picks(key: str, spec: dict, figs: dict, extra: dict | None) -> list[tuple[str, str]]:
     if spec["custom"]:
         from . import stratrules  # noqa: PLC0415
         return stratrules.picks(spec["custom"], figs)
-    return picks(key, figs, extra)
+    return picks(spec.get("base") or key, figs, extra)
 
 
 def _regime(figs: dict) -> str:
@@ -269,7 +401,10 @@ def _regime(figs: dict) -> str:
 def features_of(strategy: str, features: dict, regime: str) -> dict:
     """A lab trade's figures for a model: the numbers it was opened on, which rule opened it, and the market then."""
     x = {k: float(v) for k, v in features.items() if isinstance(v, (int, float, bool)) and k != "model_p"}
-    x["rule_" + strategy] = 1.0
+    base = strategy[:-len(SHORT_SUFFIX)] if strategy.endswith(SHORT_SUFFIX) else strategy
+    x["rule_" + base] = 1.0
+    if base != strategy:
+        x["short_hold"] = 1.0
     x["market_rising"] = 1.0 if regime == "up" else 0.0
     return x
 
@@ -277,8 +412,11 @@ def features_of(strategy: str, features: dict, regime: str) -> dict:
 def model_rows(memory: Memory, limit: int = 6000) -> list[dict]:
     """Closed lab trades (live and replayed) as rows for the learning core: did the trade make money after costs?"""
     _ready(memory)
-    got = _run(memory, "SELECT closed, opened, strategy, ret, features, regime FROM lab_trades WHERE status = 'closed' AND ret IS "
-                       "NOT NULL ORDER BY closed DESC LIMIT ?", (limit,))
+    got = []
+    for table in TABLES:  # funded and shadow picks alike: the same rule, the same stop, target and time
+        got += _run(memory, f"SELECT closed, opened, strategy, ret, features, regime FROM {table} WHERE status = "
+                            "'closed' AND ret IS NOT NULL ORDER BY closed DESC LIMIT ?", (limit,))
+    got = sorted(got, key=lambda t: str(t["closed"]), reverse=True)[:limit]
     return [{"when": str(t["closed"]), "opened": str(t["opened"]),
              "x": features_of(t["strategy"], json.loads(t["features"] or "{}"), t["regime"] or ""),
              "y": int(t["ret"] - COST > 0), **({"regime": t["regime"]} if t["regime"] else {})} for t in reversed(got)]
@@ -306,6 +444,7 @@ def replay(memory: Memory, data=None, months: int = REPLAY_MONTHS, keys: list[st
     at = {s: {b["d"]: i for i, b in enumerate(bs)} for s, bs in bars.items()}
     spy_close = {b["d"]: b["c"] for b in spy}
     index = market_index(bars)
+    sectors = sector_map(bars, first=True)
     held: dict[str, dict[str, dict]] = {k: {} for k in specs}
     done: list[tuple] = []
     for day in [b["d"] for b in spy][WINDOW:]:
@@ -319,6 +458,7 @@ def replay(memory: Memory, data=None, months: int = REPLAY_MONTHS, keys: list[st
             f = figures(bs[i + 1 - WINDOW: i + 1])
             if f:
                 figs[s] = _with_market(f, index, s, day)
+        _with_sector(figs, sectors)
         for key, spec in specs.items():
             for s, t in list(held[key].items()):
                 b = bar.get(s)
@@ -409,11 +549,13 @@ def _insiders(memory: Memory, today: date) -> dict:
     return out
 
 
-def settle(memory: Memory, today: date, bars: dict) -> int:
-    """Walk each open trade through the days since it opened: stop, target, or its time limit. Returns closes."""
+def settle(memory: Memory, today: date, bars: dict, table: str = "lab_trades") -> int:
+    """Walk each open trade (or shadow pick) through the days since it opened: stop, target, or its time limit.
+    Returns closes."""
+    assert table in TABLES
     spy = {b["d"]: b["c"] for b in bars.get("SPY") or []}
     closed = 0
-    for t in _run(memory, "SELECT * FROM lab_trades WHERE status = 'open'"):
+    for t in _run(memory, f"SELECT * FROM {table} WHERE status = 'open'"):
         opened = str(t["opened"])
         rows = [b for b in bars.get(t["symbol"]) or [] if b["d"] > opened]
         done = None
@@ -428,7 +570,7 @@ def settle(memory: Memory, today: date, bars: dict) -> int:
             done = (rows[-1]["d"], rows[-1]["c"], f"{t['hold_days']} days were up")
         if done:
             day, price, why = done
-            _run(memory, "UPDATE lab_trades SET status = 'closed', closed = ?, exit = ?, ret = ?, spy_ret = ?, "
+            _run(memory, f"UPDATE {table} SET status = 'closed', closed = ?, exit = ?, ret = ?, spy_ret = ?, "
                          "why_closed = ? WHERE id = ?",
                  (day, round(price, 4), round(price / t["entry"] - 1, 5),
                   round(spy[day] / t["spy_entry"] - 1, 5) if spy.get(day) and t["spy_entry"] else None, why, t["id"]))
@@ -440,14 +582,21 @@ def run(memory: Memory, today: date | None = None, data=None, insiders: dict | N
     """One weekday: close what reached its stop, target or time limit, then let each rule open its trades."""
     today = today or local_now().date()
     _ready(memory)
+    real = data is None
     if data is None:
         from .markets import Data  # noqa: PLC0415
         data = Data(memory)
-    held = _run(memory, "SELECT strategy, symbol FROM lab_trades WHERE status = 'open'")
+    before = focus(memory)
+    chosen = choose_focus(memory, today)
+    new = [k + SHORT_SUFFIX for k in chosen.get("keys") or [] if k not in (before or [])]
+    if new and real:  # a newly focused rule's 10-day version: its five-year replay, in the background
+        replay_in_background(memory, new)
+    held = _run(memory, "SELECT strategy, symbol FROM lab_trades WHERE status = 'open'") + \
+        _run(memory, "SELECT strategy, symbol FROM lab_shadow WHERE status = 'open'")
     names = sorted(set(universe(memory)) | {h["symbol"] for h in held} | {"SPY"})
     from . import pricestore  # noqa: PLC0415
     bars = pricestore.fetch(memory, data, names, days=400, today=today)
-    out = {"closed": settle(memory, today, bars), "opened": {}}
+    out = {"closed": settle(memory, today, bars), "opened": {}, "shadow_closed": settle(memory, today, bars, "lab_shadow")}
     figs = {s: f for s, f in ((s, figures(b)) for s, b in bars.items() if b) if f}
     if not figs:
         return {**out, "note": "no daily prices could be read"}
@@ -458,53 +607,110 @@ def run(memory: Memory, today: date | None = None, data=None, insiders: dict | N
     except Exception:
         company = {}
     figs = {s: {**_with_market(f, index, s, bars[s][-1]["d"]), **company.get(s, {})} for s, f in figs.items()}
+    _with_sector(figs, sector_map(bars))
     specs = rules_in_use(memory)
     from . import stratrules  # noqa: PLC0415
-    for t in _run(memory, "SELECT id, strategy, symbol, entry, spy_entry FROM lab_trades WHERE status = 'open'"):
-        sell = ((specs.get(t["strategy"]) or {}).get("custom") or {}).get("sell")
-        f = figs.get(t["symbol"])
-        if sell and f and stratrules.passes(f, sell):  # an added rule's own reason to sell, at today's close
-            spy_now = (bars.get("SPY") or [{}])[-1].get("c")
-            _run(memory, "UPDATE lab_trades SET status = 'closed', closed = ?, exit = ?, ret = ?, spy_ret = ?, "
-                         "why_closed = ? WHERE id = ?",
-                 (today.isoformat(), f["price"], round(f["price"] / t["entry"] - 1, 5),
-                  round(spy_now / t["spy_entry"] - 1, 5) if spy_now and t["spy_entry"] else None,
-                  "the rule's sell condition", t["id"]))
-            out["closed"] += 1
+    for table in TABLES:
+        for t in _run(memory, f"SELECT id, strategy, symbol, entry, spy_entry FROM {table} WHERE status = 'open'"):
+            sell = ((specs.get(t["strategy"]) or {}).get("custom") or {}).get("sell")
+            f = figs.get(t["symbol"])
+            if sell and f and stratrules.passes(f, sell):  # an added rule's own reason to sell, at today's close
+                spy_now = (bars.get("SPY") or [{}])[-1].get("c")
+                _run(memory, f"UPDATE {table} SET status = 'closed', closed = ?, exit = ?, ret = ?, spy_ret = ?, "
+                             "why_closed = ? WHERE id = ?",
+                     (today.isoformat(), f["price"], round(f["price"] / t["entry"] - 1, 5),
+                      round(spy_now / t["spy_entry"] - 1, 5) if spy_now and t["spy_entry"] else None,
+                      "the rule's sell condition", t["id"]))
+                out["closed" if table == "lab_trades" else "shadow_closed"] += 1
     extra = _insiders(memory, today) if insiders is None else insiders
     spy = (bars.get("SPY") or [{}])[-1].get("c")
     have = {(h["strategy"], h["symbol"]) for h in _run(memory, "SELECT strategy, symbol FROM lab_trades WHERE "
                                                                "status = 'open'")}
     regime = _regime(figs)
-    out["already_held"], out["picked"] = 0, 0
-    for key, spec in specs.items():
-        opened, hold = 0, spec["hold"]
+    out["already_held"], out["picked"], out["shadowed"], out["tracked_already"] = 0, 0, 0, 0
+    live = trading(memory, specs)
+    tracked = {(h["strategy"], h["symbol"]) for h in _run(memory, "SELECT strategy, symbol FROM lab_shadow WHERE "
+                                                                   "status = 'open'")}
+    in_trades = _run(memory, "SELECT SUM(shares * entry) AS m FROM lab_trades WHERE status = 'open' AND NOT "
+                             "COALESCE(backfilled, FALSE)")[0]["m"] or 0.0
+    slots = max(0, int((LAB_POT - in_trades) // STAKE))  # the lab's money in open trades stays within $100,000
+    tone = _news_tone(memory, today)
+    try:
+        from . import modeltrain  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        modeltrain = None
+    order = {k: i for i, k in enumerate(live)}
+    cands = []
+    for key, spec in live.items():
+        n = 0
         for symbol, why in _picks(key, spec, figs, extra):
-            if opened >= A_DAY:
+            if n >= A_DAY + SHADOW_A_DAY:
                 break
             out["picked"] += 1
             if (key, symbol) in have:
                 out["already_held"] += 1  # the rule still picks it, and it is already an open trade
                 continue
+            if (key, symbol) in tracked:
+                out["tracked_already"] += 1  # already tracked without money from an earlier day
+                continue
             f = figs[symbol]
-            stop_pct = _stop_pct(f)
             kept = {k: v for k, v in f.items() if k != "price"}
-            try:  # a trained model's odds for this trade, when one has passed its test (modeltrain.py)
-                from . import modeltrain  # noqa: PLC0415
-                m = modeltrain.predict(memory, "lab", features_of(key, kept, regime))
+            if tone(symbol) is not None:
+                kept["news_tone"] = tone(symbol)
+            try:  # a trained model's odds for this pick, when one has passed its test (modeltrain.py)
+                m = modeltrain.predict(memory, "lab", features_of(key, kept, regime)) if modeltrain else None
             except Exception:
                 m = None
             if m:
                 kept["model_p"] = m["p"]
-                why += f"; the trained model gives it a {m['p']:.0%} chance of making money"
-            _run(memory, "INSERT INTO lab_trades (strategy, symbol, opened, entry, stop, target, shares, hold_days, why, "
-                         "features, spy_entry, regime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (key, symbol, today.isoformat(), f["price"], round(f["price"] * (1 - stop_pct), 4),
-                  round(f["price"] * (1 + 2 * stop_pct), 4), round(STAKE / f["price"], 4), hold, why,
-                  json.dumps(kept), spy, regime))
-            opened += 1
-        out["opened"][key] = opened
+            cands.append({"key": key, "symbol": symbol, "why": why, "f": f, "kept": kept,
+                          "p": m["p"] if m else None, "rank": n})
+            n += 1
+    if any(c["p"] is not None for c in cands):  # a model in use: its best odds are funded first
+        cands.sort(key=lambda c: (-(c["p"] or 0.0), c["rank"], order[c["key"]]))
+    else:  # otherwise each rule's strongest picks first, rule by rule
+        cands.sort(key=lambda c: (c["rank"], order[c["key"]]))
+    funded = {k: 0 for k in specs}
+    shadowed = {k: 0 for k in specs}
+    for c in cands:
+        key, symbol, f = c["key"], c["symbol"], c["f"]
+        stop_pct = _stop_pct(f)
+        why = c["why"] + (f"; the trained model gives it a {c['p']:.0%} chance of making money" if c["p"] is not None
+                          else "")
+        row = (key, symbol, today.isoformat(), f["price"], round(f["price"] * (1 - stop_pct), 4),
+               round(f["price"] * (1 + 2 * stop_pct), 4), specs[key]["hold"], why, json.dumps(c["kept"]), spy, regime)
+        if funded[key] < A_DAY and slots > 0:
+            _run(memory, "INSERT INTO lab_trades (strategy, symbol, opened, entry, stop, target, hold_days, why, "
+                         "features, spy_entry, regime, shares) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (*row, round(STAKE / f["price"], 4)))
+            funded[key] += 1
+            slots -= 1
+        elif shadowed[key] < SHADOW_A_DAY:
+            if funded[key] < A_DAY:
+                out["budget_full"] = True  # it would have been funded: the $100,000 is in open trades
+            _run(memory, "INSERT INTO lab_shadow (strategy, symbol, opened, entry, stop, target, hold_days, why, "
+                         "features, spy_entry, regime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+            shadowed[key] += 1
+            out["shadowed"] += 1
+    out["opened"] = funded
+    out["paused"] = [k for k in specs if k not in live]
     return out
+
+
+def _news_tone(memory: Memory, today: date):
+    """symbol -> this week's news tone (-1 to 1) when the news services have scored it, else None."""
+    cache: dict[str, float | None] = {}
+
+    def tone(symbol: str) -> float | None:
+        if symbol not in cache:
+            try:
+                from . import newssent  # noqa: PLC0415
+                got = newssent.recent(memory, symbol, 7, today)
+                cache[symbol] = got["score"] if got else None
+            except Exception:  # noqa: BLE001
+                cache[symbol] = None
+        return cache[symbol]
+    return tone
 
 
 def said(got: dict, open_now: int | None = None) -> str:
@@ -513,6 +719,10 @@ def said(got: dict, open_now: int | None = None) -> str:
         return got["note"]
     opened = sum(got.get("opened", {}).values())
     line = f"{opened} opened, {got.get('closed', 0)} closed"
+    if got.get("shadowed"):
+        line += f"; {got['shadowed']} more picks tracked without money"
+    if got.get("budget_full"):
+        line += f" (the lab's ${LAB_POT:,.0f} is all in open trades)"
     if not opened:
         if got.get("already_held"):
             line += (f". Nothing new: the rules' {got['already_held']} picks today are already open trades from an "
