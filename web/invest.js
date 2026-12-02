@@ -540,11 +540,12 @@ function practiceTab() {
   const bookRow = (b) => `<div class="tx" style="grid-template-columns:1fr auto"><span><b>${esc(b.name)}</b>
       <small>${esc(b.open)} open with $${Number(b.in_trades).toLocaleString(undefined, { maximumFractionDigits: 0 })} in them${b.open ? ` (${gain(b.open_gain)} so far)` : ""} · ${b.closed ? `${esc(b.closed)} closed, ${esc(b.won)} made money` : "none closed yet"}${b.name === "Signals book" ? ` · $${Number(mo.cash || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })} cash unused` : ""}</small>
       <small>${esc(b.how)}</small></span><span class="amt">${b.closed ? gain(b.closed_result) : `<small class="muted">no result yet</small>`}</span></div>`;
-  const summary = `<div class="kpis">${kpi(esc(all.open ?? 0), "paper trades open now")}${kpi("$" + Number(all.in_trades || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }), "pretend money in them")}
+  const summary = `<div class="kpis">${kpi(esc(all.open ?? 0), "paper trades open now")}${kpi("$" + Number(all.in_trades || 0).toLocaleString(undefined, { maximumFractionDigits: 0 }), "pretend money in open trades, both books")}
     ${kpi(all.open ? gain(all.open_gain) : "–", "gain or loss on open trades" + (all.open_change != null ? ` (${(all.open_change * 100).toFixed(1)}%)` : ""))}
     ${kpi(esc(all.closed ?? 0), "trades closed")}${kpi(all.closed ? `${esc(all.won)} of ${esc(all.closed)}` : "–", "closed trades that made money")}
     ${kpi(all.closed ? gain(all.closed_result) : "–", "result of closed trades")}</div>
-    ${all.open && all.priced < all.open ? `<p class="note">${esc(all.open - all.priced)} open trades have no price yet today, so they count as no gain and no loss.</p>` : ""}
+    ${(all.books || []).length > 1 ? `<p class="note">That is ${(all.books || []).map((b) => `$${Number(b.in_trades || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })} in the ${esc(b.name)}${b.name === "Signals book" ? " (your $100,000)" : b.name === "Strategy lab" ? " (no pot: $1,000 on every pick)" : ""}`).join(" + ")}. Not what your portfolio is worth: that is My portfolio.</p>` : ""}
+    ${all.open && all.priced < all.open ? `<p class="note">${all.open - all.priced === 1 ? "1 open trade has" : esc(all.open - all.priced) + " open trades have"} no price yet today, so ${all.open - all.priced === 1 ? "it counts" : "they count"} as no gain and no loss.</p>` : ""}
     ${(all.books || []).map(bookRow).join("")}
     <p class="note">Open trades are valued at the latest daily close. ${all.closed ? "" : "Nothing has closed yet: a trade closes at its stop, its target or its time limit, which takes days to weeks. "}${mo.skipped_for_risk ? esc(mo.skipped_for_risk) + " signals were skipped by the risk rules. " : ""}Nothing real is bought.</p>`;
   // Every paper trade in one place: the Signals book's trades and the strategy lab's, each named by its rule.
