@@ -207,24 +207,41 @@ class Flights:
         and cancellation win), then FlightAware for what's still missing (a final backup, rationed)."""
         flight = normal_flight(flight)
         status, problems = {}, []
+        asked = {}  # each source, and what it said about the gate: so a missing gate is explained, never guessed
         if self.key:
             try:
                 status = self.airlabs(flight, day)
+                asked["AirLabs"] = ("gave the gate" if status.get("dep_gate") else
+                                    "answered without a gate (its free plan leaves gates out)")
             except ToolError as e:
                 problems.append(str(e))
+                asked["AirLabs"] = f"failed: {e}"
+        else:
+            asked["AirLabs"] = "no key set (BUDDY_AIRLABS_KEY)"
         heard = self.from_messages(flight, day, status, since)
+        asked["the airline's app and emails"] = (
+            "gave the gate" if heard.get("dep_gate") else
+            "no notification or email about this flight with a gate in it (Buddy reads only the notifications the "
+            "phone passes on, and airline emails)")
         if heard:
             status = {**status, **{k: v for k, v in heard.items() if not k.startswith("_")}}
             status.setdefault("flight", flight)
             status["airline_said"] = heard["_said"]
         gaps = [k for k in ("dep_gate", "dep_delayed", "status") if k not in status]
-        if gaps and self.aero_key and self._aero_allowed(flight, status):
+        held = self._aero_block(flight, status) if gaps and self.aero_key else ""
+        if gaps and self.aero_key and not held:
             try:
                 fa = self.aeroapi(flight, day)
                 status = {**fa, **{k: v for k, v in status.items() if v not in (None, "") and k != "missing"}}
                 status["from_flightaware"] = [k for k in gaps if k in fa]
+                asked["FlightAware"] = "gave the gate" if fa.get("dep_gate") else "answered without a gate yet"
             except ToolError as e:
                 problems.append(str(e))
+                asked["FlightAware"] = f"failed: {e}"
+        elif not self.aero_key:
+            asked["FlightAware"] = "no key set (BUDDY_AEROAPI_KEY): the backup that usually has gates"
+        elif held:
+            asked["FlightAware"] = f"not asked now: {held}"
         if not status:
             raise ToolError(problems[0] if problems else
                             f"Nothing on {flight}" + (f" for {day}" if day else "") + " yet: add an AirLabs or "
@@ -233,6 +250,11 @@ class Flights:
         status["missing"] = [label for key, label in (("status", "status"), ("dep_gate", "gate"),
                                                        ("dep_delayed", "delay"), ("dep_estimated", "updated times"))
                              if key not in status]
+        if not status.get("dep_gate"):
+            status["gate_sources"] = asked
+            status["gate_note"] = ("None of Buddy's sources had the gate. That says nothing about the airport: the "
+                                   "gate may well be posted on the boards and in the airline's app. Say which sources "
+                                   "were asked and why each had none; never say the gate isn't posted.")
         return status
 
     def airlabs(self, flight: str, day: str = "") -> dict:
@@ -348,21 +370,30 @@ class Flights:
         return (self.env.get("BUDDY_AEROAPI_KEY") or "").strip()
 
     def _aero_allowed(self, flight: str, status: dict) -> bool:
-        """Only near departure (from 3 hours before until it lands), at most every 30 minutes per flight, at most
-        AERO_PER_FLIGHT calls per flight and BUDDY_AEROAPI_MONTHLY (default 100) a month."""
+        return not self._aero_block(flight, status)
+
+    def _aero_block(self, flight: str, status: dict) -> str:
+        """Why FlightAware isn't asked now ('' when it may be): only near departure (from 3 hours before until it
+        lands), at most every 30 minutes per flight, at most AERO_PER_FLIGHT calls per flight and
+        BUDDY_AEROAPI_MONTHLY (default 100) a month."""
         dep = _utc(status.get("dep_estimated_utc") or status.get("dep_time_utc"))
         now = datetime.now(timezone.utc)
-        if dep is not None and not (dep - timedelta(hours=3) <= now <= dep + timedelta(hours=14)):
-            return False
+        if dep is not None and now < dep - timedelta(hours=3):
+            return "it is asked only from 3 hours before departure"
+        if dep is not None and now > dep + timedelta(hours=14):
+            return "the flight is long over"
         month = now.strftime("%Y-%m")
         used = int(self.memory.get(f"flights:aero:{month}") or 0)
         cap = int((self.env.get("BUDDY_AEROAPI_MONTHLY") or "100").strip() or 100)
         mine = json.loads(self.memory.get(f"flights:aero:{flight}") or '{"n": 0, "at": ""}')
-        if used >= cap or mine["n"] >= AERO_PER_FLIGHT:
-            return False
+        if used >= cap:
+            return f"this month's {cap} calls are used (BUDDY_AEROAPI_MONTHLY)"
+        if mine["n"] >= AERO_PER_FLIGHT:
+            return f"its {AERO_PER_FLIGHT} calls for this flight are used"
         if mine["at"] and datetime.fromisoformat(mine["at"]) > now - timedelta(minutes=30):
-            return False
-        return True
+            ago = int((now - datetime.fromisoformat(mine["at"])).total_seconds() // 60)
+            return f"asked {ago} minutes ago, and at most every 30 minutes (it is paid per call)"
+        return ""
 
     def aeroapi(self, flight: str, day: str = "") -> dict:
         from .travel import log_call  # noqa: PLC0415
@@ -630,7 +661,8 @@ FLIGHT_TOOL = {
     "cancellation, diversion, take-off and landing. When a booking or check-in email or the user mentions a flight, "
     "offer to track it (find the flight number and date in the email). untrack (flight, day?). list. Read-only: never "
     "change bookings. test: 'test my flight sources' (AirLabs, FlightAware with this month's cost, airline messages); "
-    "give the result line by line.",
+    "give the result line by line. When there is no gate, gate_sources says what each source said: tell the user that "
+    "Buddy's sources don't have it and why, never that the gate isn't posted.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["status", "track", "untrack", "list", "test"]},
         "flight": {"type": "string"}, "day": {"type": "string"}, "note": {"type": "string"}},

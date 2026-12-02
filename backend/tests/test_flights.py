@@ -182,3 +182,20 @@ def test_test_my_flight_sources():
     assert "✓ AirLabs: key works; your plan gives gates, delays, status; not updated times" in out
     assert "✓ FlightAware: key works; 7 calls this month, $0.35" in out
     assert "Airline app and emails" in out
+
+
+def test_a_missing_gate_is_explained_never_called_unposted():
+    fetch = AirLabs()
+    del fetch.row["dep_gate"]  # a free AirLabs plan: no gates
+    fl = Flights(Memory(":memory:"), env={"BUDDY_AIRLABS_KEY": "k"}, fetch=fetch)
+    s = fl.lookup("AA1234", DAY)
+    assert "gate" in s["missing"] and "never say the gate isn't posted" in s["gate_note"]
+    assert s["gate_sources"]["AirLabs"].startswith("answered without a gate")
+    assert s["gate_sources"]["FlightAware"].startswith("no key set")
+    assert "no notification or email" in s["gate_sources"]["the airline's app and emails"]
+    fl.env["BUDDY_AEROAPI_KEY"] = "fa"
+    fl.memory.set("flights:aero:AA1234", json.dumps({"n": 1, "at": datetime.now(timezone.utc).isoformat()}))
+    s = fl.lookup("AA1234", DAY)  # FlightAware was asked a moment ago: not again for 30 minutes
+    assert s["gate_sources"]["FlightAware"].startswith("not asked now: asked 0 minutes ago")
+    fetch.row["dep_gate"] = "B52"
+    assert "gate_sources" not in fl.lookup("AA1234", DAY)
