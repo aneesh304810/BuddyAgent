@@ -212,7 +212,8 @@ class Flights:
             try:
                 status = self.airlabs(flight, day)
                 asked["AirLabs"] = ("gave the gate" if status.get("dep_gate") else
-                                    "answered without a gate (its free plan leaves gates out)")
+                                    "answered without a gate (the AirLabs plan may not include gates, or AirLabs has none for this "
+                                    "flight yet; 'test my flight sources' shows which fields the plan gives)")
             except ToolError as e:
                 problems.append(str(e))
                 asked["AirLabs"] = f"failed: {e}"
@@ -425,10 +426,14 @@ class Flights:
         lines = []
         if self.key:
             try:
-                rows = self._get("schedules", flight_iata="AA100") or []
-                row = (rows if isinstance(rows, list) else [rows] or [{}])[0] if rows else {}
+                # A busy airport's departures, not one flight: a field any of them carries is one the plan gives
+                # (a single flight may simply have no gate yet)
+                rows = self._get("schedules", dep_iata="JFK") or []
+                rows = [r for r in (rows if isinstance(rows, list) else [rows]) if isinstance(r, dict)]
                 has = [label for key, label in (("dep_gate", "gates"), ("dep_delayed", "delays"),
-                                                ("status", "status"), ("dep_estimated", "updated times")) if key in row]
+                                                ("status", "status"), ("dep_estimated", "updated times"))
+                       if any(r.get(key) not in (None, "") or (key == "dep_delayed" and key in r) for r in rows)]
+                # (an empty delay means on time; an empty gate on every flight means the plan leaves gates out)
                 lacks = [label for label in ("gates", "delays", "status", "updated times") if label not in has]
                 lines.append("✓ AirLabs: key works" + (f"; your plan gives {', '.join(has)}" if has else "") +
                              (f"; not {', '.join(lacks)} (the airline's app and emails, or FlightAware, fill those)"

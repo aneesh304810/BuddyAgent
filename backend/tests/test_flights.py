@@ -199,3 +199,10 @@ def test_a_missing_gate_is_explained_never_called_unposted():
     assert s["gate_sources"]["FlightAware"].startswith("not asked now: asked 0 minutes ago")
     fetch.row["dep_gate"] = "B52"
     assert "gate_sources" not in fl.lookup("AA1234", DAY)
+
+
+def test_the_source_test_judges_gates_on_a_busy_airport():
+    fetch = AirLabs()
+    fetch.row["dep_gate"] = None  # no departure with a gate: this plan leaves gates out
+    out = Flights(Memory(":memory:"), env={"BUDDY_AIRLABS_KEY": "k"}, fetch=fetch).test()
+    assert "dep_iata=JFK" in fetch.calls[0] and "not gates" in out.split("AirLabs")[1].split("\n")[0]
