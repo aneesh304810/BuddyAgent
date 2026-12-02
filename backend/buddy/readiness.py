@@ -14,10 +14,10 @@ Each strategy-lab rule, and the Signals book (the owner's $100,000 pretend pot),
   both       10 or more finished trades opened in a rising market and 10 in a falling one (the S&P 500 fund above or
              below its 200-day average that day), beating the S&P 500 in each
   time       finished trades spread over three months or more
-  replay     (lab rules) its five-year replay beat the market in both the earlier years and the latest stretch, and
+  replay     (lab rules) its ten-year replay beat the market in both the earlier years and the latest stretch, and
              the live record is no more than 2 points a trade behind the replay's
 
-The fast track (lab rules), weaker evidence than all six, shown as its own verdict: the five-year replay beat the
+The fast track (lab rules), weaker evidence than all six, shown as its own verdict: the ten-year replay beat the
 market in both stretches and in both rising and falling markets (10 or more replayed trades each), and the live
 picks agree: 30 or more finished over six weeks or more, beating the S&P 500 after costs, no more than 2 points a
 trade behind the replay. Live picks are the rule's funded trades and its shadow picks (the same stop, target and
@@ -140,14 +140,14 @@ def _lab(memory: Memory, today: date) -> tuple[list[dict], dict]:
             rec["average_vs_market"] >= past_rec["average_vs_market"] - REPLAY_GAP
         replay_ok = verdict.startswith("beat the market in both")
         tests = _tests(rec, up, down, span) + [{
-            "test": "Live trades match the five-year replay",
+            "test": "Live trades match the ten-year replay",
             "ok": replay_ok and close_enough,
             "shows": f"replay: {verdict} ({past_rec['closed']} trades, {_pct(past_rec['average_vs_market'])} a trade "
                      f"vs the S&P 500); live: {_pct(rec['average_vs_market'])}" if history else verdict}]
         p_up, p_down = past.get("rising_market") or {}, past.get("falling_market") or {}
         vs = rec["average_vs_market"]
         fast = [
-            {"test": "Five-year replay beat the market, earlier and lately", "ok": replay_ok,
+            {"test": "Ten-year replay beat the market, earlier and lately", "ok": replay_ok,
              "shows": f"{verdict} ({past_rec['closed']} trades)" if history else verdict},
             {"test": "Replay held up in rising and falling markets",
              "ok": (p_up.get("closed") or 0) >= EACH_MARKET and (p_down.get("closed") or 0) >= EACH_MARKET and
@@ -298,7 +298,7 @@ def check(memory: Memory, today: date | None = None) -> dict:
                    "leave out slippage, taxes and the pull to break the rules, so a paper record is not a promise. "
                    "Buddy never places a real order: any real trade is your decision, through your own broker.")
     elif fast:
-        verdict = (f"On the fast track: {', '.join(fast)} passed (a five-year replay that beat the market, and six "
+        verdict = (f"On the fast track: {', '.join(fast)} passed (a ten-year replay that beat the market, and six "
                    "weeks or more of live picks that agree with it). That is weaker evidence than all six tests: if "
                    "you try it with real money, start small. Buddy never places a real order.")
     else:
@@ -335,7 +335,12 @@ def check(memory: Memory, today: date | None = None) -> dict:
         focus = json.loads(memory.get(stratlab.FOCUS_KEY) or "{}")
     except (ValueError, ImportError):
         focus = {}
-    return {"verdict": verdict, "ready": ready, "fast_track": fast, "focus": focus, "rules": rules, "signals": signals, "lab_money": lab_money,
+    try:
+        replay_span = json.loads(memory.get("stratlab:replay") or "{}")
+    except ValueError:
+        replay_span = {}
+    return {"verdict": verdict, "ready": ready, "fast_track": fast, "focus": focus, "rules": rules,
+            "replay": {k: replay_span.get(k) for k in ("from", "to", "trades", "state")}, "signals": signals, "lab_money": lab_money,
             "models": models, "notes": notes, "as_of": today.isoformat(),
             "how": "Worked out by Buddy's code from the paper trades, after 0.2% costs, against the S&P 500 fund over "
                    "the same days. A trade counts once it has run its course. No AI model is used. Buddy never "

@@ -42,7 +42,7 @@ WHAT = {
                    "distance from highs and lows",
                    "Which rule opened the trade", "Whether the market was rising or falling that day",
                    "Company figures where a rule uses them: earnings surprise, margins, growth, debt",
-                   "Every closed trade, live and replayed over about five years of past prices"],
+                   "Every closed trade, live and replayed over about ten years of past prices"],
     "investing": ["Intelligence evidence for the company's technologies (records, growth, kinds, stage)",
                   "Good and bad headlines in 14 days, for the technology and the company",
                   "Evidence patterns that fired in the last 30 days",

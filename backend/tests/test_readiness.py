@@ -57,7 +57,7 @@ def test_a_rule_that_passes_everything_on_paper(memory):
         lab(memory, "momentum", TODAY - timedelta(days=40 + i * 4), 0.05, 0.01, "up" if i % 2 else "down")
     got = rule(readiness.check(memory, TODAY), "momentum")
     assert got["finished"]["closed"] == 40 and got["passed"] == 5
-    assert got["missing"] == ["Live trades match the five-year replay"]  # not replayed yet
+    assert got["missing"] == ["Live trades match the ten-year replay"]  # not replayed yet
     for i in range(40):  # its replay: beat the market earlier and in the latest stretch
         lab(memory, "momentum", date(2021, 1, 4) + timedelta(days=i * 30), 0.04, 0.01, "up" if i % 2 else "down",
             backfilled=True)

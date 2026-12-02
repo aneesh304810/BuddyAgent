@@ -114,3 +114,12 @@ class NoName:
 def test_the_source_is_named_after_where_the_prices_come_from():
     assert pricestore.source_of(NoName()) == "alpaca" and pricestore.source_of(object()) == "other"
     assert pricestore.source_of(Provider({})) == "test"
+
+
+def test_a_longer_window_is_fetched_once_even_when_the_service_has_less(memory):
+    provider = Provider({"AAA": series(300)})
+    pricestore.fetch(memory, provider, ["AAA"], days=250, today=TODAY)       # five years held, so to speak
+    pricestore.fetch(memory, provider, ["AAA"], days=1000, today=TODAY)      # ten asked for: the whole window again
+    assert provider.asked[-1] == (("AAA",), 1000)
+    pricestore.fetch(memory, provider, ["AAA"], days=1000, today=TODAY)      # the service has only 300 days:
+    assert provider.asked[-1] == (("AAA",), 10)                              # not asked for the whole window again

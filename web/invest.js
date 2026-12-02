@@ -332,9 +332,11 @@ function readyCard() {
       ${x.fast ? `<p class="note" style="margin:4px 0 0">Fast track</p><ul class="why" style="list-style:none;padding-left:4px">${x.fast.tests.map(tick).join("")}</ul>` : ""}</details>`;
   const fo = r.focus || {};
   const trading = (r.rules || []).filter((x) => x.trading), paused = (r.rules || []).filter((x) => !x.trading);
-  const focusLine = (fo.keys || []).length
-    ? `<p class="note">Focus this month (chosen ${esc(fo.chosen || "")} by the five-year replay): ${trading.filter((x) => !x.variant_of).map((x) => esc(x.name)).join(", ")}, each with a 10-day version where it holds longer.${(fo.filled || []).length ? ` ${(r.rules || []).filter((x) => (fo.filled || []).includes(x.key)).map((x) => esc(x.name)).join(", ")} only ${(fo.filled || []).length === 1 ? "fills a place" : "fill places"}: ${(fo.filled || []).length === 1 ? "its" : "their"} replay did not beat the market.` : ""} The other rules are paused; their records are kept.</p>`
-    : `<p class="note">No focus yet${fo.note ? ": " + esc(fo.note) : ""}. Every rule trades until the five-year replay can rank them.</p>`;
+  const rp = r.replay || {};
+  const span = rp.from ? `<p class="note">The replay covers ${esc(rp.from)} to ${esc(rp.to)} (${esc(rp.trades)} past trades), as far back as the price service goes.</p>` : "";
+  const focusLine = span + ((fo.keys || []).length
+    ? `<p class="note">Focus this month (chosen ${esc(fo.chosen || "")} by the ten-year replay): ${trading.filter((x) => !x.variant_of).map((x) => esc(x.name)).join(", ")}, each with a 10-day version where it holds longer.${(fo.filled || []).length ? ` ${(r.rules || []).filter((x) => (fo.filled || []).includes(x.key)).map((x) => esc(x.name)).join(", ")} only ${(fo.filled || []).length === 1 ? "fills a place" : "fill places"}: ${(fo.filled || []).length === 1 ? "its" : "their"} replay did not beat the market.` : ""} The other rules are paused; their records are kept.</p>`
+    : `<p class="note">No focus yet${fo.note ? ": " + esc(fo.note) : ""}. Every rule trades until the ten-year replay can rank them.</p>`);
   const potLine = `<p>You started with <b>${usd(pot.started_with)}</b>. It is worth <b>${usd(pot.now)}</b> now (${pct(pot.change)})${pot.sp500_would_be ? `; the same money in the S&amp;P 500 fund since ${esc(pot.since)} would be ${usd(pot.sp500_would_be)} (${money(pot.vs_sp500)} against it)` : ""}.${pot.unpriced ? ` ${esc(pot.unpriced)} open trades have no price yet.` : ""}</p>`;
   const models = (r.models || []).map((m) => `<li><span class="${m.ok ? "gain" : "loss"}">${m.ok ? "✓" : "✗"}</span> <b>${esc(m.name)}</b>: ${esc(m.says)}</li>`).join("");
   return card("Ready for real money?", `<p><b>${esc(r.verdict)}</b></p>${potLine}

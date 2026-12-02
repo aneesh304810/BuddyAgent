@@ -100,7 +100,7 @@ index: every internal error so far involved a table that had one, and the price 
 ```text
 Daily stock prices, kept. Every daily price Buddy fetches for the strategy lab is stored in the price book, so
 the history does not depend on a provider's free plan, a test can be repeated, and a replay does not download
-five years of prices every time.
+ten years of prices every time.
 
   keep     each symbol's daily open, high, low, close and volume, with the source it came from and when it was
            fetched. Market data only: nothing about the owner.

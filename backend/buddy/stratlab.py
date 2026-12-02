@@ -39,7 +39,7 @@ rule below open paper trades by itself. No AI decides a trade, and no real order
                the market then. A model is used only if it passes the core's tests; then each new trade shows
                its odds. The rules keep trading either way, so the data keeps coming.
 
-  Focus        up to five rules with the strongest five-year replay (beat the market in both the earlier years and
+  Focus        up to five rules with the strongest ten-year replay (beat the market in both the earlier years and
                the latest stretch first, then by how much) trade; the rest are paused, their records kept. Chosen
                again at the start of each month, so luck in one month cannot keep a rule in.
   10-day       each focused rule with a longer holding time also runs as a 10-day version, so finished results
@@ -73,7 +73,7 @@ STOP_MIN, STOP_MAX, STOP = 0.04, 0.12, 0.07
 DAY_KEY, REPLAY_KEY = "stratlab:day", "stratlab:replay"
 LAB_POT, SHADOW_A_DAY, FOCUS_N = 100_000.0, 10, 5
 SHORT_HOLD, SHORT_SUFFIX, FOCUS_KEY = 10, "_10d", "stratlab:focus"
-REPLAY_MONTHS, WINDOW = 60, 260  # how far back history is replayed; the days of prices a rule may look at
+REPLAY_MONTHS, WINDOW = 120, 260  # how far back history is replayed; the days of prices a rule may look at
 STRATEGIES = {  # key -> (name, the rule in words, what it reads, days held at most)
     "trend": ("Trend following", "Above the 50-day average, itself above the 200-day, at a 20-day high", "Price", 28),
     "momentum": ("Momentum", "The three strongest over six months, each above its 200-day average", "Price", 28),
@@ -380,7 +380,7 @@ def trading(memory: Memory, specs: dict | None = None) -> dict:
 
 
 def choose_focus(memory: Memory, today: date | None = None, force: bool = False) -> dict:
-    """Up to FOCUS_N rules with the strongest five-year replay, chosen again at the start of each month: those that
+    """Up to FOCUS_N rules with the strongest ten-year replay, chosen again at the start of each month: those that
     beat the market in both the earlier years and the latest stretch first, then by their result a trade against
     the market. Needs the replay (30 or more replayed trades a rule)."""
     today = today or local_now().date()
@@ -438,7 +438,7 @@ def features_of(strategy: str, features: dict, regime: str) -> dict:
     return x
 
 
-def model_rows(memory: Memory, limit: int = 6000) -> list[dict]:
+def model_rows(memory: Memory, limit: int = 20000) -> list[dict]:
     """Closed lab trades (live and replayed) as rows for the learning core: did the trade make money after costs?"""
     _ready(memory)
     got = []
@@ -583,7 +583,8 @@ def replay_in_background(memory: Memory, keys: list[str] | None = None) -> str:
             memory.set(REPLAY_KEY, json.dumps({"state": "failed", "at": local_now().isoformat(timespec="minutes"),
                                                "why": f"{type(e).__name__}: {str(e)[:120]}"}))
     threading.Thread(target=work, name="lab-replay", daemon=True).start()
-    return "Replaying the rules over past prices. This takes a minute or two; refresh to see the result."
+    return ("Replaying the rules over about ten years of past prices. This takes several minutes; refresh to see "
+            "the result.")
 
 
 def _insiders(memory: Memory, today: date) -> dict:
@@ -649,7 +650,7 @@ def run(memory: Memory, today: date | None = None, data=None, insiders: dict | N
     before = focus(memory)
     chosen = choose_focus(memory, today)
     new = [k + SHORT_SUFFIX for k in chosen.get("keys") or [] if k not in (before or [])]
-    if new and real:  # a newly focused rule's 10-day version: its five-year replay, in the background
+    if new and real:  # a newly focused rule's 10-day version: its ten-year replay, in the background
         replay_in_background(memory, new)
     held = _run(memory, "SELECT strategy, symbol FROM lab_trades WHERE status = 'open'") + \
         _run(memory, "SELECT strategy, symbol FROM lab_shadow WHERE status = 'open'")

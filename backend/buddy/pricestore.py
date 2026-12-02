@@ -1,6 +1,6 @@
 """Daily stock prices, kept. Every daily price Buddy fetches for the strategy lab is stored in the price book, so
 the history does not depend on a provider's free plan, a test can be repeated, and a replay does not download
-five years of prices every time.
+ten years of prices every time.
 
   keep     each symbol's daily open, high, low, close and volume, with the source it came from and when it was
            fetched. Market data only: nothing about the owner.
@@ -18,6 +18,7 @@ providers are kept apart and never mixed in one series.
 """
 
 import csv
+import json
 import logging
 import os
 import tempfile
@@ -121,7 +122,12 @@ def _fetch(memory: Memory, data, symbols: list[str], days: int, today: date) -> 
     have = held(memory, symbols, source)
     want_from = (today - timedelta(days=days)).isoformat()
     # a symbol never seen, or held from too late a start, needs its whole window; the rest only the recent days
-    whole = [s for s in symbols if s not in have or (have[s]["first"] > want_from and have[s]["days"] < days * 0.6)]
+    try:  # the first day the service gave for each symbol when its whole window was asked for: nothing older exists
+        earliest = json.loads(memory.get(f"prices:earliest:{source}") or "{}")
+    except ValueError:
+        earliest = {}
+    whole = [s for s in symbols if s not in have or (have[s]["first"] > want_from and have[s]["days"] < days * 0.6
+                                                     and earliest.get(s) != have[s]["first"])]
     tail = [s for s in symbols if s not in whole]
     if tail:
         gap = max((today - date.fromisoformat(min(have[s]["last"] for s in tail))).days, 0) + TAIL_EXTRA
@@ -141,7 +147,11 @@ def _fetch(memory: Memory, data, symbols: list[str], days: int, today: date) -> 
         keep(memory, {s: bs for s, bs in got.items() if s not in restated}, source)
         whole += restated
     if whole:
-        keep(memory, data.bars("us", whole, days=days), source, replace=True)
+        got = data.bars("us", whole, days=days)
+        keep(memory, got, source, replace=True)
+        short = (date.fromisoformat(want_from) + timedelta(days=7)).isoformat()  # weekends and holidays aside
+        earliest.update({s: bs[0]["d"] for s, bs in got.items() if bs and bs[0]["d"] > short})  # gave less: no older
+        memory.set(f"prices:earliest:{source}", json.dumps(earliest))
     return load(memory, symbols, source, days)
 
 

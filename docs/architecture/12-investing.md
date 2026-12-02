@@ -371,7 +371,7 @@ rule below open paper trades by itself. No AI decides a trade, and no real order
                the market then. A model is used only if it passes the core's tests; then each new trade shows
                its odds. The rules keep trading either way, so the data keeps coming.
 
-  Focus        up to five rules with the strongest five-year replay (beat the market in both the earlier years and
+  Focus        up to five rules with the strongest ten-year replay (beat the market in both the earlier years and
                the latest stretch first, then by how much) trade; the rest are paused, their records kept. Chosen
                again at the start of each month, so luck in one month cannot keep a rule in.
   10-day       each focused rule with a longer holding time also runs as a 10-day version, so finished results
@@ -411,10 +411,10 @@ Each strategy-lab rule, and the Signals book (the owner's $100,000 pretend pot),
   both       10 or more finished trades opened in a rising market and 10 in a falling one (the S&P 500 fund above or
              below its 200-day average that day), beating the S&P 500 in each
   time       finished trades spread over three months or more
-  replay     (lab rules) its five-year replay beat the market in both the earlier years and the latest stretch, and
+  replay     (lab rules) its ten-year replay beat the market in both the earlier years and the latest stretch, and
              the live record is no more than 2 points a trade behind the replay's
 
-The fast track (lab rules), weaker evidence than all six, shown as its own verdict: the five-year replay beat the
+The fast track (lab rules), weaker evidence than all six, shown as its own verdict: the ten-year replay beat the
 market in both stretches and in both rising and falling markets (10 or more replayed trades each), and the live
 picks agree: 30 or more finished over six weeks or more, beating the S&P 500 after costs, no more than 2 points a
 trade behind the replay. Live picks are the rule's funded trades and its shadow picks (the same stop, target and
@@ -459,12 +459,12 @@ asks every app for), and keeps:
              and tickers; options and names that do not match are left out, and counted)
   moves      against the firm's filing before: a new position, or one added to by a quarter or more
   dates      every filing is known only from the day it was filed, never from the quarter it covers, so the
-             strategy lab's five-year replay uses nothing before it was public
+             strategy lab's ten-year replay uses nothing before it was public
 
 What the lab reads (stratlab.py): pros_buying, how many tracked firms newly bought or added to a stock in their
 latest filing (counted for 135 days after it was filed, until the next is due), and pros_holding, how many hold it.
-The "Copy the pros" rule buys what two or more of them bought. Five years of filings are read so the replay can test
-it. A firm's own name as SEC has it is shown beside each one, so a wrong SEC number is easy to see.
+The "Copy the pros" rule buys what two or more of them bought. Ten years of filings are read so the replay can
+test it. A firm's own name as SEC has it is shown beside each one, so a wrong SEC number is easy to see.
 
 No AI model is involved, and nothing is bought: these are paper picks like every other rule's.
 ```
@@ -676,7 +676,7 @@ when something looks empty, "Load everything" runs them one after another in the
 
   1  the recommended watchlist     from the Intelligence evidence
   2  today's lab trades            each rule's picks from daily prices
-  3  the replay over past prices   every rule's record on about five years of history
+  3  the replay over past prices   every rule's record on about ten years of history
   4  factor returns                the yardsticks from the Kenneth French data library
   5  the research queue            new papers from arXiv, and the notebooks of the open-source starting points
   6  news sentiment                when one of its two keys is set

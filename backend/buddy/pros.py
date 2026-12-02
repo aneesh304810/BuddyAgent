@@ -9,12 +9,12 @@ asks every app for), and keeps:
              and tickers; options and names that do not match are left out, and counted)
   moves      against the firm's filing before: a new position, or one added to by a quarter or more
   dates      every filing is known only from the day it was filed, never from the quarter it covers, so the
-             strategy lab's five-year replay uses nothing before it was public
+             strategy lab's ten-year replay uses nothing before it was public
 
 What the lab reads (stratlab.py): pros_buying, how many tracked firms newly bought or added to a stock in their
 latest filing (counted for 135 days after it was filed, until the next is due), and pros_holding, how many hold it.
-The "Copy the pros" rule buys what two or more of them bought. Five years of filings are read so the replay can test
-it. A firm's own name as SEC has it is shown beside each one, so a wrong SEC number is easy to see.
+The "Copy the pros" rule buys what two or more of them bought. Ten years of filings are read so the replay can
+test it. A firm's own name as SEC has it is shown beside each one, so a wrong SEC number is easy to see.
 
 No AI model is involved, and nothing is bought: these are paper picks like every other rule's.
 """
@@ -43,7 +43,7 @@ FUNDS = {  # SEC number (CIK) -> (the firm, its best-known investor)
     "0001167483": ("Tiger Global Management", "Chase Coleman"),
     "0001709323": ("Himalaya Capital Management", "Li Lu"),
 }
-QUARTERS, FRESH_DAYS, ADDED, WEEK_DAYS = 20, 135, 0.25, 7
+QUARTERS, FRESH_DAYS, ADDED, WEEK_DAYS = 40, 135, 0.25, 7
 EXTRA_KEY, OFF_KEY, STATE_KEY = "pros:extra_funds", "pros:removed_funds", "pros:state"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pro_filings (
@@ -154,7 +154,7 @@ def _call(memory: Memory, url: str, env=None, fetch=None, raw: bool = False):
 
 
 def refresh(memory: Memory, env=None, fetch=None, quarters: int = QUARTERS) -> dict:
-    """Read new 13F filings of every tracked firm (up to five years back the first time)."""
+    """Read new 13F filings of every tracked firm (up to ten years back the first time)."""
     _ready(memory)
     names = _tickers(memory, env, fetch)
     state = {"at": local_now().isoformat(timespec="minutes"), "funds": {}, "new_filings": 0}
@@ -164,10 +164,20 @@ def refresh(memory: Memory, env=None, fetch=None, quarters: int = QUARTERS) -> d
         except Exception as e:  # noqa: BLE001 - one firm failing never stops the rest
             state["funds"][cik] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
             continue
-        recent = (sub.get("filings") or {}).get("recent") or {}
-        rows = [(f, a, d, p) for f, a, d, p in zip(recent.get("form") or [], recent.get("accessionNumber") or [],
-                                                     recent.get("filingDate") or [], recent.get("reportDate") or [])
-                if f == "13F-HR"][:quarters]
+        def thirteen_f(page: dict) -> list[tuple]:
+            return [(f, a, d, p) for f, a, d, p in zip(page.get("form") or [], page.get("accessionNumber") or [],
+                                                         page.get("filingDate") or [], page.get("reportDate") or [])
+                    if f == "13F-HR"]
+        rows = thirteen_f((sub.get("filings") or {}).get("recent") or {})
+        for older in (sub.get("filings") or {}).get("files") or []:  # a busy filer's older filings are on more pages
+            if len(rows) >= quarters or not older.get("name"):
+                break
+            try:
+                rows += thirteen_f(_call(memory, f"https://data.sec.gov/submissions/{older['name']}", env, fetch) or {})
+            except Exception:  # noqa: BLE001 - the recent ones still count
+                log.info("pros: an older submissions page could not be read", exc_info=True)
+                break
+        rows = rows[:quarters]
         sec_name = str(sub.get("name") or "")
         first = (firm.split() or [""])[0].upper()
         state["funds"][cik] = {"sec_name": sec_name, "filings": len(rows),

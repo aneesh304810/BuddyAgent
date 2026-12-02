@@ -334,7 +334,7 @@ is used.
 
 So the lab's rules and model can be judged in a couple of months instead of half a year:
 
-- **Focus.** Up to five rules trade: those whose five-year replay beat the market after costs, the ones that did so
+- **Focus.** Up to five rules trade: those whose ten-year replay beat the market after costs, the ones that did so
   in both the earlier years and the latest stretch first. If fewer than four did, the next best fill in (and the
   card says so). The rest are paused, their records kept. Chosen again at the start of each month, so one lucky
   month cannot keep a rule in; with no replay yet, every rule trades.
@@ -346,7 +346,7 @@ So the lab's rules and model can be judged in a couple of months instead of half
 - **The budget.** The lab's money in open trades stays within $100,000, at most three funded picks a rule a day;
   picks over the budget become shadow picks. When a trained model is in use, the picks with its best odds are funded
   first.
-- **More figures for the model**, worked out from prices so the five-year replay has them too: how the sector fund
+- **More figures for the model**, worked out from prices so the ten-year replay has them too: how the sector fund
   the stock moves with most has done against the S&P 500 over three months, and the stock against that fund; and
   the days since its last day on three times its usual volume (often earnings). Live picks also carry the week's
   news tone when the news keys are set.
@@ -354,7 +354,7 @@ So the lab's rules and model can be judged in a couple of months instead of half
 ## Classic playbooks and copying the pros (`strategy_seeds.py`, `pros.py`)
 
 **Classic playbooks.** Four well-known trading methods, written as lab rules in Buddy's own words from their public
-descriptions, long only, using only what daily prices show (so each can be replayed over five years). Each lists
+descriptions, long only, using only what daily prices show (so each can be replayed over ten years). Each lists
 what it leaves out. They load as proposed: nothing trades until you approve one in the Trading tab.
 
 | Rule | Buys | Sells |
@@ -370,7 +370,7 @@ the latest three months counting double, as a percentile among the stocks Buddy 
 rising (the S&P 500 fund above its 200-day average).
 
 **Copy the pros.** Buddy reads the quarterly 13F filings of nine well-known firms at SEC EDGAR (Berkshire Hathaway,
-Pershing Square, Scion, Duquesne Family Office, Baupost, Greenlight, Third Point, Tiger Global, Himalaya), five years
+Pershing Square, Scion, Duquesne Family Office, Baupost, Greenlight, Third Point, Tiger Global, Himalaya), ten years
 of them, once a week (Money → Invest → Copy the pros, or "what did the pros buy?"). Each firm shows its newest
 positions, the ones it added to by a quarter or more, what it sold, its biggest holdings, and the name SEC has for its
 number (so a wrong number is easy to see); you can follow another firm by its SEC number or stop following one.
@@ -400,7 +400,7 @@ pretend pot), against the tests a strategy should pass before anyone risks real 
 | Beat the market | the average trade beat the S&P 500 fund over the same days, after costs |
 | Rising and falling markets | 10 or more finished trades opened in each (the S&P 500 fund above or below its 200-day average that day), beating the S&P 500 in each |
 | Time | the finished trades are spread over three months or more |
-| The replay (lab rules) | the five-year replay beat the market in the earlier years and the latest stretch, and the live record is no more than 2 points a trade behind it |
+| The replay (lab rules) | the ten-year replay beat the market in the earlier years and the latest stretch, and the live record is no more than 2 points a trade behind it |
 
 **Only finished trades count.** A trade counts once it was opened at least its holding time ago (28 days for most
 rules, 10 for buy the dip). Before that it can close only at its stop or its target, and the stop is half as far
@@ -417,7 +417,7 @@ the lab by its result a trade. The Signals book's avoid calls hold no money and 
 trained but not used (the tests they failed), or not trained yet (how many judged trades they have of 200).
 
 **The fast track** (lab rules) is weaker evidence than all six tests and is shown as its own verdict: the
-five-year replay beat the market after costs in both the earlier years and the latest stretch, and in both rising
+ten-year replay beat the market after costs in both the earlier years and the latest stretch, and in both rising
 and falling markets (10 or more replayed trades each); and the live picks agree: 30 or more finished over six
 weeks or more, beating the S&P 500 after costs, no more than 2 points a trade behind the replay. Live picks are the
 rule's funded trades and its shadow picks (below).
@@ -471,7 +471,7 @@ morning. No AI decides a trade and nothing real is ever bought.
 
 ### History, and strategies you add
 
-**History.** Every rule in the lab is also replayed over the past five years of daily prices, one day at a
+**History.** Every rule in the lab is also replayed over about the past ten years of daily prices (as far back as the price service goes; the Trading tab shows the span), one day at a
 time, each day seeing only the prices up to that day. Those trades are kept apart from the live paper
 trades and shown in their own column, so a rule can be judged without waiting months. Two things flatter
 the past and the page says so: the list of companies is today's (those that failed are missing), and no
@@ -741,7 +741,7 @@ It never approves a rule and never starts one trading.
 
 ## Daily prices are kept (`pricestore.py`)
 
-Daily stock prices used to be downloaded each time and thrown away; a replay fetched about five years of them on
+Daily stock prices used to be downloaded each time and thrown away; a replay fetched about ten years of them on
 every run. They are now kept in the price book (`daily_prices`: symbol, day, source, open, high, low, close, volume,
 when fetched).
 

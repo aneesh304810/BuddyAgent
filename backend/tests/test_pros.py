@@ -169,3 +169,25 @@ def test_the_model_and_its_rows_download_and_a_replay_marks_it_to_retrain(monkey
     assert not modeltrain.readiness(memory, "lab")["train_now"]
     memory.set("modeltrain:fresh:lab", "2026-12-02")
     assert modeltrain.readiness(memory, "lab")["train_now"]
+
+
+def test_a_busy_filer_s_older_13fs_come_from_its_older_pages(memory, monkeypatch):
+    monkeypatch.setattr(pros, "FUNDS", {"0001067983": ("Berkshire Hathaway", "Warren Buffett")})
+    asked = []
+    inner = sec(asked)
+
+    def fetch(url, data=None, headers=None):
+        if "/submissions/CIK0001067983.json" in url:
+            asked.append(url)
+            return json.dumps({"name": "BERKSHIRE HATHAWAY INC", "filings": {
+                "recent": {"form": ["4", "13F-HR"], "accessionNumber": ["y", "0001-26-000003"],
+                           "filingDate": ["2026-11-20", "2026-11-14"], "reportDate": ["", "2026-09-30"]},
+                "files": [{"name": "CIK0001067983-submissions-001.json"}]}}).encode()
+        if url.endswith("submissions-001.json"):
+            asked.append(url)
+            return json.dumps({"form": ["13F-HR"], "accessionNumber": ["0001-26-000002"], "filingDate": ["2026-08-14"],
+                               "reportDate": ["2026-06-30"]}).encode()
+        return inner(url, data, headers)
+    assert pros.refresh(memory, ENV, fetch, quarters=2)["new_filings"] == 2
+    assert any(u.endswith("submissions-001.json") for u in asked)
+    assert pros.timeline(memory)("2026-11-20")["NVDA"] == (1, 1)  # new against the older filing

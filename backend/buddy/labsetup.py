@@ -5,7 +5,7 @@ when something looks empty, "Load everything" runs them one after another in the
 
   1  the recommended watchlist     from the Intelligence evidence
   2  today's lab trades            each rule's picks from daily prices
-  3  the replay over past prices   every rule's record on about five years of history
+  3  the replay over past prices   every rule's record on about ten years of history
   4  factor returns                the yardsticks from the Kenneth French data library
   5  the research queue            new papers from arXiv, and the notebooks of the open-source starting points
   6  news sentiment                when one of its two keys is set
