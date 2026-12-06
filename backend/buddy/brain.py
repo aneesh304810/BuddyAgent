@@ -304,7 +304,7 @@ class Brain:
         locked = row["vault"] and not Library(self.memory).unlocked(row["item_id"])
         return {"source": "document", "id": row["item_id"], "file": row["name"], "title": row["title"],
                 "kind": row["kind"], "part": row["n"] + 1, "added": row["added_at"][:10],
-                "text": "[vault item: ask the user before opening it]" if locked else row["text"][:800]}
+                "text": library_vault_note() if locked else row["text"][:800]}
 
     # --- Buddy's own notes: the knowledge that grows ------------------------------------------------
     def add_note(self, kind: str, title: str, text: str, source: str = "", days: int | None = None) -> list[int]:
@@ -587,3 +587,8 @@ async def run_tool(brain: Brain, args: dict) -> str:
     if action == "dates":
         return json.dumps(brain.dates(), ensure_ascii=False) if brain.dates() else "No dates being watched yet."
     return json.dumps(brain.status())
+
+
+def library_vault_note() -> str:
+    from .library import VAULT_NOTE  # noqa: PLC0415
+    return VAULT_NOTE

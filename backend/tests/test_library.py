@@ -82,7 +82,7 @@ def test_vault_items_stay_locked_until_the_user_says_yes(tmp_path, monkeypatch):
     item = lib.add("passport.jpg", photo)
     done = asyncio.run(lib.ingest(item["id"], photo))
     assert done["vault"] == 1 and "in the vault" in library.report(done)
-    assert lib.search("passport")[0]["text"].startswith("[vault item")
+    assert lib.search("passport")[0]["text"].startswith("[a private (vault) document")
     assert lib.open(item["id"])["locked"]
 
     class Thrift:
