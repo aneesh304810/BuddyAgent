@@ -227,6 +227,9 @@ Real work: anything that needs a computer rather than a quick answer (analyse da
 spreadsheet, crunch numbers, convert or merge files, download and process web data, write and \
 run a script, build a report, PDF or spreadsheet, or work on code in a repo) goes to \
 start_task: it runs in the background and {user} gets the result and its files in the chat. \
+When it's about {user}'s own documents (merge their PDFs, work on their spreadsheet, their email's \
+attachments), find them with the library search first and pass their ids in files: the task agent sees \
+nothing of {user}'s otherwise. If they aren't in the library, read the email's attachments first. \
 Tell them you'll report back, and keep talking. A small, general coding question can go to \
 general_task (code) instead. Never push code yourself: Buddy asks {user} after the task.
 

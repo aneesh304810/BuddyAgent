@@ -12,6 +12,7 @@ import pytest
 from buddy import codejob, sandbox
 from buddy.jobs import JobContext, JobRunner
 from buddy.memory import Memory
+from buddy.tools import ToolError
 
 SPEC = importlib.util.spec_from_file_location(
     "sandboxd", Path(__file__).resolve().parents[2] / "deploy" / "sandbox" / "sandboxd.py")
@@ -328,3 +329,78 @@ def test_claude_issue_only_on_buddys_repo_and_labelled(sbx, monkeypatch):
     monkeypatch.setattr(mod, "TOKEN", "")
     with pytest.raises(mod.Refused):
         mod.handle({"op": "claude_issue", "title": "Fix it", "body": "the briefing repeats every minute"})
+
+
+def test_a_task_gets_the_owners_documents_and_works_offline(monkeypatch, tmp_path):
+    from buddy import library
+    monkeypatch.setattr(library, "LIB_DIR", tmp_path / "lib")
+    mem = Memory(":memory:")
+    lib = library.Library(mem)
+    eta = lib.add("TA-WM2584KZGV.pdf", b"%PDF-1.4 eta one", vault=True)
+    note = lib.add("packing list.pdf", b"%PDF-1.4 list")
+    calls = []
+
+    async def fake_call(op, socket_path=None, timeout=1900, **args):
+        calls.append((op, args))
+        return {"files": []} if op == "outputs" else {"exit_code": 0, "output": ""}
+    monkeypatch.setattr(sandbox, "call", fake_call)
+    monkeypatch.setattr(sandbox, "available", lambda path=None: True)
+    submitted, asked = [], []
+
+    class Runner:
+        memory = mem
+
+        def started_today(self, kind):
+            return 0
+
+        def submit(self, kind, title, params):
+            submitted.append(params)
+
+    class Thrift:
+        def ask_action(self, question, action):
+            asked.append(question)
+            return question
+    out = asyncio.run(codejob.run_code_tool(Runner(), "start_task", {"task": "merge the Kenya eTAs into one PDF",
+                                                                     "files": [eta["id"], "packing list.pdf"]}, Thrift()))
+    assert asked and "TA-WM2584KZGV.pdf" in asked[0] and "no internet" in asked[0] and not submitted  # private: asks
+    out = asyncio.run(codejob.run_code_tool(Runner(), "start_task", {"task": "count the pages", "files": [note["id"]]},
+                                            Thrift()))
+    assert "1 of your documents" in out and submitted[-1]["files"] == [{"id": note["id"], "name": "packing list.pdf"}]
+    with pytest.raises(ToolError):
+        asyncio.run(codejob.run_code_tool(Runner(), "start_task", {"task": "x", "files": ["no such file"]}, Thrift()))
+    # the job: the documents are decrypted into input/, and every command runs with no internet
+    script = [[SimpleNamespace(type="tool_use", name="run_command", input={"command": "python merge.py"}, id="a")],
+              [SimpleNamespace(type="tool_use", name="install_tool", input={"names": ["qpdf"]}, id="b")],
+              [SimpleNamespace(type="tool_use", name="finish", input={"summary": "Merged.", "checked": "3 pages"},
+                               id="c")]]
+    seen = []
+
+    class Stream:
+        def __init__(self, content, kw):
+            self.content = content
+            seen.append(kw)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get_final_message(self):
+            return SimpleNamespace(content=self.content, stop_reason="tool_use", model="claude-sonnet-5-5",
+                                   usage=SimpleNamespace(input_tokens=10, output_tokens=5))
+    monkeypatch.setattr(codejob.client.beta.messages, "stream", lambda **kw: Stream(script.pop(0), kw))
+    JobRunner(mem, None)
+    mem.db.execute("INSERT INTO jobs (id, kind, title, params, status, created_at) VALUES (7, 'code', 't', '{}', "
+                   "'running', '2026')")
+    job = {"id": 7, "title": "Merge", "params": {"task": "merge", "workspace": "merge-ab12",
+                                                 "files": [{"id": eta["id"], "name": "TA-WM2584KZGV.pdf"},
+                                                           {"id": note["id"], "name": "packing list.pdf"}]}}
+    result = asyncio.run(codejob.run_code_task(job, JobContext(mem, job)))
+    writes = [a for op, a in calls if op == "write_b64"]
+    assert [w["path"] for w in writes] == ["input/TA-WM2584KZGV.pdf", "input/packing list.pdf"]
+    assert base64.b64decode(writes[0]["content_b64"]) == b"%PDF-1.4 eta one"
+    runs = [a for op, a in calls if op == "run"]
+    assert runs and all(r.get("network") is False for r in runs)
+    assert "/work/input/: TA-WM2584KZGV.pdf, packing list.pdf" in seen[0]["system"] and "no internet" in seen[0]["system"]
+    assert "**Given:** TA-WM2584KZGV.pdf, packing list.pdf" in result.report

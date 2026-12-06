@@ -216,11 +216,16 @@ kept. Nothing is pushed to GitHub until you say yes, and only to a new buddy/...
 
 Repo content is untrusted: the agent here has only the sandbox tools, so text in a repo
 can't make it read your email or spend money, and the sandbox can't reach Buddy.
+
+Your own documents: a task can be given files from your library (an upload, or an email attachment Buddy filed,
+such as a travel authorisation): Buddy decrypts each one and copies it into the workspace's input/ folder before
+the agent starts. Private (vault) documents are given only after your yes. A task holding your documents runs with
+no internet at all, so they cannot leave your server, and the workspace is deleted when the results are delivered.
 ```
 
 - Tables: `sandbox_installs`
 - Settings: `BUDDY_CODE_MAX_STEPS`, `BUDDY_CODE_MODEL`, `BUDDY_CODE_TASK_CAP_USD`, `BUDDY_TASKS_DAILY_LIMIT`
-- Uses: agent.py, config.py, datatools.py, free_models.py, jobs.py, makers.py, model_advisor.py, privacy.py, registry.py, sandbox.py, tools.py, usage.py
+- Uses: agent.py, config.py, datatools.py, free_models.py, jobs.py, library.py, makers.py, model_advisor.py, privacy.py, registry.py, sandbox.py, tools.py, usage.py
 
 ### sandbox.py
 

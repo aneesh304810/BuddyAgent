@@ -11,8 +11,14 @@ kept. Nothing is pushed to GitHub until you say yes, and only to a new buddy/...
 
 Repo content is untrusted: the agent here has only the sandbox tools, so text in a repo
 can't make it read your email or spend money, and the sandbox can't reach Buddy.
+
+Your own documents: a task can be given files from your library (an upload, or an email attachment Buddy filed,
+such as a travel authorisation): Buddy decrypts each one and copies it into the workspace's input/ folder before
+the agent starts. Private (vault) documents are given only after your yes. A task holding your documents runs with
+no internet at all, so they cannot leave your server, and the workspace is deleted when the results are delivered.
 """
 
+import base64
 import json
 import logging
 import os
@@ -35,14 +41,15 @@ COST = (1.50, "about 50 cents to 3 dollars")      # repo work: Buddy asks first
 QUICK_COST = (0.40, "usually under 50 cents")      # one-off tasks: start straight away (still capped)
 DAILY_LIMIT = int(os.getenv("BUDDY_TASKS_DAILY_LIMIT", "10"))
 MAX_OUTPUTS = 10
+MAX_INPUTS, MAX_INPUT_BYTES = 10, 15_000_000  # files from the library a task may be given (the sandbox's limit)
 OUTPUT_TYPES = {"png", "jpg", "pdf", "csv", "xlsx", "docx", "pptx", "txt", "md", "json", "zip"}
 OUTPUT_FOR_CLAUDE = 12_000
 
 SYSTEM = """You are {user}'s capable assistant with a computer, doing a task for them in an isolated
 workspace: a Linux container with Python 3.12 (pandas, openpyxl, matplotlib, python-docx,
-python-pptx, pypdf, reportlab, requests, beautifulsoup4, pillow), Node, git and ripgrep, with
-internet access; no secrets and no access to anything of {user}'s. Your working folder is
-/work{repo_note}.
+python-pptx, pypdf, reportlab, requests, beautifulsoup4, pillow), Node, git and ripgrep, {net_note};
+no secrets, and nothing of {user}'s except any files given for this task. Your working folder is
+/work{repo_note}.{input_note}
 
 Work like this: understand the task, make a short plan, do it step by step, and check the result
 (run it, open the file, look at the numbers). If something fails, read the error and fix the
@@ -107,10 +114,11 @@ def _cut(text: str, limit: int = OUTPUT_FOR_CLAUDE) -> str:
     return text if len(text) <= limit else text[:limit // 2] + f"\n[... {len(text) - limit} characters cut ...]\n" + text[-limit // 2:]
 
 
-async def _tool(ws: str, name: str, args: dict, log_lines: list[str]) -> str:
+async def _tool(ws: str, name: str, args: dict, log_lines: list[str], offline: bool = False) -> str:
     try:
         if name == "run_command":
-            r = await sandbox.call("run", workspace=ws, command=args["command"], timeout=int(args.get("timeout") or 300))
+            r = await sandbox.call("run", workspace=ws, command=args["command"], timeout=int(args.get("timeout") or 300),
+                                   **({"network": False} if offline else {}))
             log_lines.append(f"$ {args['command'][:200]}  → exit {r['exit_code']}")
             return f"exit code {r['exit_code']}\n{_cut(r['output'])}"
         if name == "write_file":
@@ -141,6 +149,9 @@ async def _tool(ws: str, name: str, args: dict, log_lines: list[str]) -> str:
             return (f"Saved the tool {r['saved']}: later tasks find it with find_tools, and Buddy can run it with "
                     f"process_data.{github} Mention it in your summary.")
         if name == "install_tool":
+            if offline:
+                return ("This task has no internet (it holds the owner's documents): use the tools already "
+                        "installed (pypdf, pillow, pandas, python-docx, reportlab...).")
             names = [n for n in (args.get("names") or []) if re.fullmatch(r"[A-Za-z0-9_.-]{1,60}", str(n))]
             if not names:
                 return "Give tool names from find_tools."
@@ -230,11 +241,19 @@ async def run_code_task(job: dict, ctx: JobContext) -> JobResult:
                     raise JobFailed("Couldn't clone it: " + cloned["output"][-300:])
         if params.get("fresh") and repo:  # a retry after a free model's attempt: start from clean code
             await sandbox.call("run", workspace=ws, command="git reset -q --hard && git clean -qfd", timeout=60)
+        given = await _give_files(ctx.memory, ws, params.get("files") or [])
     except sandbox.SandboxError as e:
         raise JobFailed(str(e)) from e
 
+    input_note = ""
+    if given:
+        input_note = (f"\n\nThe files {settings.user_name} gave for this task are in /work/input/: "
+                      + ", ".join(given) + f". They are {settings.user_name}'s own documents: use them only for this "
+                      "task. This workspace has no internet, so they stay on this server.")
     system = SYSTEM.format(user=settings.user_name,
-                           repo_note=f", a clone of {repo}" if repo else " (empty to start with)")
+                           repo_note=f", a clone of {repo}" if repo else " (empty to start with)",
+                           net_note="with no internet for this task" if given else "with internet access",
+                           input_note=input_note)
     messages = [{"role": "user", "content": f"The task:\n{params['task']}\n\nWhat Buddy's registry has (find_tools for "
                                              f"details): {registry.catalogue()}"}]
     log_lines: list[str] = []
@@ -265,7 +284,7 @@ async def run_code_task(job: dict, ctx: JobContext) -> JobResult:
                 results.append({"type": "tool_result", "tool_use_id": b.id, "content": "Done."})
             else:
                 results.append({"type": "tool_result", "tool_use_id": b.id,
-                                "content": await _tool(ws, b.name, b.input, log_lines)})
+                                "content": await _tool(ws, b.name, b.input, log_lines, offline=bool(given))})
         messages.append({"role": "user", "content": results})
         if finished:
             break
@@ -306,6 +325,8 @@ async def run_code_task(job: dict, ctx: JobContext) -> JobResult:
         model_advisor.note_code_result(ctx.memory, provider, not free_problem)
     summary = (finished or {}).get("summary") or "I didn't get to a summary."
     report = [f"# {job['title']}", "", f"**Workspace:** `{ws}`" + (f" · **Repo:** {repo}" if repo else ""), ""]
+    if given:
+        report += ["**Given:** " + ", ".join(given) + " (from your library, worked on with no internet)", ""]
     if engine:
         report += [f"**Model:** {engine.replace('free:', 'free model: ').replace('claude:', 'Claude ')}", ""]
     if free_problem:
@@ -336,6 +357,43 @@ async def run_code_task(job: dict, ctx: JobContext) -> JobResult:
 INSTALLS = """CREATE TABLE IF NOT EXISTS sandbox_installs (
     package TEXT NOT NULL, kind TEXT NOT NULL, vetted INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 1,
     last_at TEXT NOT NULL, last_task TEXT NOT NULL DEFAULT '', PRIMARY KEY (package, kind))"""
+
+
+async def _give_files(memory, ws: str, files: list[dict]) -> list[str]:
+    """Decrypt each library file the task was given and copy it into the workspace's input/ folder."""
+    from . import library  # noqa: PLC0415
+    given: list[str] = []
+    for f in files[:MAX_INPUTS]:
+        try:
+            data, _ = library.original(memory, f["id"])
+        except Exception as e:  # noqa: BLE001
+            raise JobFailed(f"Couldn't open {f.get('name') or 'a file'} from the library ({type(e).__name__}).") from e
+        name = re.sub(r"[^\w.\- ]", "_", str(f.get("name") or f["id"])).strip(" .")[:100] or f["id"]
+        if name in given:
+            name = f"{len(given) + 1}-{name}"
+        await sandbox.call("write_b64", workspace=ws, path="input/" + name,
+                           content_b64=base64.b64encode(data).decode())
+        given.append(name)
+    return given
+
+
+def _library_files(memory, wanted: list) -> list[dict]:
+    """The library documents a task asks for, by id or by name: [{id, name, vault}]."""
+    out = []
+    for w in [str(x).strip() for x in wanted if str(x).strip()][:MAX_INPUTS]:
+        try:
+            row = memory.db.execute("SELECT id, name, size, vault FROM library_items WHERE id = ?", (w,)).fetchone() or \
+                memory.db.execute("SELECT id, name, size, vault FROM library_items WHERE name = ? OR title = ? "
+                                  "ORDER BY added_at DESC LIMIT 1", (w, w)).fetchone()
+        except Exception:  # noqa: BLE001 - no library yet
+            row = None
+        if row is None:
+            raise ToolError(f"No document in the library matches {w!r}. Find it with the library search first (an "
+                            "email attachment is filed there once read), or ask the user to share it.")
+        if (row["size"] or 0) > MAX_INPUT_BYTES:
+            raise ToolError(f"{row['name']} is over 15 MB, too big to give to a task.")
+        out.append({"id": row["id"], "name": row["name"], "vault": bool(row["vault"])})
+    return out
 
 
 async def _record_installs(memory, ws: str, title: str) -> list[dict]:
@@ -399,8 +457,10 @@ CODE_TOOLS = [
         "the background and tells the user when it's done, with the files it made. Use it for anything that "
         "needs real work rather than a quick answer: analyse data or a spreadsheet, crunch numbers, convert or "
         "merge files, download and process web data, write and run a script, build a report, PDF, spreadsheet "
-        "or slides, or work on code (clone a GitHub repo, fix, test). Put every detail in the task. Say you'll "
-        "report back; keep talking meanwhile. Nothing is pushed to GitHub without the user's yes.",
+        "or slides, or work on code (clone a GitHub repo, fix, test). Put every detail in the task. To work on the "
+        "user's own documents (merge their PDFs, fill a spreadsheet they have), find them with the library search "
+        "first and pass their ids in files. Say you'll report back; keep talking meanwhile. Nothing is pushed to "
+        "GitHub without the user's yes.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -409,6 +469,12 @@ CODE_TOOLS = [
                 "repo": {"type": "string", "description": "https://github.com/owner/repo, if it's about a repo"},
                 "branch": {"type": "string", "description": "Branch to start from, if not the default"},
                 "workspace": {"type": "string", "description": "Continue in a workspace by name (kept afterwards)"},
+                "files": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_INPUTS,
+                          "description": "The user's own documents the task needs, as library item ids (or exact "
+                          "names) from the library search: uploads, and email attachments Buddy filed (a travel "
+                          "authorisation, a statement). They're copied into /work/input/ and the task runs with no "
+                          "internet. Private (vault) ones need the user's yes, which this asks for. Without this the "
+                          "task can't see any of the user's files."},
                 "model": {"type": "string", "enum": ["auto", "free", "haiku", "sonnet"],
                           "description": "Only when the user names one; auto (default) picks free when the code "
                           "holds none of their data and a free model is good enough, else says why not"},
@@ -458,6 +524,27 @@ async def run_code_tool(runner, name: str, args: dict, thrift=None) -> str:
               # one-off tasks get their own workspace; a repo or a named workspace is reused
               "workspace": base if (named or repo) else f"{base[:24]}-{secrets.token_hex(2)}"}
     title = task if len(task) <= 80 else task[:77] + "…"
+    files = args.get("files") or []
+    if files:
+        memory = getattr(runner, "memory", None)
+        if memory is None:
+            raise ToolError("Files from the library can't be given to a task from here.")
+        found = _library_files(memory, files if isinstance(files, list) else [files])
+        params["files"] = [{"id": f["id"], "name": f["name"]} for f in found]
+        private = [f["name"] for f in found if f["vault"]]
+
+        async def start_with_files() -> str:
+            runner.submit("code", title, params)
+            return (f"Started in the background with {len(found)} of your documents, working with no internet. "
+                    "I'll tell you when it's done.")
+        if private:
+            if not thrift:
+                raise ToolError("Those are private documents: I need the user's yes to give them to a task.")
+            return thrift.ask_action(f"Give the task agent your private document{'s' if len(private) > 1 else ''} "
+                                     f"({', '.join(private)})? They're copied into its workspace on your server, "
+                                     "it works with no internet, and the workspace is deleted afterwards.",
+                                     start_with_files)
+        return await start_with_files()
 
     async def start() -> str:
         runner.submit("code", title, params)
