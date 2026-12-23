@@ -150,5 +150,11 @@ Tools: `pip-audit` (dependencies) and `bandit` (code), plus a manual review.
 | Git history scanned for keys | — | None found (only fake keys in tests) |
 | `pip-audit` on Buddy's requirements | — | No known vulnerabilities |
 
+## Advisories with no fix yet
+
+| Package | Advisory | What it is | Why it waits | Reviewed |
+|---|---|---|---|---|
+| Pillow 13.0.0 (an image library that comes with the PDF, slides, charts and call packages) | GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 | A crafted image can crash a program that runs Pillow's `ImageMath` divide or modulo on it | No fixed Pillow has been released, and every earlier version has it too. Buddy's code never uses Pillow directly, and none of its installed packages call `ImageMath`. The GitHub check skips this one advisory; the skip is removed, and Pillow upgraded, when a fix is out. | 23 December 2026 |
+
 ## Report a problem
 Open an issue in the repository, or tell Buddy to pause an agent (*"pause the gmail agent"*).

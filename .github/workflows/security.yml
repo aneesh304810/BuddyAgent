@@ -45,7 +45,10 @@ jobs:
         run: node --test
 
       - name: Known vulnerabilities in dependencies (pip-audit)
-        run: pip-audit -r backend/requirements.txt
+        # GHSA-rr9w-vmjp-9cg9 (Pillow, 23 Dec 2026): no fixed release exists yet, and every earlier Pillow has it
+        # too. It crashes ImageMath divide/modulo; neither Buddy nor its packages call ImageMath
+        # (docs/SECURITY.md). Remove this ignore when a fixed Pillow is out.
+        run: pip-audit -r backend/requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Code scan (bandit, medium and above)
         # B608: SQL built only from column names in code, values always parameters (docs/SECURITY.md).
