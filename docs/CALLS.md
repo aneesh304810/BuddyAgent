@@ -218,8 +218,13 @@ says which hearing and voice models it used.
 Once set up, a call you don't pick up goes to Buddy instead of your voicemail. Buddy answers like your fun, capable
 personal manager and says up front that it's an AI ("Heyyy Sarah! What's happening? You've reached Buddy! I'm
 Aneesh's personal AI sidekick and manager. Aneesh's tied up at the moment, but you've got me! What can I help you
-with?"). People you know are greeted by first name; someone new gets the same warmth without the familiarity and is
-asked their name. At the end: "don't worry, I promise I'll make sure Aneesh gets the message!". It never claims to be
+with?"). People you know are greeted by first name, in the manner that suits who they are to you: friendly and
+professional with a manager, colleague, client, doctor or teacher ("Hi Olimpio, this is Buddy, Aneesh's AI
+assistant. Aneesh is out at dinner with colleagues until about 9 PM. Can I take a message, or have Aneesh call you
+back?"), playful with family and friends, warm with any other contact. Buddy knows who someone is from what you told
+it ("Olimpio is my manager"); it needs **Share contacts** on in the app (Profile, then Connections) to recognise
+anyone, and tells you once a week when it's off and a caller couldn't be recognised. Someone new gets the same warmth
+without the familiarity and is asked their name. At the end: "don't worry, I promise I'll make sure Aneesh gets the message!". It never claims to be
 you, and if asked it says honestly that it's an AI.
 
 **Languages:** English is the main language; every call starts in it. Buddy offers another language only when it
@@ -293,3 +298,34 @@ At most 30 answered calls a day, 5 minutes each. Calls aren't recorded and no tr
 
 **Turn it off** (back to voicemail): `##004#`. Buddy links its Plivo number to itself when it starts; nothing else to
 set up. On a Plivo trial account, only calls from numbers you've verified in Plivo get through.
+
+## 10. When you phone Buddy yourself
+
+Call Buddy's number from your own mobile and it knows it's you: "Hey Aneesh! It's Buddy. What can I do for you?".
+On that call you have your whole assistant, as in the app: calendar, messages, tasks, money, and a spoken yes for
+anything that needs one.
+
+A caller ID can be faked, so Buddy goes by more than the number:
+
+- **The carrier confirms the call really comes from your number** (the STIR/SHAKEN check): Buddy talks to you
+  straight away.
+- **The carrier can't confirm it:** Buddy says "I can't confirm this call is coming from your phone, so I'm calling
+  your phone right back", hangs up and rings your mobile. Only your real phone gets through. At most three
+  call-backs an hour.
+
+At most 20 such calls a day. Your mobile number is the one saved by `deploy/calls.sh` (`BUDDY_OWNER_PHONE`).
+
+## 11. Telling callers what you're doing
+
+Tell Buddy, in the app or on the phone: "I'm out for dinner with my colleagues until 9", "in meetings till three",
+"at the gym for an hour". Buddy sets it as your status:
+
+- **Your phone contacts who call hear it by name**, in the greeting and when they ask: "Aneesh is out at dinner with
+  colleagues until about 9 PM". Unknown callers still hear only that you're busy and when you're free, unless you
+  say everyone may know.
+- It ends at the time you gave (two hours when you didn't say), and "I'm back" clears it. One at a time: a new one
+  replaces the last.
+- A health, money or legal matter is only ever given as "at an appointment".
+
+This sits beside the sharing notes ("callers can know I'm in India from Dec 3 to Dec 14") and the messages for one
+caller described above.

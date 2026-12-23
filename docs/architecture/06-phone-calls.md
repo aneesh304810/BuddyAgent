@@ -53,7 +53,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 
 | Tool | What it is for | Actions | Module |
 |---|---|---|---|
-| `phone_call` | Call a business for the user, as their assistant (Buddy Connect: Plivo, with a natural voice) | call, status, forget_caller, contact, voices, set_voice, share, shared, unshare, relationship, not_scam, leave_message, messages, cancel_message | calls.py |
+| `phone_call` | Call a business for the user, as their assistant (Buddy Connect: Plivo, with a natural voice) | call, status, forget_caller, contact, voices, set_voice, share, shared, unshare, away, back, relationship, not_scam, leave_message, messages, cancel_message | calls.py |
 | `calendar_add` | Add an event to the user's phone calendar, only after their yes (asked automatically) | proposal, event, free, decline | scheduling.py |
 
 ## Technical design, module by module
@@ -79,6 +79,12 @@ Kinds of call:
   question      ask something simple (hours, whether they take an insurance) and report back.
   hold_connect  get through the phone menu, wait on hold, and when a real person answers, ring the owner and join
                 them in (banks and card companies: only the account holder can be verified, never Buddy).
+
+The owner phoning Buddy's own number: recognised by their mobile number (the server's setting). When the carrier
+confirms the caller ID (STIR/SHAKEN), Buddy greets them by name and its whole brain answers, as on a "call me"
+call. When the carrier can't confirm it (a caller ID can be faked), Buddy says so, hangs up and rings the owner's
+phone back, so only the real phone gets through. At most OWNER_CALLS_PER_DAY such calls a day, and
+CALLBACKS_PER_HOUR call-backs an hour.
 
 Rules, in code and in the call's instructions: every call is approved by the owner first (thrift.ask_action);
 Buddy introduces itself truthfully as the owner's assistant, never claims to be the owner, and never denies being
@@ -153,6 +159,14 @@ confirmed the call comes from that person's number in the owner's phone contacts
 caller ID (STIR/SHAKEN); otherwise the call's AI is never given the words. Given once, then deleted; the owner is
 told in the app when and how it was checked, the caller's reply becomes a task, and one never given is reported
 when it lapses.
+
+What the owner is doing right now ("I'm out for dinner with my colleagues until nine"): a status, said to phone
+contacts who call (in the greeting, and when they ask), until the time it ends (two hours when not said). One at a
+time: a new one replaces the last, "I'm back" clears it. A health, money or legal matter is kept as "at an
+appointment". Unknown callers still hear only busy and when free, unless the owner shares it with everyone.
+
+How Buddy greets: by who the caller is to the owner. Friendly and professional with a manager, colleague, client,
+doctor or teacher; playful with family and friends; warm with any other contact; polite with a stranger.
 
 After a real message: a follow-up task in the owner's tasks ("Call Priya back: school pickup", due today when
 urgent, else tomorrow) and the caller's profile updated. Transfer: only urgent calls from phone contacts, never between

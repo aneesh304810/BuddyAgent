@@ -929,6 +929,22 @@ async def call_inbound(key: str, request: Request):
     """Someone called the owner, who didn't pick up; the carrier forwarded the call here. Buddy answers it."""
     from . import calls  # noqa: PLC0415
     form = await _plivo_inbound(request, key, "inbound")
+    if calls.owner_calling(form):  # the owner phoning Buddy: their whole assistant, once it's sure it's them
+        how, mine = await asyncio.to_thread(calls.owner_inbound, memory, form)
+        if how == "talk":
+            return _xml(calls.answer_xml(memory, mine, form))
+        if how == "callback":
+            async def ring_back() -> None:
+                await asyncio.sleep(5)  # their line clears first
+                try:
+                    await asyncio.to_thread(calls.dial, memory, mine)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("couldn't call the owner back: %s", e)
+                    await deliver("call", "📞 A call showing your number reached me, but the carrier couldn't "
+                                          "confirm it and I couldn't ring you back. If that was you, try again or "
+                                          "say \"call me\" here.")
+            asyncio.create_task(ring_back())
+        return _xml(calls.callback_xml(limit=how == "limit"))
     call = await asyncio.to_thread(calls.screen_call, memory, form)
     if call is None:  # today's limit of answered calls reached: let it go
         return _xml('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup reason="busy"/></Response>')

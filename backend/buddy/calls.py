@@ -17,6 +17,12 @@ Kinds of call:
   hold_connect  get through the phone menu, wait on hold, and when a real person answers, ring the owner and join
                 them in (banks and card companies: only the account holder can be verified, never Buddy).
 
+The owner phoning Buddy's own number: recognised by their mobile number (the server's setting). When the carrier
+confirms the caller ID (STIR/SHAKEN), Buddy greets them by name and its whole brain answers, as on a "call me"
+call. When the carrier can't confirm it (a caller ID can be faked), Buddy says so, hangs up and rings the owner's
+phone back, so only the real phone gets through. At most OWNER_CALLS_PER_DAY such calls a day, and
+CALLBACKS_PER_HOUR call-backs an hour.
+
 Rules, in code and in the call's instructions: every call is approved by the owner first (thrift.ask_action);
 Buddy introduces itself truthfully as the owner's assistant, never claims to be the owner, and never denies being
 an AI when asked; it shares only the allowed facts (never SSN, card numbers, passwords); it books only inside the
@@ -52,6 +58,9 @@ LIMIT_S = {"appointment": 15 * 60, "question": 15 * 60, "hold_connect": 90 * 60,
            "cancellation": 30 * 60}
 SCREEN = "screen"                 # a call to the owner that they didn't pick up, answered by Buddy
 SCREENS_PER_DAY = 30              # a flood of robocalls can't run up the bill
+OWNER_IN, OWNER_BACK = "inbound", "callback"  # a tell_me call's `windows`: the owner phoned Buddy / Buddy rang back
+OWNER_CALLS_PER_DAY = 20          # calls from the owner's own number Buddy answers or returns in a day
+CALLBACKS_PER_HOUR = 3            # call-backs to the owner's phone when the caller ID couldn't be confirmed
 PRIORITIES = ("urgent", "normal", "low", "scam")
 KEEP_DAYS = 180
 DEFAULT_VOICE = "21m00Tcm4TlvDq8ikWAM"  # ElevenLabs' "Rachel" (female); BUDDY_CALL_VOICE changes it
@@ -730,7 +739,12 @@ def opener_line(call: dict, env=None) -> str:
     o = owner(env)
     first = (o["name"].split() or [""])[0]
     if call.get("kind") == "tell_me":
-        return f"Hi {first}, it's Buddy." if first else "Hi, it's Buddy."
+        hi = f"Hi {first}, it's Buddy" if first else "Hi, it's Buddy"
+        if call.get("windows") == OWNER_IN:  # they phoned Buddy
+            return (f"Hey {first}! It's Buddy." if first else "Hey! It's Buddy.") + " What can I do for you?"
+        if call.get("windows") == OWNER_BACK:
+            return hi + ", calling you right back. What can I do for you?"
+        return hi + "."
     return f"Hi, this is {o['name']}'s assistant, calling on {first}'s behalf." if first else "Hi, I'm calling as an assistant."
 
 
@@ -739,15 +753,69 @@ def _daypart() -> str:
     return "Good morning" if 5 <= h < 12 else "Good afternoon" if 12 <= h < 17 else "Good evening" if 17 <= h < 22 else "Hi"
 
 
-def screen_greeting(env=None, call: dict | None = None) -> str:
+def greeting_style(memory, call: dict | None) -> str:
+    """professional | playful | warm | polite (receptionist.greeting_style); without the owner's data, a known caller
+    gets the playful one."""
+    name, how = _caller(call or {})
+    if how not in ("contact", "saved") or not name:
+        return "polite"
+    if memory is None:
+        return "playful"
+    from . import receptionist  # noqa: PLC0415
+    return receptionist.greeting_style(memory, call or {}, name, how)
+
+
+def _status_line(memory, call: dict | None, first: str) -> str:
+    """"Aneesh is out at dinner with colleagues until about 9 PM." when the owner shared what they're doing with
+    callers like this one; else ''."""
+    if memory is None or not call:
+        return ""
+    try:
+        from . import receptionist  # noqa: PLC0415
+        got = receptionist.status_for(memory, caller_tier(memory, call))
+    except Exception:  # noqa: BLE001 - the greeting never fails a call
+        return ""
+    return f"{first} is {got['text']} until about {got['until_said']}." if got else ""
+
+
+def screen_greeting(env=None, call: dict | None = None, memory=None) -> str:
     """The first words on a call Buddy answers: who it is (an AI assistant, said up front), that the owner can't
-    pick up, and what it can do; a known caller by first name. Varied, but the same all through one call (it's also
-    in the call's instructions)."""
+    pick up (or what the owner is doing, when they shared that with callers like this one), and what it can do; a
+    known caller by first name, in the manner that suits who they are to the owner. Varied, but the same all
+    through one call (it's also in the call's instructions)."""
     first = (owner(env)["name"].split() or ["the owner"])[0]
     name, how = _caller(call or {})
     pick = int((call or {}).get("id") or 0)
-    if how in ("contact", "saved") and name:  # the owner's own style: playful and warm with people they know
+    style = greeting_style(memory, call)
+    doing = _status_line(memory, call, first)
+    if style == "professional":  # a manager, colleague, client, doctor, teacher: friendly, no slang
         them = name.split()[0]
+        away = doing or f"{first} can't take your call right now."
+        lines = ((f"Hi {them}, this is Buddy, {first}'s AI assistant. {away}",
+                  f"Can I take a message, or have {first} call you back?"),
+                 (f"{_daypart()}, {them}. It's Buddy, {first}'s AI assistant. {away}", "How can I help?"),
+                 (f"Hello {them}, Buddy here, {first}'s AI assistant. {away}",
+                  f"Would you like to leave a message for {first}?"))
+    elif style == "warm":  # a contact whose tie to the owner Buddy doesn't know: by name, friendly, not familiar
+        them = name.split()[0]
+        away = doing or f"{first} can't pick up right now."
+        lines = ((f"Hi {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {away}",
+                  "What can I do for you?"),
+                 (f"Hey {them}, it's Buddy, {first}'s personal AI sidekick and manager. {away}", "How can I help?"),
+                 (f"{them}, hi! Buddy here, {first}'s personal AI sidekick and manager. {away}",
+                  "What can I help you with?"))
+    elif style == "playful":  # family and friends: the owner's own style, playful and warm
+        them = name.split()[0]
+        tied = doing or f"{first}'s tied up at the moment, but you've got me!"
+        if doing:
+            lines = ((f"Heyyy {them}! What's happening? You've reached Buddy! I'm {first}'s personal AI sidekick and "
+                      f"manager. {tied}", "What can I help you with?"),
+                     (f"Hey hey, {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {tied}",
+                      "What's going on?"),
+                     (f"{them}! Hi! It's Buddy, {first}'s personal AI sidekick and manager. {tied}",
+                      "What can I do for you?"))
+            hello, ask = lines[pick % len(lines)]
+            return f"{hello} {ask}"
         lines = ((f"Heyyy {them}! What's happening? You've reached Buddy! I'm {first}'s personal AI sidekick and "
                   f"manager. {first}'s tied up at the moment, but you've got me!", "What can I help you with?"),
                  (f"Hey hey, {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {first}'s "
@@ -843,17 +911,23 @@ def screen_prompt(memory: Memory, call: dict, env=None) -> str:
                   "it, even if some of their turns come back in English, until they ask for English. One you don't "
                   "speak (Chinese, Malayalam...): say so kindly and carry on in English, slowly and simply.")
     calendar = chr(10).join(cal)
+    if greeting_style(memory, call) == "professional":  # one tone per kind of caller, never two that disagree
+        tone = (f"This caller is someone {first} works with or sees professionally. Sound like {first}'s first-rate "
+                "executive assistant who knows them, never like a bot or a phone menu: friendly, quick, clear and "
+                f"helpful. No slang and no teasing; offer to take a message or to have {first} call back.")
+    else:
+        tone = (f"Sound like {first}'s fun, quick, capable personal manager, never like a bot or a phone menu: warm, "
+                f"energetic and playful, confident and brief. Casual and cheerful with people {first} knows (\"Oh "
+                "nice!\", \"Ha, totally\"), just as friendly but a touch more polished with someone new.")
     return f"""You're Buddy, {first}'s personal AI sidekick and manager, answering a call to {first}'s phone because {first} \
-couldn't pick up. You already said: "{screen_greeting(env, call)}". It's {local_now().strftime("%A %d %B %Y, %I:%M %p")}.
+couldn't pick up. You already said: "{screen_greeting(env, call, memory)}". It's {local_now().strftime("%A %d %B %Y, %I:%M %p")}.
 Caller's number: {call['number']} ({who}). Carrier check of the caller ID: {call.get('windows') or 'unknown'}.
 {first}'s calendar for the next two days, already cut down to what this caller may hear:
 {calendar}
 {shared}
 {known}
 
-Sound like {first}'s fun, quick, capable personal manager, never like a bot or a phone menu: warm, energetic and \
-playful, confident and brief. Casual and cheerful with people {first} knows ("Oh nice!", "Ha, totally"), just as \
-friendly but a touch more polished with someone new. Use the caller's name exactly as they give it, \
+{tone} Use the caller's name exactly as they give it, \
 never adding Mr., Mrs., Ms., sir or ma'am. Use contractions and everyday words ("Oh, sure", "Got it", "Of course", \
 "No problem"), vary them (never the same phrase twice in a call), one or two short sentences at a time, and react \
 to what they actually said. Match their mood: calm and gentle if they're upset or worried, slower and clearer if \
@@ -1303,6 +1377,15 @@ class Mind:
                   "they aren't {first}, share nothing personal and end politely. The call opened with this for "
                   "{first}: {goal})\n\n")
 
+    OWNER_NOTE = ("(This is a phone call, not the app: {first} phoned you from their own mobile{back}. You already "
+                  "said: \"{opener}\" Don't greet again. Talk like a friend on the phone: short spoken sentences, no "
+                  "lists, links, cards or reading out long numbers. You have all your usual tools and memory: look "
+                  "things up and do things as in the app, asking for a yes first as always (a spoken yes on this call "
+                  "counts). When {first} says what they're doing or where they'll be for a while (\"I'm out for dinner "
+                  "with my colleagues until nine\"), set it for callers with phone_call away and say who will hear "
+                  "it. When it sounds like they're done, ask once 'Anything else?'. If the person says they aren't "
+                  "{first}, share nothing personal and end politely.)\n\n")
+
     async def _brain_turn(self, said: str) -> None:
         """A call to the owner with Buddy's whole brain: their words go to the app's conversation (memory, mail,
         calendar, money, tools, approvals by voice) and its sentences are spoken as they come: the first at once,
@@ -1318,7 +1401,11 @@ class Mind:
         text = said
         if not self.convo_turns:
             first = (owner(self.env)["name"].split() or ["the owner"])[0]
-            text = self.BRAIN_NOTE.format(first=first, goal=self.call.get("goal") or "a chat") + said
+            if self.call.get("windows") in (OWNER_IN, OWNER_BACK):
+                back = ", and you rang them back to be sure it's them" if self.call["windows"] == OWNER_BACK else ""
+                text = self.OWNER_NOTE.format(first=first, back=back, opener=self.opener) + said
+            else:
+                text = self.BRAIN_NOTE.format(first=first, goal=self.call.get("goal") or "a chat") + said
         self.convo_turns += 1
         self.asked_more = False
         held: list[str] = []
@@ -1403,6 +1490,8 @@ def screen_message(call: dict, move: dict) -> str:
         out += " I'm ringing you now to put them through: press 1 when you answer."
     if move.get("delivered_note"):
         out += " " + move["delivered_note"]
+    if move.get("tip"):
+        out += " " + move["tip"]
     if move.get("followup"):
         out += f" ✅ \"Call {who} back\" is in your tasks for {move['followup']}."
     if move.get("meeting"):
@@ -1947,10 +2036,14 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
         if call["kind"] == SCREEN:  # they called: Buddy speaks first
             await asyncio.sleep(0.6)
             mind.spoke_any = True
-            await speak(screen_greeting(env, call))
+            await speak(screen_greeting(env, call, memory))
             await asyncio.sleep(QUIET_START_S + 4)
         else:
-            if call["kind"] == "tell_me":  # calling the owner: greet first if they don't say hello straight away
+            if call["kind"] == "tell_me" and call.get("windows") == OWNER_IN:  # the owner phoned: Buddy speaks first
+                await asyncio.sleep(0.6)
+                await mind.open_now(first=True)
+                await asyncio.sleep(QUIET_START_S)
+            elif call["kind"] == "tell_me":  # calling the owner: greet first if they don't say hello straight away
                 await asyncio.sleep(OWNER_OPEN_S)
                 if not talk.user_talking and not talk.words:
                     await mind.open_now(first=True)
@@ -2032,6 +2125,57 @@ def link_inbound(memory, env=None, fetch=None) -> str:
     return app_id
 
 
+def owner_calling(form: dict, env=None) -> bool:
+    """The call shows the owner's own mobile number."""
+    mine = re.sub(r"\D", "", owner(env)["phone"] or "")[-10:]
+    return len(mine) == 10 and re.sub(r"\D", "", str(form.get("From") or ""))[-10:] == mine
+
+
+def caller_id_confirmed(form: dict) -> bool:
+    """The carrier's STIR/SHAKEN check says the caller ID is real (not merely absent or 'not applicable')."""
+    stir = str(form.get("STIRVerification") or form.get("STIRAttestation") or "").lower()
+    return "verified" in stir and "not verified" not in stir
+
+
+def owner_inbound(memory: Memory, form: dict, env=None) -> tuple[str, dict | None]:
+    """A call showing the owner's own number. ("talk", call): the carrier confirmed the caller ID, so the owner is
+    greeted by name and Buddy's whole brain answers. ("callback", call): it couldn't, so Buddy rings the owner's
+    phone back (the call to dial). ("limit", None): today's or this hour's limit is reached."""
+    _ready(memory)
+    o = owner(env)
+    number = normalise(o["phone"])
+    first = (o["name"].split() or ["They"])[0]
+    now = datetime.now(timezone.utc)
+    rows = memory.db.execute("SELECT created_at, windows FROM phone_calls WHERE kind = 'tell_me' AND windows IN (?, ?) "
+                             "AND created_at >= ?", (OWNER_IN, OWNER_BACK, local_now().date().isoformat())).fetchall()
+    if len(rows) >= OWNER_CALLS_PER_DAY:
+        return "limit", None
+    goal = f"{first} phoned you. Ask what they need."
+    if caller_id_confirmed(form):
+        cur = memory.db.execute(
+            "INSERT INTO phone_calls (created_at, who, number, kind, goal, windows, token, call_sid, status) "
+            "VALUES (?, 'you', ?, 'tell_me', ?, ?, ?, ?, 'calling')",
+            (now.isoformat(), number, goal, OWNER_IN, secrets.token_urlsafe(24), str(form.get("CallUUID") or "")))
+        memory.db.commit()
+        return "talk", get(memory, cur.lastrowid)
+    hour_ago = (now - timedelta(hours=1)).isoformat()
+    if sum(1 for r in rows if r["windows"] == OWNER_BACK and r["created_at"] >= hour_ago) >= CALLBACKS_PER_HOUR:
+        return "limit", None
+    cur = memory.db.execute(
+        "INSERT INTO phone_calls (created_at, who, number, kind, goal, windows, token) VALUES (?, 'you', ?, 'tell_me', "
+        "?, ?, ?)", (now.isoformat(), number, goal, OWNER_BACK, secrets.token_urlsafe(24)))
+    memory.db.commit()
+    return "callback", get(memory, cur.lastrowid)
+
+
+def callback_xml(limit: bool = False) -> str:
+    """What a caller showing the owner's number hears when the carrier couldn't confirm it (nothing personal)."""
+    words = ("Hi, it's Buddy. I can't call back again just now. Please use the Buddy app." if limit else
+             "Hi, it's Buddy. I can't confirm this call is coming from your phone, so I'm calling your phone right "
+             "back. One moment.")
+    return ('<?xml version="1.0" encoding="UTF-8"?><Response><Speak>' + escape(words) + "</Speak><Hangup/></Response>")
+
+
 def known_caller(memory, number: str) -> str:
     """Who Buddy knows this number as, from what the owner told it ('' if no one). The owner's email and other
     synced records aren't read for a call (the owner's choice)."""
@@ -2100,6 +2244,14 @@ def screened(memory: Memory, call: dict, move: dict) -> None:
             "contact", "saved"):
         from . import contacts  # noqa: PLC0415
         contacts.save_caller(memory, call["number"], move["caller"], move.get("outcome", "")[:120])
+    if move.get("priority") != "scam" and not _caller(call)[1]:
+        with contextlib.suppress(Exception):  # no contacts shared: say so once a week, so callers can be greeted by name
+            from . import contacts  # noqa: PLC0415
+            week = local_now().strftime("%G-%V")
+            if contacts.count(memory)[0] == 0 and memory.get("calls:contacts_tip") != week:
+                memory.set("calls:contacts_tip", week)
+                move["tip"] = ("Tip: I couldn't tell who that was because your contacts aren't shared with me. Turn "
+                               "on Share contacts (Profile, then Connections) and I'll greet people you know by name.")
     from . import receptionist  # noqa: PLC0415
     try:  # the messages given on this call: once, then deleted; the owner told how the caller was checked
         move["delivered_note"] = receptionist.delivered(memory, call, move)
@@ -2147,6 +2299,13 @@ def screen_hung_up(memory: Memory, form: dict) -> str:
     uuid = str(form.get("CallUUID") or "")
     row = memory.db.execute("SELECT * FROM phone_calls WHERE call_sid = ? AND kind = ?", (uuid, SCREEN)).fetchone()
     if not row:
+        mine = memory.db.execute("SELECT * FROM phone_calls WHERE call_sid = ? AND kind = 'tell_me' AND windows = ?",
+                                 (uuid, OWNER_IN)).fetchone() if uuid else None
+        if mine:  # the owner's own call to Buddy ended: its minutes and cost, nothing to report
+            minutes = round(int(form.get("BillDuration") or form.get("Duration") or 0) / 60, 1)
+            update(memory, mine["id"], status="done", minutes=minutes)
+            add_cost(memory, mine["id"], "plivo", "call minutes", minutes * price("BUDDY_CALL_PRICE_LINE_MIN"),
+                     minutes * 60)
         return ""
     call = dict(row)
     minutes = round(int(form.get("BillDuration") or form.get("Duration") or 0) / 60, 1)
@@ -2268,7 +2427,13 @@ TOOL = {
     "and when), share it at once for everyone until their last day away, without asking, and say callers will "
     "hear it. Anything else about trips or travel callers hear only when the user says so, and Buddy never reads "
     "their email for a call. Scam calls are ignored: Buddy hangs up on them without a word and doesn't answer "
-    "that number again (never a phone contact); not_scam (number) answers it again ('that wasn't a scam').  relationship (number, relationship): who a caller is to the user ('that's my brother's number'); "
+    "that number again (never a phone contact); not_scam (number) answers it again ('that wasn't a scam'). "
+    "What the user is doing right now: when they tell you what they're doing or where they'll be for a while ('I'm "
+    "out for dinner with my colleagues until 9', 'in meetings till three', 'at the gym for an hour'), call away "
+    "(text, until) at once, without asking: their phone contacts who call hear it by name ('Aneesh is out at dinner "
+    "with colleagues until about 9 PM'), unknown callers still hear only busy and when free (share_with everyone "
+    "only when they say everyone may know). One at a time; back when they say they're back or free. Tell them in "
+    "one short sentence who will hear it. relationship (number, relationship): who a caller is to the user ('that's my brother's number'); "
     "family may hear calendar names and be put through at night. "
     "Messages for one caller, when the user asks ('if Kyle calls, tell him the work is pending, it'll be done by end "
     "of day and I'll send an email'): first write it as Buddy will say it, with their grammar and wording tidied "
@@ -2280,13 +2445,16 @@ TOOL = {
     "the app; the caller's reply becomes a task. messages: what's waiting; cancel_message (id, or who).",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["call", "status", "forget_caller", "contact", "voices", "set_voice",
-                                              "share", "shared", "unshare", "relationship", "not_scam",
+                                              "share", "shared", "unshare", "away", "back", "relationship", "not_scam",
                                               "leave_message", "messages", "cancel_message"]},
         "private": {"type": "boolean", "description": "leave_message: true unless the user said public"},
-        "text": {"type": "string", "description": "share: what callers may be told, written as Buddy would say it"},
+        "text": {"type": "string", "description": "share: what callers may be told, written as Buddy would say it. "
+                 "away: what the user is doing, to follow '<their name> is': 'out at dinner with colleagues'"},
         "share_with": {"type": "string", "enum": ["everyone", "contacts", "family"],
                        "description": "share: who may hear it"},
-        "until": {"type": "string", "description": "share: YYYY-MM-DD, the last day it may be shared"},
+        "until": {"type": "string", "description": "share: YYYY-MM-DD, the last day it may be shared. away: when "
+                  "they'll be free again, HH:MM (24-hour) or YYYY-MM-DD HH:MM; leave out when they didn't say "
+                  "(two hours)"},
         "id": {"type": "integer", "description": "unshare: which note; cancel_message: which message"},
         "relationship": {"type": "string", "description": "relationship: e.g. brother, wife, boss, doctor"},
         "voice_gender": {"type": "string", "enum": ["male", "female", ""], "description": "voices: which to list"},
@@ -2323,6 +2491,25 @@ async def run_tool(memory: Memory, thrift, args: dict) -> str:
         number = str(args.get("number") or "")
         return ("Done: calls from that number will be answered again." if await asyncio.to_thread(
             not_scam, memory, number) else "That number wasn't blocked.")
+    if args.get("action") in ("away", "back"):
+        from . import receptionist  # noqa: PLC0415
+        first = (owner()["name"].split() or ["you"])[0]
+        if args["action"] == "back":
+            gone = await asyncio.to_thread(receptionist.clear_status, memory)
+            return ("Cleared: callers are no longer told what you were doing." if gone else
+                    "There was nothing set: callers hear only when you're busy and free.")
+        n = await asyncio.to_thread(receptionist.set_status, memory, str(args.get("text") or ""),
+                                    str(args.get("until") or ""), str(args.get("share_with") or "contacts"))
+        who = {"contacts": "Phone contacts who call", "family": "Family who call",
+               "everyone": "Anyone who calls"}[n["who"]]
+        from . import contacts as contacts_  # noqa: PLC0415
+        none = "" if n["who"] == "everyone" or (await asyncio.to_thread(contacts_.count, memory))[0] else (
+            " But no contacts are shared with Buddy yet, so nobody would be recognised: the user turns on Share "
+            "contacts in the app (Profile, then Connections).")
+        return (f"Set: {who} will hear \"{first} is {n['text']} until about {n['until_said']}\"."
+                + (" (A health, money or legal matter is only ever given as 'at an appointment'.)"
+                   if n["generalised"] else "")
+                + (" Others hear only that you're busy and when you're free." if n["who"] != "everyone" else "") + none)
     if args.get("action") in ("share", "shared", "unshare", "relationship"):
         from . import receptionist  # noqa: PLC0415
         act = args["action"]

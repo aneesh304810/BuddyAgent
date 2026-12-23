@@ -77,11 +77,14 @@ def unlog_strength(memory: Memory, day: str | None = None) -> None:
     memory.db.commit()
 
 
-def days(memory: Memory, n: int = 14) -> dict[str, dict]:
+def days(memory: Memory, n: int = 14, today: date | None = None) -> dict[str, dict]:
     """day -> moderate and vigorous minutes, cardio (vigorous double), strength sessions, steps, sleep hours."""
     from . import coach, health_data, oura  # noqa: PLC0415
     memory.db.executescript(SCHEMA)
     out: dict[str, dict] = {}
+    if today is not None:  # an earlier day asked about: read far enough back to cover the days before it
+        n += max(0, (local_now().date() - today).days)
+        today = None if today >= local_now().date() else today
     merged = coach._data(memory, n)
     for day, d in merged.items():
         out[day] = {"steps": d.get("steps"), "sleep_h": round(d["sleep_minutes"] / 60, 1) if d.get("sleep_minutes")
@@ -122,7 +125,7 @@ def week(memory: Memory, today: date | None = None) -> dict:
     today = today or local_now().date()
     t = targets(memory)
     monday = today - timedelta(days=today.weekday())
-    data = days(memory, 14)
+    data = days(memory, 14, today)
     span = [(monday + timedelta(days=i)).isoformat() for i in range(today.weekday() + 1)]
     left_days = 7 - today.weekday()  # today included
     this = [data.get(d) or {} for d in span]

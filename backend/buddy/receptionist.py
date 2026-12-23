@@ -21,6 +21,14 @@ caller ID (STIR/SHAKEN); otherwise the call's AI is never given the words. Given
 told in the app when and how it was checked, the caller's reply becomes a task, and one never given is reported
 when it lapses.
 
+What the owner is doing right now ("I'm out for dinner with my colleagues until nine"): a status, said to phone
+contacts who call (in the greeting, and when they ask), until the time it ends (two hours when not said). One at a
+time: a new one replaces the last, "I'm back" clears it. A health, money or legal matter is kept as "at an
+appointment". Unknown callers still hear only busy and when free, unless the owner shares it with everyone.
+
+How Buddy greets: by who the caller is to the owner. Friendly and professional with a manager, colleague, client,
+doctor or teacher; playful with family and friends; warm with any other contact; polite with a stranger.
+
 After a real message: a follow-up task in the owner's tasks ("Call Priya back: school pickup", due today when
 urgent, else tomorrow) and the caller's profile updated. Transfer: only urgent calls from phone contacts, never between
 10 pm and 7 am unless family. Kept on this server; no AI model but Claude (on the call itself) sees any of it.
@@ -66,6 +74,10 @@ OTHER_RELATIONS = {"boss", "manager", "colleague", "coworker", "friend", "best f
 RELATION = re.compile(r"\b(?:is|'s|are)\s+(?:my|our)\s+(" + "|".join(
     sorted((re.escape(w) for w in FAMILY | OTHER_RELATIONS), key=len, reverse=True)) + r")\b", re.I)
 LEVELS = ("everyone", "contacts", "family")       # who a sharing note is for, widest first
+PROFESSIONAL = {"boss", "manager", "colleague", "coworker", "client", "doctor", "dentist", "accountant", "lawyer",
+                "landlord", "teacher"}          # greeted and spoken to in a friendly, professional way
+FRIENDS = {"friend", "best friend"}               # like family: playful
+STATUS_HOURS, STATUS_MAX_DAYS = 2, 14             # a status with no end time lasts this long; never longer than this
 TIERS = ("family", "contact", "other")
 PRIVATE = re.compile(r"\b(doctor|dr\.?|dentist|dental|clinic|hospital|therapy|therapist|counsel+ing|psychiatr\w*|"
                      r"physio\w*|lab work|blood ?test|scan|mri|x-?ray|surgery|pharmacy|medical|health|ob-?gyn|"
@@ -83,6 +95,9 @@ NIGHT = (22, 7)                                   # no transfers from 10 pm to 7
 
 def _ready(memory: Memory) -> None:
     memory.db.executescript(SCHEMA)
+    if "kind" not in {r[1] for r in memory.db.execute("PRAGMA table_info(share_notes)")}:
+        memory.db.execute("ALTER TABLE share_notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'")  # note | status
+        memory.db.commit()
 
 
 def _key(number: str) -> str:
@@ -210,12 +225,100 @@ def share_note(memory: Memory, text: str, who: str = "everyone", until: str = ""
     return {"id": cur.lastrowid, "text": text, "who": who, "until": end.isoformat()}
 
 
-def share_notes(memory: Memory, today: date | None = None) -> list[dict]:
-    """The sharing notes still in date."""
+def share_notes(memory: Memory, today: date | None = None, now: datetime | None = None) -> list[dict]:
+    """The sharing notes still in date, and the owner's status while it lasts (its `until` has a time of day)."""
     _ready(memory)
-    today = today or local_now().date()
-    return [dict(r) for r in memory.db.execute("SELECT id, text, who, until FROM share_notes WHERE until >= ? "
-                                               "ORDER BY id", (today.isoformat(),))]
+    now = now or local_now()
+    today = today or now.date()
+    stamp = now.strftime("%Y-%m-%d %H:%M")
+    out = []
+    for r in memory.db.execute("SELECT id, text, who, until, kind FROM share_notes WHERE until >= ? ORDER BY id",
+                               (today.isoformat(),)):
+        if len(r["until"]) > 10 and r["until"] < stamp:
+            continue  # a status whose time has passed
+        out.append(dict(r))
+    return out
+
+
+def set_status(memory: Memory, text: str, until: str = "", who: str = "contacts", now: datetime | None = None) -> dict:
+    """What the owner is doing right now, for callers: "out at dinner with colleagues" until 21:00. `until`: HH:MM
+    (today, or tomorrow when that time has passed), YYYY-MM-DD HH:MM, a date (to the end of that day), or nothing
+    (two hours). Replaces the last status. A health, money or legal matter is kept as "at an appointment"."""
+    now = (now or local_now()).replace(tzinfo=None, second=0, microsecond=0)
+    text = " ".join(str(text or "").split()).strip(" .")[:160]
+    text = re.sub(r"^(?:i\s*am|i'm|im|is|he's|she's|he is|she is)\s+", "", text, flags=re.I)
+    if len(text) < 3:
+        raise ToolError("What are you doing, in a few words? Like 'out at dinner with colleagues'.")
+    private = bool(PRIVATE.search(text))
+    if private:
+        text = "at an appointment"
+    raw = str(until or "").strip()
+    try:
+        if not raw:
+            end = now + timedelta(hours=STATUS_HOURS)
+        elif re.fullmatch(r"\d{1,2}:\d{2}", raw):
+            h, m = map(int, raw.split(":"))
+            end = now.replace(hour=h, minute=m)
+            if end <= now:
+                end += timedelta(days=1)
+        elif len(raw) <= 10:
+            end = datetime.fromisoformat(raw[:10]).replace(hour=23, minute=59)
+        else:
+            end = datetime.fromisoformat(raw[:16].replace("T", " "))
+    except ValueError:
+        raise ToolError("Until when? A time like 21:00, or 2026-12-14 18:30.") from None
+    if end <= now:
+        raise ToolError("That time has passed.")
+    end = min(end, now + timedelta(days=STATUS_MAX_DAYS))
+    who = who if who in LEVELS else "contacts"
+    _ready(memory)
+    memory.db.execute("DELETE FROM share_notes WHERE kind = 'status'")
+    cur = memory.db.execute("INSERT INTO share_notes (text, who, until, created_at, kind) VALUES (?, ?, ?, ?, 'status')",
+                            (text, who, end.strftime("%Y-%m-%d %H:%M"), datetime.now(timezone.utc).isoformat()))
+    memory.db.commit()
+    return {"id": cur.lastrowid, "text": text, "who": who, "until": end.strftime("%Y-%m-%d %H:%M"),
+            "until_said": said_time(end, now), "generalised": private}
+
+
+def clear_status(memory: Memory) -> int:
+    """"I'm back": callers are no longer told what the owner was doing."""
+    _ready(memory)
+    cur = memory.db.execute("DELETE FROM share_notes WHERE kind = 'status'")
+    memory.db.commit()
+    return cur.rowcount
+
+
+def said_time(end: datetime, now: datetime | None = None) -> str:
+    """A time as someone would say it: "9 PM", "9:30 PM", "9 PM tomorrow", "Friday"."""
+    now = (now or local_now()).replace(tzinfo=None)
+    clock = end.strftime("%I:%M %p").lstrip("0").replace(":00", "")
+    if end.date() == now.date():
+        return clock
+    if end.date() == now.date() + timedelta(days=1):
+        return f"{clock} tomorrow"
+    return end.strftime("%A") if (end.hour, end.minute) == (23, 59) else f"{clock} on {end.strftime('%A')}"
+
+
+def status_for(memory: Memory, who: str, now: datetime | None = None) -> dict | None:
+    """The owner's status this caller may hear: {"text", "until_said"}, or None."""
+    for n in share_notes(memory, now=now):
+        if n.get("kind") == "status" and _may(n["who"], who):
+            return {"text": n["text"], "until_said": said_time(datetime.fromisoformat(n["until"]), now)}
+    return None
+
+
+def greeting_style(memory: Memory, call: dict, name: str, how: str) -> str:
+    """How Buddy greets this caller: "professional" (a manager, colleague, client, doctor, teacher), "playful"
+    (family and friends), "warm" (any other contact or a caller Buddy saved), "polite" (anyone else)."""
+    if how not in ("contact", "saved") or not name:
+        return "polite"
+    try:
+        rel = relationship(memory, call.get("number") or "", name) if tier(memory, call, name, how) != "other" else ""
+    except Exception:  # noqa: BLE001 - the greeting never fails a call
+        rel = ""
+    if rel in PROFESSIONAL:
+        return "professional"
+    return "playful" if rel in FAMILY or rel in FRIENDS else "warm"
 
 
 def unshare(memory: Memory, note_id: int | None = None) -> int:
@@ -232,7 +335,16 @@ def _may(level: str, who: str) -> bool:
 
 
 def notes_for(memory: Memory, who: str) -> list[str]:
-    return [f"- {n['text']} (until {n['until']})" for n in share_notes(memory) if _may(n["who"], who)]
+    out = []
+    for n in share_notes(memory):
+        if not _may(n["who"], who):
+            continue
+        if n.get("kind") == "status":
+            out.append(f"- right now: {n['text']}, until about {said_time(datetime.fromisoformat(n['until']))} "
+                       "(you may say this, by name)")
+        else:
+            out.append(f"- {n['text']} (until {n['until']})")
+    return out
 
 
 # --- messages for one caller ------------------------------------------------------------------------------------
