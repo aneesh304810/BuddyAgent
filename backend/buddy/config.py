@@ -40,6 +40,9 @@ class Settings:
     # "thanks", "good morning", "tell me a joke": Buddy's own quick model answers, with its voice, the conversation
     # and what it knows about the owner. "1" sends them to a free model again (cheaper, and it knows none of that).
     small_talk_free: bool = os.getenv("BUDDY_FREE_SMALL_TALK", "0") == "1"
+    # "slim" (default): short instructions on every turn, and each tool's how-to travels with the tool. "full":
+    # every how-to is in the instructions again, as before (about twice as long).
+    persona: str = os.getenv("BUDDY_PERSONA", "slim").strip().lower()
     router_enabled: bool = os.getenv("BUDDY_ROUTER", "1") != "0"
     # Listen-in: a cheap first pass decides whether anything needs attention;
     # only then does the listen model read it. Empty triage = no first pass.

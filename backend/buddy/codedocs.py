@@ -163,7 +163,7 @@ def guide_sections(rel: str, text: str) -> list[dict]:
 COMPONENTS = [  # every server module belongs to one feature (tests check none is left out)
     ("Claude: the brain", "Understands you, decides what to do, picks the cheapest Claude model that does the job well, "
      "thinks from memory before calling the AI, follows your standing instructions, and asks before spending more",
-     ["agent.py", "router.py", "reasoning.py", "expert.py", "persona.py", "thrift.py", "budgets.py", "usage.py",
+     ["agent.py", "router.py", "reasoning.py", "expert.py", "persona.py", "toolguides.py", "thrift.py", "budgets.py", "usage.py",
       "thinking.py", "tools.py", "config.py", "customize.py"]),
     ("Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter)", "Do general work for free, never "
      "with your personal data: translating, summarising public text, brainstorming, general code questions",

@@ -20,6 +20,23 @@ Settings (optional):
 |---|---|---|
 | `BUDDY_ROUTER` | `1` | `0` sends every turn to Sonnet. |
 | `BUDDY_FAST_MODEL` | `claude-haiku-5-5` | The quick model. |
+| `BUDDY_FREE_SMALL_TALK` | `0` | `1` sends "thanks", "good morning" and jokes to a free model again. Cheaper, but a free model knows nothing about you, the conversation or Buddy's own character. |
+| `BUDDY_PERSONA` | `slim` | `full` puts every tool's how-to back into the instructions sent on every turn (below). |
+
+### What Claude is told on every turn
+
+- **The core** (about 4,700 tokens, down from about 10,000): who Buddy is, how it talks, and the rules that hold
+  whatever it is doing (it never pays or books, health goes to no AI model, keys never in chat, ask before
+  anything that can't be undone).
+- **Each tool's how-to travels with the tool.** Most of Buddy's tools load only when a question needs them. The
+  instructions for using one (which questions it answers, what to say, what never to do) used to sit in the core
+  for every turn; they are now read when that tool is in front of Claude. The text is in
+  `backend/buddy/toolguides.py`.
+- **Your most-used tools stay loaded.** A tool you use in at least 15% of your questions (judged over the last 30
+  days, four at most) is kept in front of Claude, so those questions skip the search step.
+- Not yet tried with your real conversations. If Buddy seems to forget how to do something it used to do, set
+  `BUDDY_PERSONA=full` (`sudo bash /opt/buddy/deploy/set.sh BUDDY_PERSONA`) and tell Claude Code which request it
+  was.
 
 ## 2. Free models for general work (off until you add a key)
 
@@ -44,6 +61,8 @@ rests until the limit resets. If all are busy, Claude Haiku does it.
 Simple, general, timeless questions don't need Claude at all: *"what is a black hole"*, *"why do
 cats purr"*, *"how do you say thank you in Portuguese"*. When free models are on, Buddy sends
 these straight to the best free model for the job and speaks its answer (no Claude call). It
+doesn't apply to small talk ("thanks", "good morning", "tell me a joke"): Buddy's own quick model answers
+that, in its own voice and knowing you. It
 stays on Claude when the question is about you, your things or anything current or local
 (*my*, *today*, *news*, *price*, *weather*, *near*...), when the privacy guard finds personal
 details, or when the free model says it isn't sure. Your 👍/👎 on these answers shows how good

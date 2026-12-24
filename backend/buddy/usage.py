@@ -99,6 +99,22 @@ def log_call(memory: Memory, *, provider: str, model: str, purpose: str, input_t
     return call_id
 
 
+def frequent_tools(memory: Memory, days: int = 30, share: float = 0.15, at_least: int = 20, limit: int = 4) -> list[str]:
+    """The tools this owner's questions need most: used in at least `share` of their replies over the last `days`
+    (given at least `at_least` replies to judge by), the top `limit`, in name order. These are worth keeping in
+    front of Claude on every turn; any other tool is found by search when a question needs it, which adds a step."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows = memory.db.execute("SELECT tools FROM turns WHERE at >= ? AND via = 'user'", (since,)).fetchall()
+    if len(rows) < at_least:
+        return []
+    used: dict[str, int] = {}
+    for row in rows:
+        for name in {t.strip() for t in (row["tools"] or "").split(",") if t.strip()}:
+            used[name] = used.get(name, 0) + 1
+    often = sorted((n for n, c in used.items() if c / len(rows) >= share), key=lambda n: (-used[n], n))[:limit]
+    return sorted(often)
+
+
 def log_turn(memory: Memory, *, turn: str, via: str, first_model: str, final_model: str,
              first_word: float | None, total: float, rounds: int, tools: list[str], sentences: int,
              filler: bool, outcome: str) -> None:

@@ -89,7 +89,7 @@ flowchart LR
 
 | Feature | What it does | Modules |
 |---|---|---|
-| [Claude: the brain](01-claude.md) | Understands you, decides what to do, picks the cheapest Claude model that does the job well, thinks from memory before calling the AI, follows your standing instructions, and asks before spending more | 12 |
+| [Claude: the brain](01-claude.md) | Understands you, decides what to do, picks the cheapest Claude model that does the job well, thinks from memory before calling the AI, follows your standing instructions, and asks before spending more | 13 |
 | [Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter)](02-free-ai-models.md) | Do general work for free, never with your personal data: translating, summarising public text, brainstorming, general code questions | 6 |
 | [Buddy Connect](03-buddy-connect.md) | One catalog and one way of calling every outside service: keys, backup hosts, rate limits, the personal-data check, logging and costs | 3 |
 | [Memory](04-memory.md) | What Buddy knows and remembers: facts, the conversation log and its search, the documents library, your taste and daily routine, and connecting what it knows | 9 |
@@ -115,4 +115,4 @@ flowchart LR
 | [The server and the app](24-the-server-and-the-app.md) | The one server the phone talks to: the chat connection, the app's pages and their data, and the door where a pair of smart glasses joins Buddy's brain | 2 |
 | [MyDay: your personal assistant](25-myday.md) | Everything due by day, week and month from every part of Buddy, a plan for the day, email that needs you grouped (family, work, finance...), and each trip as a whole plan from your booking emails (forwards and PDF tickets too): itinerary, to-dos, travel agent, guide, safety and security, packing | 7 |
 
-25 features, 230 server modules. The app (Kotlin) and the deploy scripts are documented by `python -m buddy.codedocs`.
+25 features, 231 server modules. The app (Kotlin) and the deploy scripts are documented by `python -m buddy.codedocs`.

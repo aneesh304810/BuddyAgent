@@ -114,6 +114,7 @@ from .money import MONEY_TOOL_NAMES, MONEY_TOOLS, Money, run_money_tool
 from .organiser import TASK_TOOL_NAMES, TASK_TOOLS, Organiser, run_task_tool
 from .thrift import SPENDING_TOOL, Thrift
 from .memory import Memory
+from . import persona
 from .persona import build_system_prompt
 from .privacy import mask
 from .tools import CLIENT_TOOLS, ORCHESTRATION_TOOLS, ToolError, local_now, run_tool, web_tools
@@ -292,6 +293,9 @@ class Conversation:
         # Frozen for the whole session so the cached prompt prefix stays valid.
         self.brain = brain.Brain(memory)
         self.system = self._system()
+        self.frequent: set[str] = set()  # the tools this owner uses most: kept loaded, so they need no search step
+        with contextlib.suppress(Exception):
+            self.frequent = set(usage.frequent_tools(memory))
 
     def _system(self) -> str:
         from .customize import prompt_lines  # noqa: PLC0415
@@ -930,8 +934,15 @@ class Conversation:
         if self.model == settings.fast_model and self.model != settings.chat_model:
             everything = [HAND_OVER_TOOL] + everything
         for tool in everything:
-            if tool.get("type", "custom") != "custom" or tool["name"] in ALWAYS_LOADED | {"hand_over", "general_task"} | DISPLAY_ONLY | self._search_tools():
-                tools.append(tool)  # server tools (web search) and the everyday ones stay loaded
+            if tool.get("type", "custom") != "custom":
+                tools.append(tool)  # server tools (web search)
+                continue
+            how = persona.guide(tool["name"]) if persona.slim() else ""
+            if how:  # how to use it travels with the tool: read when the tool is in front of Claude, not every turn
+                tool = {**tool, "description": f"{tool.get('description', '')}\n\nHow to use it: {how}".strip()}
+            if tool["name"] in ALWAYS_LOADED | {"hand_over", "general_task"} | DISPLAY_ONLY | self._search_tools() \
+                    | self.frequent:
+                tools.append(tool)  # the everyday ones stay loaded, and the few this owner uses most
             else:
                 tools.append({**tool, "defer_loading": True})
         return tools

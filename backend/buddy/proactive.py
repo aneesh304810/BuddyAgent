@@ -259,102 +259,154 @@ def _sent(memory: Memory, key: str) -> None:
     memory.set(f"nudge_try:{key}", "")  # delivered: a later nudge with this key starts fresh
 
 
+async def _reminders(memory: Memory, deliver: Deliver) -> None:
+    for reminder in memory.due_reminders():
+        key = f"reminder:{reminder['id']}"
+        text = await _written_once(memory, key, lambda r=reminder: reminder_nudge(memory, r),
+                                   plain=f"Reminder: {reminder['text']}")
+        if text and await deliver("reminder", text):
+            memory.mark_delivered(reminder["id"])
+            _sent(memory, key)
+
+
+async def _reminder_loop(memory: Memory, deliver: Deliver, connected=None) -> None:
+    """Reminders on their own clock: a long job in the main loop (a report, a sync, a model that is slow to answer)
+    can't make one late, and a job that fails can't stop them."""
+    while True:
+        try:
+            if connected() if connected else True:
+                await _reminders(memory, deliver)
+        except Exception:
+            log.exception("reminders failed")
+        await asyncio.sleep(CHECK_EVERY_SECONDS)
+
+
 async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
     """Loop forever, pushing due nudges. Undelivered ones wait for a connection.
-    connected(): is a phone listening? Nothing is written by an AI while none is (it would only be rewritten)."""
+    connected(): is a phone listening? Nothing is written by an AI while none is (it would only be rewritten).
+    Each job has its own guard: one that fails is logged and the rest still run."""
+    reminding = asyncio.create_task(_reminder_loop(memory, deliver, connected))
+    try:
+        await _jobs(memory, deliver, connected)
+    finally:
+        reminding.cancel()
+
+
+async def _jobs(memory: Memory, deliver: Deliver, connected=None) -> None:
+    """Every other background job, in turn, once a minute."""
     while True:
         try:
             online = connected() if connected else True
-            for reminder in memory.due_reminders() if online else []:
-                key = f"reminder:{reminder['id']}"
-                text = await _written_once(memory, key, lambda r=reminder: reminder_nudge(memory, r),
-                                           plain=f"Reminder: {reminder['text']}")
-                if text and await deliver("reminder", text):
-                    memory.mark_delivered(reminder["id"])
-                    _sent(memory, key)
-            if online and briefing_due(memory):
-                key = f"briefing:{local_now().date().isoformat()}"
-                text = await _written_once(memory, key, lambda: morning_briefing(memory))
-                if text and await deliver("briefing", text):
-                    memory.set("last_briefing", local_now().date().isoformat())
-                    thinking.taken(memory)
-                    _sent(memory, key)
+            try:
+                if online and briefing_due(memory):
+                    key = f"briefing:{local_now().date().isoformat()}"
+                    text = await _written_once(memory, key, lambda: morning_briefing(memory))
+                    if text and await deliver("briefing", text):
+                        memory.set("last_briefing", local_now().date().isoformat())
+                        thinking.taken(memory)
+                        _sent(memory, key)
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if online and briefing_due(memory):')
             today = local_now().date().isoformat()
-            if memory.get("finance:refreshed") != today:
-                await asyncio.to_thread(finance.Finance(memory).refresh)
-                memory.set("finance:refreshed", today)
-            if memory.get("voiceprint:purge_checked") != today:  # biometric retention schedule
-                memory.set("voiceprint:purge_checked", today)
-                from . import voiceprint  # noqa: PLC0415
-                if voiceprint.purge_unused(memory):
-                    log.info("voiceprint unused for 12 months: deleted")
-            if CARD_LOOKUP and memory.get("benefits:check_new") and not in_quiet_hours():  # a card just connected
-                memory.set("benefits:check_new", "")
-                try:
-                    perks = benefits.Benefits(memory)
-                    if not memory.get("benefits:setup_done"):
-                        job_id, text = await perks.setup()
-                        await deliver("money", text, **({"job_id": job_id} if job_id else {}))
-                    else:
-                        for text in await perks.offer_new_cards(per_day=10):
-                            await deliver("money", text)
-                except Exception:
-                    log.exception("new card benefits lookup failed")
-            if CARD_LOOKUP and memory.get("benefits:setup_requested"):  # "set up my card benefits": now
-                fresh = memory.get("benefits:setup_requested") == "fresh"
-                memory.set("benefits:setup_requested", "")
-                try:
-                    job_id, text = await benefits.Benefits(memory).setup(fresh)
-                    await deliver("money", text, **({"job_id": job_id} if job_id else {}))
-                except Exception:
-                    log.exception("card benefits setup failed")
-            month_now = local_now().strftime("%Y-%m")
-            if SOC_MONTHLY and memory.get("soc:monthly_saved") != month_now:
-                memory.set("soc:monthly_saved", month_now)  # once a month, even if it fails: no retry storm
-                try:  # SOC 2 readiness evidence, monthly: it lands in Reports (Type II needs controls over time)
-                    from . import compliance  # noqa: PLC0415
-                    await asyncio.to_thread(compliance.generate, memory)
-                except Exception:
-                    log.exception("monthly SOC readiness report failed")
-            if advisor.monthly_due(memory):
-                month = local_now().strftime("%Y-%m")
-                adv = advisor.Advisor(memory)
-                if memory.get("finance:monthly_saved") != month:
-                    job_id, summary = adv.save_month()
-                    try:  # the detailed review of last month goes to Reports alongside the check-in
-                        await review.Review(memory).save_full("last_month")
-                        summary = summary.replace("The full check-in is in Reports.",
-                                                  "The check-in and a detailed money review are in Reports.")
+            try:
+                if memory.get("finance:refreshed") != today:
+                    await asyncio.to_thread(finance.Finance(memory).refresh)
+                    memory.set("finance:refreshed", today)
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if memory.get("finance:refreshed") != today:')
+            try:
+                if memory.get("voiceprint:purge_checked") != today:  # biometric retention schedule
+                    memory.set("voiceprint:purge_checked", today)
+                    from . import voiceprint  # noqa: PLC0415
+                    if voiceprint.purge_unused(memory):
+                        log.info("voiceprint unused for 12 months: deleted")
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if memory.get("voiceprint:purge_checked") != today: # biometric retent')
+            try:
+                if CARD_LOOKUP and memory.get("benefits:check_new") and not in_quiet_hours():  # a card just connected
+                    memory.set("benefits:check_new", "")
+                    try:
+                        perks = benefits.Benefits(memory)
+                        if not memory.get("benefits:setup_done"):
+                            job_id, text = await perks.setup()
+                            await deliver("money", text, **({"job_id": job_id} if job_id else {}))
+                        else:
+                            for text in await perks.offer_new_cards(per_day=10):
+                                await deliver("money", text)
                     except Exception:
-                        log.exception("monthly money review failed")
-                    memory.set("finance:monthly_saved", month)
-                    memory.set("finance:monthly_job", json.dumps([job_id, summary]))
-                job_id, summary = json.loads(memory.get("finance:monthly_job"))
-                if await deliver("money_monthly", summary, job_id=job_id):
-                    memory.set("finance:monthly", month)
-            if finance.weekly_due(memory):
-                fin = finance.Finance(memory)
-                if memory.get("finance:weekly_saved") != today:
-                    job_id, summary = fin.save_week()
-                    memory.set("finance:weekly_saved", today)
-                    memory.set("finance:weekly_job", json.dumps([job_id, summary]))
-                job_id, summary = json.loads(memory.get("finance:weekly_job"))
-                if await deliver("money_weekly", summary, job_id=job_id):
-                    memory.set("finance:weekly", today)
-            if not in_quiet_hours() and local_now().hour >= 9 and memory.get("travel:watched") != today:
-                memory.set("travel:watched", today)  # once a day, in the morning
-                trips = travel.Travel(memory)
-                for alert in await asyncio.to_thread(trips.check_watches):
-                    if await deliver("travel", alert["text"]):
-                        trips.told(alert)
-                try:  # saved searches: each re-run live once a day, an alert on a deal (travel_saved.py)
-                    from .travel_saved import SavedSearches  # noqa: PLC0415
-                    saved = SavedSearches(memory, trips)
-                    for alert in await saved.check():
+                        log.exception("new card benefits lookup failed")
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if CARD_LOOKUP and memory.get("benefits:check_new") and not in_quiet_h')
+            try:
+                if CARD_LOOKUP and memory.get("benefits:setup_requested"):  # "set up my card benefits": now
+                    fresh = memory.get("benefits:setup_requested") == "fresh"
+                    memory.set("benefits:setup_requested", "")
+                    try:
+                        job_id, text = await benefits.Benefits(memory).setup(fresh)
+                        await deliver("money", text, **({"job_id": job_id} if job_id else {}))
+                    except Exception:
+                        log.exception("card benefits setup failed")
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if CARD_LOOKUP and memory.get("benefits:setup_requested"): # "set up m')
+            month_now = local_now().strftime("%Y-%m")
+            try:
+                if SOC_MONTHLY and memory.get("soc:monthly_saved") != month_now:
+                    memory.set("soc:monthly_saved", month_now)  # once a month, even if it fails: no retry storm
+                    try:  # SOC 2 readiness evidence, monthly: it lands in Reports (Type II needs controls over time)
+                        from . import compliance  # noqa: PLC0415
+                        await asyncio.to_thread(compliance.generate, memory)
+                    except Exception:
+                        log.exception("monthly SOC readiness report failed")
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if SOC_MONTHLY and memory.get("soc:monthly_saved") != month_now:')
+            try:
+                if advisor.monthly_due(memory):
+                    month = local_now().strftime("%Y-%m")
+                    adv = advisor.Advisor(memory)
+                    if memory.get("finance:monthly_saved") != month:
+                        job_id, summary = adv.save_month()
+                        try:  # the detailed review of last month goes to Reports alongside the check-in
+                            await review.Review(memory).save_full("last_month")
+                            summary = summary.replace("The full check-in is in Reports.",
+                                                      "The check-in and a detailed money review are in Reports.")
+                        except Exception:
+                            log.exception("monthly money review failed")
+                        memory.set("finance:monthly_saved", month)
+                        memory.set("finance:monthly_job", json.dumps([job_id, summary]))
+                    job_id, summary = json.loads(memory.get("finance:monthly_job"))
+                    if await deliver("money_monthly", summary, job_id=job_id):
+                        memory.set("finance:monthly", month)
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if advisor.monthly_due(memory):')
+            try:
+                if finance.weekly_due(memory):
+                    fin = finance.Finance(memory)
+                    if memory.get("finance:weekly_saved") != today:
+                        job_id, summary = fin.save_week()
+                        memory.set("finance:weekly_saved", today)
+                        memory.set("finance:weekly_job", json.dumps([job_id, summary]))
+                    job_id, summary = json.loads(memory.get("finance:weekly_job"))
+                    if await deliver("money_weekly", summary, job_id=job_id):
+                        memory.set("finance:weekly", today)
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if finance.weekly_due(memory):')
+            try:
+                if not in_quiet_hours() and local_now().hour >= 9 and memory.get("travel:watched") != today:
+                    memory.set("travel:watched", today)  # once a day, in the morning
+                    trips = travel.Travel(memory)
+                    for alert in await asyncio.to_thread(trips.check_watches):
                         if await deliver("travel", alert["text"]):
-                            saved.told(alert)
-                except Exception:
-                    log.exception("saved travel searches failed")
+                            trips.told(alert)
+                    try:  # saved searches: each re-run live once a day, an alert on a deal (travel_saved.py)
+                        from .travel_saved import SavedSearches  # noqa: PLC0415
+                        saved = SavedSearches(memory, trips)
+                        for alert in await saved.check():
+                            if await deliver("travel", alert["text"]):
+                                saved.told(alert)
+                    except Exception:
+                        log.exception("saved travel searches failed")
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if not in_quiet_hours() and local_now().hour >= 9 and memory.get("trav')
             try:  # credit monitoring emails and notifications, and new cards at connected banks: read as they come
                 from .credit import Credit  # noqa: PLC0415
                 watch = Credit(memory)
@@ -929,73 +981,79 @@ async def run(memory: Memory, deliver: Deliver, connected=None) -> None:
                         await deliver("money", text, topic="investing:live")
             except Exception:
                 log.exception("live triggers failed")
-            if not in_quiet_hours():
-                if watch is not None:
-                    for alert in watch.alerts():  # new hard inquiries, accounts, late payments; a score drop
+            try:
+                if not in_quiet_hours():
+                    if watch is not None:
+                        for alert in watch.alerts():  # new hard inquiries, accounts, late payments; a score drop
+                            if await deliver("money", alert["text"]):
+                                watch.told(alert)
+                    fin = finance.Finance(memory)
+                    for alert in fin.alerts():
                         if await deliver("money", alert["text"]):
-                            watch.told(alert)
-                fin = finance.Finance(memory)
-                for alert in fin.alerts():
-                    if await deliver("money", alert["text"]):
-                        fin.told(alert)
-                if local_now().hour >= 9:  # card credits running out: in the morning, each step once
-                    perks = benefits.Benefits(memory)
-                    if CREDIT_DEALS:  # deals for credits ending within a month, found before the 1-month reminder
-                        try:
-                            await perks.prepare_deals()
-                        except Exception:
-                            log.exception("credit deal search failed")
-                    if memory.get("benefits:linked") != today:  # statement credits no wording explains: once a day
-                        memory.set("benefits:linked", today)
-                        try:
-                            await perks.link_credits()
-                        except Exception:
-                            log.exception("statement credit linking failed")
-                    for alert in perks.bundle(perks.alerts()):
-                        if await deliver("money", alert["text"]):
-                            perks.told(alert)
-                    from .cancelling import Cancelling  # noqa: PLC0415
-                    trials = Cancelling(memory)
-                    for alert in trials.trial_alerts():  # free trials about to start charging
-                        if await deliver("money", alert["text"]):
-                            trials.told_trial(alert)
-                    from . import subcancel  # noqa: PLC0415
-                    try:  # cancellations in progress: confirmed, stopped, or still charging
-                        for text in await asyncio.to_thread(subcancel.check, memory):
-                            await deliver("money", text)
-                        if subcancel.review_due(memory):  # the monthly subscription check
-                            subcancel.mark_reviewed(memory)
-                            text = await asyncio.to_thread(subcancel.review_message, memory)
-                            if text:
+                            fin.told(alert)
+                    if local_now().hour >= 9:  # card credits running out: in the morning, each step once
+                        perks = benefits.Benefits(memory)
+                        if CREDIT_DEALS:  # deals for credits ending within a month, found before the 1-month reminder
+                            try:
+                                await perks.prepare_deals()
+                            except Exception:
+                                log.exception("credit deal search failed")
+                        if memory.get("benefits:linked") != today:  # statement credits no wording explains: once a day
+                            memory.set("benefits:linked", today)
+                            try:
+                                await perks.link_credits()
+                            except Exception:
+                                log.exception("statement credit linking failed")
+                        for alert in perks.bundle(perks.alerts()):
+                            if await deliver("money", alert["text"]):
+                                perks.told(alert)
+                        from .cancelling import Cancelling  # noqa: PLC0415
+                        trials = Cancelling(memory)
+                        for alert in trials.trial_alerts():  # free trials about to start charging
+                            if await deliver("money", alert["text"]):
+                                trials.told_trial(alert)
+                        from . import subcancel  # noqa: PLC0415
+                        try:  # cancellations in progress: confirmed, stopped, or still charging
+                            for text in await asyncio.to_thread(subcancel.check, memory):
                                 await deliver("money", text)
-                    except Exception:
-                        log.exception("subscription cancel check failed")
-                    if CARD_LOOKUP and not memory.get("benefits:setup_done") \
-                            and memory.get("benefits:setup_tried") != today and perks.known_cards():
-                        memory.set("benefits:setup_tried", today)  # the first time: every card at once
-                        try:
-                            job_id, text = await perks.setup()
-                            await deliver("money", text, **({"job_id": job_id} if job_id else {}))
+                            if subcancel.review_due(memory):  # the monthly subscription check
+                                subcancel.mark_reviewed(memory)
+                                text = await asyncio.to_thread(subcancel.review_message, memory)
+                                if text:
+                                    await deliver("money", text)
                         except Exception:
-                            log.exception("card benefits setup failed")
-                    elif CARD_LOOKUP and memory.get("benefits:cards_checked") != today:
-                        memory.set("benefits:cards_checked", today)
-                        try:  # then only new cards, and the yearly refresh
-                            for text in await perks.offer_new_cards() + await perks.recheck():
-                                await deliver("money", text)
-                        except Exception:
-                            log.exception("card benefits lookup failed")
-                money = Money(memory)
-                for bill in money.bills_to_remind():
-                    if await deliver("bill", bill_reminder_text(bill)):
-                        money.reminded(bill["id"])
-            if online and wrap_up_due(memory):
-                key = f"wrap_up:{local_now().date().isoformat()}"
-                text = await _written_once(memory, key, lambda: evening_wrap(memory))
-                if text and await deliver("wrap_up", text):
-                    memory.set("last_wrap_up", local_now().date().isoformat())
-                    _sent(memory, key)
-                    LifeLog(memory).log_day(day_facts(memory))
+                            log.exception("subscription cancel check failed")
+                        if CARD_LOOKUP and not memory.get("benefits:setup_done") \
+                                and memory.get("benefits:setup_tried") != today and perks.known_cards():
+                            memory.set("benefits:setup_tried", today)  # the first time: every card at once
+                            try:
+                                job_id, text = await perks.setup()
+                                await deliver("money", text, **({"job_id": job_id} if job_id else {}))
+                            except Exception:
+                                log.exception("card benefits setup failed")
+                        elif CARD_LOOKUP and memory.get("benefits:cards_checked") != today:
+                            memory.set("benefits:cards_checked", today)
+                            try:  # then only new cards, and the yearly refresh
+                                for text in await perks.offer_new_cards() + await perks.recheck():
+                                    await deliver("money", text)
+                            except Exception:
+                                log.exception("card benefits lookup failed")
+                    money = Money(memory)
+                    for bill in money.bills_to_remind():
+                        if await deliver("bill", bill_reminder_text(bill)):
+                            money.reminded(bill["id"])
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if not in_quiet_hours():')
+            try:
+                if online and wrap_up_due(memory):
+                    key = f"wrap_up:{local_now().date().isoformat()}"
+                    text = await _written_once(memory, key, lambda: evening_wrap(memory))
+                    if text and await deliver("wrap_up", text):
+                        memory.set("last_wrap_up", local_now().date().isoformat())
+                        _sent(memory, key)
+                        LifeLog(memory).log_day(day_facts(memory))
+            except Exception:
+                log.exception("a background job failed (the rest still run): %s", 'if online and wrap_up_due(memory):')
         except Exception:
             log.exception("proactive loop error")
         await asyncio.sleep(CHECK_EVERY_SECONDS)

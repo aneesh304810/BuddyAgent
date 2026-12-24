@@ -25,6 +25,7 @@ flowchart LR
         reasoning_py["reasoning.py<br/>know where to look, plan and gather, fact-check, decide like an…"]
         expert_py["expert.py<br/>ask the expert"]
         persona_py["persona.py<br/>Buddy's personality"]
+        toolguides_py["toolguides.py<br/>Buddy's instructions for the chat, in two parts"]
         thrift_py["thrift.py<br/>allowances, and asking before spending more"]
         budgets_py["budgets.py<br/>a hard monthly stop for Claude, an overall budget for everything…"]
         usage_py["usage.py<br/>Track Claude token usage and cost, and enforce the monthly budget"]
@@ -72,6 +73,7 @@ flowchart LR
     expert_py --> usage_py
     persona_py --> config_py
     persona_py --> customize_py
+    persona_py --> toolguides_py
     thrift_py --> config_py
     thrift_py --> tools_py
     thrift_py --> usage_py
@@ -214,7 +216,21 @@ threshold.
 Buddy's personality. Kept stable per session so the prompt prefix caches.
 ```
 
-- Uses: config.py, customize.py, memory.py
+- Settings: `BUDDY_PERSONA`
+- Uses: config.py, customize.py, memory.py, toolguides.py
+
+### toolguides.py
+
+```text
+Buddy's instructions for the chat, in two parts.
+
+CORE is sent on every turn: who Buddy is, how it talks, and the rules that hold whatever it is doing. GUIDES
+holds how to use each tool; a guide travels with its tool's description, so it is read when that tool is in
+front of Claude and not on every turn (most tools load on demand). BUDDY_PERSONA=full puts every guide back
+into the instructions themselves.
+```
+
+- Settings: `BUDDY_PERSONA`
 
 ### thrift.py
 
@@ -316,7 +332,7 @@ Tools Buddy can use, and the code that runs them.
 Runtime settings, read from environment variables (or a .env file).
 ```
 
-- Settings: `BUDDY_AGENTS`, `BUDDY_ANNOUNCE_APPS`, `BUDDY_APPROVE_OVER_USD`, `BUDDY_CHAT_MODEL`, `BUDDY_DAILY_ALLOWANCE_USD`, `BUDDY_DEV`, `BUDDY_EFFORT`, `BUDDY_EVENING_WRAP`, `BUDDY_EXPERT_DAILY_LIMIT`, `BUDDY_EXPERT_EFFORT`, `BUDDY_EXPERT_MODEL`, `BUDDY_FAST_MODEL` and 26 more
+- Settings: `BUDDY_AGENTS`, `BUDDY_ANNOUNCE_APPS`, `BUDDY_APPROVE_OVER_USD`, `BUDDY_CHAT_MODEL`, `BUDDY_DAILY_ALLOWANCE_USD`, `BUDDY_DEV`, `BUDDY_EFFORT`, `BUDDY_EVENING_WRAP`, `BUDDY_EXPERT_DAILY_LIMIT`, `BUDDY_EXPERT_EFFORT`, `BUDDY_EXPERT_MODEL`, `BUDDY_FAST_MODEL` and 27 more
 - Uses: budgets.py, privacygate.py
 
 ### customize.py
