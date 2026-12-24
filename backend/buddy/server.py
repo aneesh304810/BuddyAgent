@@ -1040,7 +1040,10 @@ async def call_stream(websocket: WebSocket, call_id: int, token: str):
     except Exception:
         log.exception("call %s: the call's audio stopped", call_id)
         with contextlib.suppress(Exception):
-            if calls.get(memory, call_id)["status"] == "answered":
+            if calls.get(memory, call_id)["status"] == "answered" and call["kind"] == calls.SCREEN:
+                await deliver("call", f"📞 A call from {call['who'] or call['number']} ({call['number']}) broke off "
+                                      "on my side before I could take a message. You may want to call them back.")
+            elif calls.get(memory, call_id)["status"] == "answered":
                 await deliver("call", f"My call to {call['who']} broke off on my side; nothing was settled. "
                                       "Want me to try again?")
     finally:

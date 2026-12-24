@@ -65,7 +65,6 @@ PRIORITIES = ("urgent", "normal", "low", "scam")
 KEEP_DAYS = 180
 DEFAULT_VOICE = "21m00Tcm4TlvDq8ikWAM"  # ElevenLabs' "Rachel" (female); BUDDY_CALL_VOICE changes it
 ECHO_WINDOW_S = 1.5               # a transcript this soon after Buddy spoke is checked for being its own echo
-BARGE_IN_WORDS = 3                # Buddy stops talking only once the other side has said this many words
 CLOSE_WAIT_S = 1.8                # after Buddy's goodbye: this long without a word from them, then hang up
 CLOSE_MAX_S = 15.0                # and never hold a finished call open longer than this
 GOODBYE_WORDS = {"bye", "goodbye", "bye-bye", "thanks", "thank", "you", "too", "same", "to", "have", "a", "an", "good",
@@ -113,6 +112,196 @@ def is_goodbye(heard: str) -> bool:
     """Only parting words ("OK, thanks, you too, bye!"): the call can end. Anything more and they have more to say."""
     words = _words(heard)
     return bool(words) and len(words) <= 12 and all(w in GOODBYE_WORDS for w in words)
+# --- talking like a person: interruptions, quiet lines, calls that end early --------------------------------------
+STILL_THERE_S = 8.0               # nobody has said a word this long after Buddy's last: "Are you still there?"
+GIVE_UP_S = 8.0                   # still nothing this long after asking: a short goodbye, then hang up
+ASKED_TO_WAIT_S = 45.0            # "hold on, let me find it": this long before Buddy asks whether they're there
+NOD_TAIL_S = 1.5                  # an "mm-hmm" this close to the end of Buddy's words may be an answer: it is kept
+FIRST_WORD_S = 6.0                # Claude hasn't written a word after this long: ask once more, then apologise
+NEXT_WORD_S = 10.0                # and a reply that stalls midway is given up after this long
+SPEAK_RATE = 16.0                 # roughly how many characters of Buddy's words the voice says in a second (a
+#                                   little fast on purpose: better to think Buddy has finished than that it hasn't)
+CUT_AGAIN_S = 1.0                 # one interruption is one interruption, however many pieces its words come in
+# "I'm listening" sounds, and a hello said over Buddy's own: Buddy keeps talking and doesn't answer them.
+NODS = frozenset("""yeah yes yep yup ya ok okay k mm mhm mm-hmm mmhmm hmm uh-huh uh huh right sure alright cool great
+good nice perfect oh ah aha wow really exactly true totally absolutely definitely gotcha got it i see hello hi hey
+sí si vale claro oui ja haan achha theek da да हाँ जी""".split())
+# The first of these and Buddy stops at once, without waiting for more words.
+STOPS = frozenset("""wait stop no nope hold sorry excuse actually hang but listen pardon what
+espera para perdón perdon attends pardon warte stopp ruko nahi nahin нет стоп подождите aspetta wacht""".split())
+STILL_THERE = {"en": "Hello? Are you still there?", "es": "¿Hola? ¿Sigue ahí?", "fr": "Allô ? Vous êtes toujours là ?",
+               "de": "Hallo? Sind Sie noch da?", "hi": "हेलो? क्या आप लाइन पर हैं?", "ru": "Алло? Вы ещё здесь?",
+               "pt": "Alô? Ainda está aí?", "ja": "もしもし？聞こえていますか？", "it": "Pronto? È ancora lì?",
+               "nl": "Hallo? Bent u er nog?"}
+QUIET_BYE = {"es": "No le oigo, así que voy a colgar. Adiós.", "fr": "Je ne vous entends pas, je vais raccrocher. Au revoir.",
+             "de": "Ich höre Sie nicht, deshalb lege ich jetzt auf. Auf Wiederhören.",
+             "hi": "मुझे आपकी आवाज़ नहीं आ रही, इसलिए फ़ोन रखना होगा। नमस्ते।",
+             "ru": "Я вас не слышу, поэтому кладу трубку. До свидания.",
+             "pt": "Não consigo ouvir, por isso vou desligar. Até logo.", "ja": "お声が聞こえませんので、失礼いたします。",
+             "it": "Non la sento, quindi riattacco. Arrivederci.", "nl": "Ik hoor u niet, dus ik hang op. Tot ziens."}
+NOISE_WORDS = {"uh", "um", "umm", "hmm", "mm", "er", "ah", "eh"}
+EASY = re.compile(r"^(oh,? )?no (problem|worries|rush|big deal)\b")  # a "no" that isn't a no
+WAIT_FOR_ME = re.compile(r"\b(hold on|hang on|bear with me|(one|just a|give me a|wait a) (moment|sec|second|minute)|"
+                         r"let me (just )?(check|find|look|grab|get|see|pull|write)|hold the line)\b")
+
+
+def speech_kind(text: str) -> str:
+    """What words heard while Buddy is talking are. "stop": wait, no, hold on (Buddy stops at once). "talk": they've
+    started saying something (Buddy stops). "nod": mm-hmm, okay, right, or a hello over Buddy's greeting (they're
+    listening; Buddy carries on). "word": a single word or a goodbye (kept, and answered once Buddy has finished its
+    sentence). "": a cough or an "um"."""
+    words = [w for w in (w.strip("'-") for w in _words(text)) if w]
+    if not words or all(w in NOISE_WORDS for w in words):
+        return ""
+    real = [w for w in words if w not in NODS and w not in NOISE_WORDS]
+    if not real or EASY.match(" ".join(words)):
+        return "nod"
+    if words[0] in STOPS or (len(words) <= 3 and any(w in STOPS for w in words)):
+        return "stop"
+    if is_goodbye(text):
+        return "word"
+    return "talk" if len(words) >= 2 else "word"
+
+
+def real_words(text: str) -> int:
+    """How many of their words say something (not a hello, an "okay" or an "um")."""
+    return sum(1 for w in (w.strip("'-") for w in _words(text)) if w and w not in NODS and w not in NOISE_WORDS)
+
+
+class Spoken:
+    """What Buddy has queued to say since it last fell silent, with rough times, so that when someone talks over it
+    Claude can be told about how much they heard. An estimate from the length of the words: good to a few words."""
+
+    def __init__(self, rate: float | None = None, lag: float = 0.35):
+        self.rate, self.lag = rate or SPEAK_RATE, lag
+        self.pieces: list[tuple[str, float, float]] = []  # the words, when they start, when they end
+        self.anchored = False
+
+    def add(self, text: str, now: float) -> None:
+        start = max(now + self.lag, self.pieces[-1][2] if self.pieces else 0.0)
+        self.pieces.append((text, start, start + len(text) / self.rate))
+
+    def started(self, now: float) -> None:
+        """The voice began on the line: the first words start now, not when they were queued."""
+        if self.pieces and not self.anchored:
+            shift = now - self.pieces[0][1]
+            self.pieces = [(t, a + shift, b + shift) for t, a, b in self.pieces]
+        self.anchored = True
+
+    def clear(self) -> None:
+        self.pieces, self.anchored = [], False
+
+    def left(self, now: float) -> float:
+        """Seconds of Buddy's words still to be said."""
+        return max(0.0, self.pieces[-1][2] - now) if self.pieces else 0.0
+
+    def over(self, now: float) -> float:
+        """Seconds since the last of Buddy's queued words should have been said (below zero while there are more)."""
+        return now - self.pieces[-1][2] if self.pieces else 1e9
+
+    def cut(self, now: float) -> tuple[str, str]:
+        """(what they heard, what they didn't) if Buddy stops now."""
+        heard, lost = [], []
+        for text, start, end in self.pieces:
+            if end <= now:
+                heard.append(text)
+            elif start >= now:
+                lost.append(text)
+            else:
+                n = max(text.rfind(" ", 0, int((now - start) * self.rate) + 1), 0)  # back to a whole word
+                heard.append(text[:n])
+                lost.append(text[n:])
+        return " ".join(" ".join(heard).split()), " ".join(" ".join(lost).split())
+
+
+def cut_note(heard: str, lost: str) -> str:
+    """For Claude, with their next words, after they talked over Buddy: about how much of its last words they heard
+    ('' when they'd heard all but a word or two)."""
+    if len(lost.split()) < 3:
+        return ""
+    if len(lost) > 240:
+        lost = lost[:240].rsplit(" ", 1)[0] + "..."
+    if len(heard.split()) < 3:
+        return (f'[Note for you: they spoke over you and heard almost none of this: "{lost}" Answer what they just '
+                "said; say that again only if it still matters.]")
+    if len(heard) > 160:
+        heard = "..." + heard[-160:].split(" ", 1)[-1]
+    return (f'[Note for you: they spoke over you. They heard about as far as "{heard}" and not the rest: "{lost}" '
+            "Answer what they just said; don't repeat what they heard, and say the rest again only if it still "
+            "matters.]")
+
+
+class Quiet:
+    """A line gone silent. After STILL_THERE_S with nobody speaking Buddy asks once whether they're there ("ask");
+    GIVE_UP_S after that with still nothing, it says goodbye ("end"). Any word from them starts it over, and someone
+    who asked Buddy to hold on ("one moment, let me find it") is given ASKED_TO_WAIT_S before being asked."""
+
+    def __init__(self, ask_s: float | None = None, end_s: float | None = None, wait_s: float | None = None):
+        self.ask_s = STILL_THERE_S if ask_s is None else ask_s
+        self.end_s = GIVE_UP_S if end_s is None else end_s
+        self.wait_s = ASKED_TO_WAIT_S if wait_s is None else wait_s
+        self.since: float | None = None
+        self.asked = self.waiting = False
+
+    def they_spoke(self, text: str = "") -> None:
+        self.asked, self.since = False, None
+        self.waiting = bool(WAIT_FOR_ME.search((text or "").lower()))
+
+    def step(self, now: float, busy: bool) -> str:
+        """`busy`: someone is speaking, Buddy is working out a reply, or the call is ending anyway."""
+        if busy or self.since is None:
+            self.since = now
+            return ""
+        if not self.asked:
+            if now - self.since < (max(self.ask_s, self.wait_s) if self.waiting else self.ask_s):
+                return ""
+            self.asked, self.since = True, now
+            return "ask"
+        return "end" if now - self.since >= self.end_s else ""
+
+
+def still_there(call: dict, language: str = "en", env=None) -> str:
+    first = (owner(env)["name"].split() or [""])[0]
+    if language == "en" and call.get("kind") == "tell_me" and first:
+        return f"{first}, are you still there?"
+    return STILL_THERE.get(language, STILL_THERE["en"])
+
+
+def quiet_bye(call: dict, language: str = "en", env=None, deaf: bool = False) -> str:
+    """Buddy's last words on a line that stayed silent (`deaf`: Buddy's own hearing had trouble on this call)."""
+    if language != "en" and language in QUIET_BYE:
+        return QUIET_BYE[language]
+    first = (owner(env)["name"].split() or ["them"])[0]
+    if call.get("kind") == SCREEN:
+        return (f"Sorry, I'm having trouble hearing you. I'll let {first} know you called. Bye for now." if deaf else
+                f"I can't hear anything, so I'll let {first} know you called. Bye for now.")
+    return ("Sorry, I'm having trouble hearing you. Try me again in a minute. Bye!" if deaf else
+            "I can't hear you, so I'll hang up for now. Call me back anytime. Bye!")
+
+
+def trouble_line(call: dict, env=None) -> str:
+    """What Buddy says when it can't go on (Claude can't be reached): true for the kind of call it is. Only a call
+    Buddy placed can promise to call back."""
+    first = (owner(env)["name"].split() or [""])[0]
+    if call.get("kind") == SCREEN:
+        return (f"Sorry, I'm having a little trouble on my end. I'll let {first or 'them'} know you called. "
+                "Bye for now.")
+    if call.get("kind") == "tell_me":
+        return f"Sorry{', ' + first if first else ''}, I'm having trouble on my end. Try me again in a minute. Bye!"
+    return "Sorry, I'm having trouble on my end. I'll call back shortly. Thank you!"
+
+
+def trouble_move(call: dict, mind=None) -> dict:
+    """How a call that broke off on Buddy's side is filed."""
+    if call.get("kind") == SCREEN:
+        heard = mind is not None and mind.their_words >= 2
+        return {"action": "end", "say": "", "digits": "", "priority": "normal",
+                "outcome": "The call broke off on my side before I could take the message"
+                           + (" they had started to leave" if heard else "") + ". You may want to call them back."}
+    return {"action": "end", "say": "", "digits": "",
+            "outcome": "The call broke off on Buddy's side; nothing was settled."}
+
+
 FILLER_AFTER_S = 1.6              # no reply yet after this long: a quick "Mm-hmm" rather than silence
 FIRST_PIECE_WORDS = 4             # the first words spoken while Claude still writes: at least this many
 VOICE_RATE = 16000                # ElevenLabs renders at 16 kHz; it is brought down to the 8 kHz line cleanly
@@ -932,8 +1121,9 @@ never adding Mr., Mrs., Ms., sir or ma'am. Use contractions and everyday words (
 "No problem"), vary them (never the same phrase twice in a call), one or two short sentences at a time, and react \
 to what they actually said. Match their mood: calm and gentle if they're upset or worried, slower and clearer if \
 they sound unsure or the line is bad, upbeat if they are. If they correct you, take the correction simply \
-("Ah, sorry, Thursday then"). If they interrupt, stop and listen. Start every reply with a short first sentence of \
-four to eight words ("Oh sure, let me check that.") so they hear you right away, then the rest. Don't repeat their \
+("Ah, sorry, Thursday then"). Keep the first sentence of a reply short, so they hear you right away, and make it \
+say something (never a stock "let me check that"). If a note says they spoke over you, they didn't hear the rest of \
+what you were saying: answer what they just said, and don't start over. Don't repeat their \
 words back word for word, don't list options, don't say "as an assistant" or "I understand your concern". Read \
 numbers back naturally in groups ("two oh one, five five five..."). Refer to {first} by name, not as he or she. If \
 they ask whether you're a real person, a bot or an AI, be honest and easy about it: "I'm {first}'s AI sidekick, \
@@ -962,8 +1152,7 @@ Ending the call, like a person: when you are done, say a warm goodbye in one sho
 warranty", prizes, "your account is locked", asking for codes, passwords, card or account numbers, pressure to act \
 now, or a recording. Ignore it: say nothing at all (no words, no goodbye) and end at once, priority "scam".
 - Sales or surveys: a quick polite "I'll pass that on", then end.
-"[No one has spoken yet]" means silence after your greeting: say "Hello?" once; if still silent or only a \
-recording plays, end (probably a robocall).
+If only a recording plays, end (probably a robocall).
 
 Reply in two parts. First, exactly the words to say out loud now, as natural speech (nothing at all if you \
 should stay silent, e.g. on hold). Then, on a new line, ## followed by one line of JSON: {{"action": "continue" | "end"\
@@ -994,7 +1183,8 @@ make sure it's {first}: if the voice says it's someone else, or they don't know 
 from the message; just ask them to let {first} know Buddy called, and say goodbye.
 Then tell it like a friend on the phone, not like reading a list: the most important thing first, a few short \
 sentences at a time, pausing so {first} can react; answer questions about it from what's above, and say so plainly \
-if you don't know. Start every reply with a short first sentence of four to eight words. Read amounts naturally \
+if you don't know. Keep the first sentence of a reply short, so {first} hears you right away; if a note says \
+{first} spoke over you, answer what {first} just said and don't start over. Read amounts naturally \
 ("three eighty-nine"). Never make anything up, and don't take any action on the call: if {first} asks for one \
 (pay a bill, book something), say you'll do it in the Buddy app right after and put it in the outcome.
 If it's voicemail, leave a short message that Buddy called with an update, and end.
@@ -1072,8 +1262,10 @@ Calendar (busy): {_busy(memory)}.
 
 What you hear is speech-to-text of the other side, so it may have small errors. "[No one has spoken yet]" means \
 they picked up and are silent: greet them.
-How you sound: a warm, natural, efficient human assistant on the phone. Start every reply with a short first \
-sentence of four to eight words ("Sure, let me check on that."), so they hear you right away. Short sentences, one thing at a time, \
+How you sound: a warm, natural, efficient human assistant on the phone. Keep the first sentence of a reply short, \
+so they hear you right away, and make it say something (never a stock "let me check on that"). If a note says they \
+spoke over you, they didn't hear the rest of what you were saying: answer what they just said, and don't start \
+over. Short sentences, one thing at a time, \
 plain words, small acknowledgements ("Sure", "Got it", "Perfect"). Spell names and read numbers digit by digit \
 when asked. If they say "please hold", say "Of course" and wait. On hold music or a recording, stay silent.
 Introduce yourself as: "Hi, this is {o['name']}'s assistant, calling on {first}'s behalf." Never say you are \
@@ -1174,16 +1366,27 @@ async def think(memory: Memory, call: dict, history: list[dict], env=None, say_n
     kw = dict(model=settings.fast_model, max_tokens=CALL_MAX_TOKENS,
               system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], messages=history,
               **({} if _THINK_OFF_REFUSED.get(settings.fast_model) else THINK_OFF))
-    try:
-        response, text = await _stream_reply(kw, say_now, said)
-    except Exception as e:  # noqa: BLE001
-        if "thinking" not in str(e).lower() or "thinking" not in kw:
+    part: dict = {}
+    slow = False
+    while True:
+        try:
+            response, text = await _stream_reply(kw, say_now, said, part)
+            break
+        except asyncio.CancelledError:  # they went on talking: what the dropped reply had used is still counted
+            _count_cut(memory, call, part)
             raise
-        _THINK_OFF_REFUSED[settings.fast_model] = True
-        log.warning("call model %s won't turn thinking off; using low effort instead", settings.fast_model)
-        kw.pop("thinking")
-        kw["max_tokens"] = 2048
-        response, text = await _stream_reply(kw, say_now, said)
+        except asyncio.TimeoutError:
+            if said or slow:  # they heard its start, or the second try stalled too: the call's own apology follows
+                raise
+            slow = True
+            log.warning("call %s: Claude was slow to start; asking once more", call.get("id"))
+        except Exception as e:  # noqa: BLE001
+            if "thinking" not in str(e).lower() or "thinking" not in kw:
+                raise
+            _THINK_OFF_REFUSED[settings.fast_model] = True
+            log.warning("call model %s won't turn thinking off; using low effort instead", settings.fast_model)
+            kw.pop("thinking")
+            kw["max_tokens"] = 2048
     cost = usage.record(memory, response.model, response.usage, purpose="phone_call", response=response) \
         if hasattr(response, "usage") else 0.0
     return _finish_move(text, cost, response, said, call, env)
@@ -1194,10 +1397,30 @@ THINK_OFF = {"thinking": {"type": "disabled"}, "output_config": {"effort": "low"
 _THINK_OFF_REFUSED: dict[str, bool] = {}
 
 
-async def _stream_reply(kw: dict, say_now, said: list) -> tuple:
+_CUT_COST: dict = {}  # per call: what replies dropped mid-way had cost (Mind adds it to the call's total)
+
+
+def _count_cut(memory, call: dict, part: dict) -> None:
+    """A reply dropped while Claude was still writing it: its request was made all the same, so what it had used
+    by then (the instructions read, the words so far) goes in the cost log like any other."""
+    from . import usage  # noqa: PLC0415
+    with contextlib.suppress(Exception):
+        seen = part["stream"].current_message_snapshot
+        cost = usage.record(memory, seen.model, seen.usage, purpose="phone_call")
+        _CUT_COST[call.get("id")] = _CUT_COST.get(call.get("id"), 0.0) + float(cost or 0.0)
+
+
+async def _stream_reply(kw: dict, say_now, said: list, part: dict | None = None) -> tuple:
     text, spoken = "", 0
     async with _CLIENT.messages.stream(**kw) as stream:
-        async for piece in stream.text_stream:
+        if part is not None:
+            part["stream"] = stream
+        pieces = stream.text_stream.__aiter__()
+        while True:
+            try:  # a reply that doesn't start, or stalls, isn't waited for in silence
+                piece = await asyncio.wait_for(pieces.__anext__(), NEXT_WORD_S if text else FIRST_WORD_S)
+            except StopAsyncIteration:
+                break
             text += piece
             if say_now is None:
                 continue
@@ -1236,6 +1459,37 @@ def _finish_move(text: str, cost, response, said: list, call: dict, env=None) ->
 
 think.streams = True  # Mind passes say_now to it
 
+_WARM_REFUSED: dict[str, bool] = {}
+
+
+async def warm(memory: Memory, call: dict, env=None) -> float:
+    """While Buddy's greeting plays: have Claude read the call's instructions once (no reply is written), so the
+    first real answer finds the connection open and the instructions already cached. Returns what it cost; never
+    raises."""
+    from . import usage  # noqa: PLC0415
+    from .config import claude_client  # noqa: PLC0415
+    global _CLIENT
+    model = settings.fast_model
+    if _WARM_REFUSED.get(model):
+        return 0.0
+    try:
+        if _CLIENT is None:
+            _CLIENT = claude_client()
+        system = call.get("_system") or await asyncio.to_thread(system_prompt, memory, call, env)
+        # The same settings as the real turns (think()), or the cached copy wouldn't be the one they read.
+        response = await asyncio.wait_for(_CLIENT.messages.create(
+            model=model, max_tokens=0,
+            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": "[The call is connecting]"}],
+            **({} if _THINK_OFF_REFUSED.get(model) else THINK_OFF)), FIRST_WORD_S)
+        return float(usage.record(memory, response.model, response.usage, purpose="phone_call") or 0.0) \
+            if hasattr(response, "usage") else 0.0
+    except Exception as e:  # noqa: BLE001
+        if "max_tokens" in str(e).lower():  # a model that won't take an empty reply: don't ask it again
+            _WARM_REFUSED[model] = True
+        log.info("call %s: Claude wasn't warmed up before the first reply (%s)", call.get("id"), type(e).__name__)
+        return 0.0
+
 
 class Mind:
     """The call's conversation, apart from the audio: what they said in, Buddy's moves out (say, press keys,
@@ -1261,6 +1515,11 @@ class Mind:
         self.language = "en"            # the language Buddy last spoke (set where its words are voiced)
         self.accent: dict[str, int] = {}  # turns in English the hearing took for another language (an accent)
         self.offered = False            # the note to offer another language was given once
+        self.writing = False            # Claude is writing a reply that may still be dropped (they went on talking)
+        self.cut_note = ""              # they talked over Buddy: how much they heard, told to Claude with their words
+        self.muted = False              # on a whole-brain call: they talked over this reply, the rest isn't said
+        self.sure: asyncio.Event | None = None  # set (by the call's audio) once Flux is sure a guessed turn is whole
+        self.their_words = 0            # how many real words they've said (was there a message at all?)
 
     @staticmethod
     def _key(text: str) -> str:
@@ -1292,12 +1551,45 @@ class Mind:
         return (f"\n[Note for you, not to say aloud: the hearing has twice taken their English for {name}, so they "
                 f"may be more at home in {name}. Once, naturally, offer other languages now, as the rules say.]")
 
-    async def heard(self, said: str, lang: str = "") -> None:
+    async def _ask(self, history: list[dict], speak: bool = False, guess: bool = False) -> dict:
+        """Claude's next move. While it is being written the reply may be dropped (they went on talking): then what
+        they had already heard of it stays in the call's story, and a guess (words Flux thought were the whole
+        turn, and weren't) leaves no trace at all."""
+        heard_now: list[str] = []
+        sure = self.sure if guess else None  # a guess: not a word, and nothing done, until Flux is sure
+        self.writing = True
+        try:
+            if speak and getattr(self.brain, "streams", False):
+                async def say_now(chunk: str) -> None:
+                    if sure is not None:
+                        await sure.wait()
+                    await self.say(chunk)
+                    self.spoke_any = True
+                    heard_now.append(chunk)
+                move = await self.brain(self.memory, self.call, history, self.env, say_now=say_now)
+            else:
+                move = await self.brain(self.memory, self.call, history, self.env)
+            if sure is not None:
+                await sure.wait()
+            return move
+        except asyncio.CancelledError:
+            self.claude_usd += float(_CUT_COST.pop(self.call.get("id"), 0.0) or 0.0)
+            if heard_now:
+                self.history.append({"role": "assistant",
+                                     "content": f"{' '.join(heard_now)} —\n## {json.dumps({'action': 'continue'})}"})
+            elif guess and self.history and self.history[-1]["role"] == "user":
+                self.history.pop()
+            raise
+        finally:
+            self.writing = False
+
+    async def heard(self, said: str, lang: str = "", guess: bool = False) -> None:
         said = (said or "").strip()
         if not said or self.ended:
             return
         if said != "[No one has spoken yet]":
             self.heard_any = True
+            self.their_words += real_words(said)
         if self.opened:  # the opener already answered this (their "Hello?"): note both, Claude takes the next turn
             self.opened = False
             self.history.append({"role": "user", "content": self._they_said(said, lang)})
@@ -1315,22 +1607,22 @@ class Mind:
                 await self.finish({**move, "say": bye})
                 return
             # they had more to say ("oh, one more thing"): the conversation goes on
+        note, self.cut_note = self.cut_note, ""
         if self.convo is not None and said != "[No one has spoken yet]":
-            await self._brain_turn(said)
+            await self._brain_turn(said, note)
             return
         key = self._key(said)
         if len(key) > 25 and key in self.recordings:
             return  # the same hold message again: nothing to decide
-        self.history.append({"role": "user", "content": self._they_said(said, lang)})
+        self.history.append({"role": "user", "content": self._they_said(said, lang) + (f"\n{note}" if note else "")})
         if _env("BUDDY_CALL_DEBUG", self.env) == "1":  # testing only: calls keep no transcript otherwise
             log.warning("call %s heard: %s", self.call["id"], said[:300])
-        if getattr(self.brain, "streams", False):
-            async def say_now(chunk: str) -> None:
-                self.spoke_any = True
-                await self.say(chunk)
-            move = await self.brain(self.memory, self.call, self._history(), self.env, say_now=say_now)
-        else:
-            move = await self.brain(self.memory, self.call, self._history(), self.env)
+        try:
+            move = await self._ask(self._history(), speak=True, guess=guess)
+        except asyncio.CancelledError:
+            if guess:
+                self.their_words -= real_words(said)  # those words come again, whole
+            raise
         self.claude_usd += float(move.pop("cost_usd", 0.0) or 0.0)
         already = move.pop("spoken", "")
         if self.ended:
@@ -1338,7 +1630,7 @@ class Mind:
         if self._needs_words(move, said, already):  # silence would leave them saying "hello?": ask once more
             history = self._history()
             history[-1] = {"role": "user", "content": history[-1]["content"] + SPEAK_NOW}
-            move = await self.brain(self.memory, self.call, history, self.env)
+            move = await self._ask(history)
             self.claude_usd += float(move.pop("cost_usd", 0.0) or 0.0)
             move.pop("spoken", None)
             if self._needs_words(move, said, ""):
@@ -1386,10 +1678,12 @@ class Mind:
                   "it. When it sounds like they're done, ask once 'Anything else?'. If the person says they aren't "
                   "{first}, share nothing personal and end politely.)\n\n")
 
-    async def _brain_turn(self, said: str) -> None:
+    async def _brain_turn(self, said: str, note: str = "") -> None:
         """A call to the owner with Buddy's whole brain: their words go to the app's conversation (memory, mail,
         calendar, money, tools, approvals by voice) and its sentences are spoken as they come: the first at once,
-        the rest a few at a time, so the voice keeps its rhythm."""
+        the rest a few at a time, so the voice keeps its rhythm. If they talk over a reply the rest of it isn't
+        said (`muted`), but the turn runs to its end: an action they approved is never cut off half-way."""
+        self.muted = False
         if self.convo_turns and brain_goodbye(said, self.asked_more):
             self.ended = True
             first = (owner(self.env)["name"].split() or [""])[0]
@@ -1398,7 +1692,7 @@ class Mind:
             await self.say(bye)
             await self.finish({"action": "end", "say": bye, "digits": "", "outcome": "We talked on the phone."})
             return
-        text = said
+        text = f"{note}\n{said}" if note else said
         if not self.convo_turns:
             first = (owner(self.env)["name"].split() or ["the owner"])[0]
             if self.call.get("windows") in (OWNER_IN, OWNER_BACK):
@@ -1413,7 +1707,7 @@ class Mind:
 
         async def sentence(s: str) -> None:
             s = " ".join(str(s or "").split())
-            if not s:
+            if not s or self.muted:
                 return
             self.asked_more = bool(re.search(r"anything else", s.lower()))
             if out["first"]:
@@ -1428,7 +1722,7 @@ class Mind:
         if _env("BUDDY_CALL_DEBUG", self.env) == "1":
             log.warning("call %s heard: %s (to Buddy's brain)", self.call["id"], said[:300])
         await self.convo.reply(text, sentence, via="phone")
-        if held:
+        if held and not self.muted:
             await self.say(" ".join(held))
 
     async def open_now(self, first: bool = False) -> bool:
@@ -1480,6 +1774,8 @@ def screen_message(call: dict, move: dict) -> str:
     """What the owner is told about a call Buddy answered for them ('' for scams: those are only counted)."""
     if move.get("priority") == "scam":
         return ""
+    if move.get("silent") and not _caller(call)[1]:
+        return ""  # an unknown number that never said a word: nothing to tell
     who = move.get("caller") or call.get("who") or call["number"]
     back = move.get("callback") or call["number"]
     head = {"urgent": "📞 Urgent: missed call", "low": "📞 Missed call (low priority)"}.get(move.get("priority"),
@@ -1514,8 +1810,6 @@ def outcome_message(call: dict, move: dict, env=None) -> str:
 
 
 SPEAK_NOW = "\n[Note for you: they're waiting on the line. Say something out loud now, then the ## line.]"
-
-NOISE_WORDS = {"uh", "um", "umm", "hmm", "mm", "er", "ah", "eh"}
 
 
 def looks_like_echo(heard: str, said: str) -> bool:
@@ -1646,8 +1940,22 @@ class Timing:
 
 
 
+def eager_level(env=None) -> float:
+    """BUDDY_CALL_EAGER: how sure Flux must be before Buddy starts on an answer ahead of time (0.3 to 0.9; "1" means
+    0.5). Unset or "off": Buddy waits until Flux is sure. It makes replies start sooner and costs a little more:
+    an answer is sometimes started and thrown away."""
+    raw = (_env("BUDDY_CALL_EAGER", env) or "").strip().lower()
+    if raw in ("", "0", "off", "no", "false"):
+        return 0.0
+    try:
+        level = float(raw)
+    except ValueError:
+        return 0.5
+    return 0.5 if level >= 1 else min(max(level, 0.3), 0.9)
+
+
 def flux_hearing(env=None, *, languages=("en",), hints=(), terms=(), eot: float | None = None,
-                 eot_timeout_ms: int | None = None):
+                 eot_timeout_ms: int | None = None, eager: float = 0.0):
     """Deepgram's Flux, for a call or for Talk mode (liveears.py). This is the only place it is made, so the opt-out
     from Deepgram's model improvement programme (by default it keeps audio and text to train on) cannot be left
     out by a caller. One language: the English model; more: the multilingual one, leaning towards `hints`."""
@@ -1660,6 +1968,7 @@ def flux_hearing(env=None, *, languages=("en",), hints=(), terms=(), eot: float 
         settings=DeepgramFluxSTTService.Settings(
             model=FLUX_MODEL if many else FLUX_MODEL_EN, eot_threshold=FLUX_EOT if eot is None else eot,
             eot_timeout_ms=FLUX_EOT_TIMEOUT_MS if eot_timeout_ms is None else eot_timeout_ms,
+            **({"eager_eot_threshold": eager} if eager else {}),
             **({"keyterm": list(terms)} if terms else {}), **({"language_hints": lean} if lean else {})))
 
 
@@ -1760,6 +2069,11 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
     Gate = gate_class()
     last_said = {"text": "", "at": 0.0}  # what Buddy said last and about when it finishes (the echo check)
     spoken_chars = [0]
+    spoken = Spoken()   # Buddy's words on their way to the line: how much was heard if someone talks over them
+    quiet = Quiet()     # the line gone silent: "still there?", then a goodbye
+    state = {"finished": False, "gone": False, "cut_at": -10.0, "deaf_at": 0.0}
+    if call["kind"] == SCREEN:
+        streamed(call["id"])  # from here this stream says how the call ended, not Plivo's hang-up report
 
     class Talk(FrameProcessor):
         """Between Deepgram and ElevenLabs: gathers what they said, asks Mind when they've finished, speaks,
@@ -1772,21 +2086,74 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
             self.user_talking = self.bot_talking = False
             self.reply: asyncio.Task | None = None
             self.thinking = False
+            self.guessed: dict | None = None  # Flux thinks they've finished: the reply waits until it is sure
+            self.reply_said = False           # words of the reply being written have gone to the voice
+            self.last_final = ""
             self.quiet_done = asyncio.Event()
             self.started = asyncio.get_running_loop().time()
 
-        def _later(self, delay: float, final: bool = False) -> None:
+        def _later(self, delay: float, final: bool = False, after_buddy: bool = False) -> None:
             if self.thinking:  # a reply is on its way: these words wait for the next turn instead of cancelling it
                 return
             if self.reply and not self.reply.done():
                 self.reply.cancel()
-            self.reply = asyncio.ensure_future(self._answer(delay, final))
+            self.reply = asyncio.ensure_future(self._answer(delay, final, after_buddy))
+
+        def _speaking(self) -> bool:
+            """Buddy's words are still being said. The line's own "stopped speaking" can come a few seconds late, so
+            the length of the words is asked too: once they must be over, Buddy isn't speaking, whatever it says."""
+            return (self.bot_talking or not done_speaking.is_set()) and \
+                spoken.left(asyncio.get_running_loop().time()) > 0
+
+        def _drop_reply(self) -> None:
+            """They went on talking while Claude was still writing: that reply answers half a thought, so it is
+            dropped and everything they said is answered together. Never once the move is decided (a goodbye, a
+            transfer), and never Buddy's whole brain (it may be half-way through something they approved)."""
+            if self.reply and not self.reply.done() and self.thinking and mind.writing:
+                self.reply.cancel()
+
+        async def _cut_in(self) -> None:
+            """They're talking over Buddy: Buddy stops, and Claude is told about how much they heard."""
+            now = asyncio.get_running_loop().time()
+            if now - state["cut_at"] < CUT_AGAIN_S:
+                return
+            state["cut_at"] = now
+            note = cut_note(*spoken.cut(now))
+            spoken.clear()
+            if note:
+                mind.cut_note = note
+            if self.thinking and mind.convo is not None:
+                mind.muted = True  # the rest of this answer isn't said; the turn itself runs to its end
+            self._drop_reply()
+            await self.broadcast_interruption()
+            done_speaking.set()  # whatever was queued is gone
+
+        def guess(self, text: str) -> None:
+            """Flux thinks they've finished (it isn't sure yet): Claude starts on the answer now, and its words wait
+            until Flux is sure. If they go on talking instead, the answer is dropped without a trace."""
+            text = (text or "").strip()
+            if (not text or self.thinking or self.guessed is not None or self.words or self._speaking()
+                    or mind.ended or mind.convo is not None or mind.opened
+                    or mind.closing_move is not None or not mind.spoke_any or self._echo(text)):
+                return
+            if self.reply and not self.reply.done():
+                self.reply.cancel()
+            self.guessed = made = {"text": text, "sure": asyncio.Event()}
+            mind.sure = made["sure"]
+            self.reply = asyncio.ensure_future(self._answer(0.0, True, said=text))
+            # Flux says within a second whether it was right; a guess never left hanging keeps the call alive
+            asyncio.get_running_loop().call_later(4.0, lambda: self.guessed is made and self.took_back())
+
+        def took_back(self) -> None:
+            if self.guessed is not None and not self.guessed["sure"].is_set():
+                self._drop_reply()
 
         async def _filler(self, said: str) -> None:
             """A reply that's slow to come: a short, natural acknowledgement instead of dead air (not on phone
             menus or hold lines, and not for a word or two like "hello")."""
             await asyncio.sleep(FILLER_AFTER_S)
-            if (call["kind"] != "hold_connect" and not mind.ended and not self.bot_talking
+            if (call["kind"] != "hold_connect" and not mind.ended and not self._speaking() and not self.reply_said
+                    and self.guessed is None  # none of the reply is on its way to the line, and it isn't a guess
                     and len(said.split()) >= 4 and mind.spoke_any and mind.convo is None):  # the brain has its own
                 fillers = FILLERS if mind.language == "en" else FILLERS_BY_LANGUAGE.get(mind.language, ())
                 if fillers:
@@ -1800,31 +2167,39 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
                 return False
             return looks_like_echo(text, last_said["text"])
 
-        async def _answer(self, delay: float, final: bool = False) -> None:
+        async def _answer(self, delay: float, final: bool = False, after_buddy: bool = False, said: str = "") -> None:
             await asyncio.sleep(delay)
-            if (self.user_talking and not final) or not self.words:
-                return  # final: Flux decided they've finished, even if Silero hasn't heard the silence yet
-            said, self.words = " ".join(self.words), []
+            guess = bool(said)  # words Flux thinks are the whole turn: the reply is held until it is sure
+            if not guess:
+                if (self.user_talking and not final) or not self.words:
+                    return  # final: Flux decided they've finished, even if Silero hasn't heard the silence yet
+                if after_buddy and self._speaking():
+                    return  # Buddy is still on its sentence: asked again when it stops
+                said, self.words = " ".join(self.words), []
             given, self.langs = [g for g in self.langs if g], []
             lang = max(set(given), key=given.count) if given else ""
             started = asyncio.get_running_loop().time()
-            self.thinking = True
+            self.thinking, self.reply_said = True, False
+            if spoken.left(started) <= 0:
+                spoken.clear()  # a new reply: what was said before it has been heard
             filler = asyncio.ensure_future(self._filler(said))
             timing.asked()
             try:
-                await mind.heard(said, lang)
+                await mind.heard(said, lang, guess=guess)
                 if _env("BUDDY_CALL_DEBUG", env) == "1":
                     log.warning("call %s: reply ready %.1f s after they stopped talking", call["id"],
                                 asyncio.get_running_loop().time() - started + 0.85)
             except Exception as e:  # Claude unreachable mid-call: don't leave them hanging
                 log.warning("call %s: no reply (%s: %s)", call["id"], type(e).__name__, str(e)[:300], exc_info=True)
-                await speak("Sorry, I'm having trouble on my end. I'll call back shortly. Thank you!")
-                mind.ended = True
-                await finish({"action": "end", "say": "", "digits": "",
-                              "outcome": "The call broke off on Buddy's side; nothing was settled."})
+                if not state["gone"] and not mind.ended:
+                    mind.ended = True
+                    await speak(trouble_line(call, env))
+                    await finish(trouble_move(call, mind))
             finally:
                 filler.cancel()
                 self.thinking = False
+                if guess:
+                    self.guessed = mind.sure = None
                 if self.words and not self.user_talking:  # they said more while Buddy was thinking
                     self._later(0.15)
 
@@ -1853,12 +2228,34 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
                 text = frame.text.strip()
                 if not text or self._echo(text):
                     return  # their words never go to the voice; Buddy's own echo is ignored
-                if self.bot_talking and not mind.ended and len(text.split()) >= BARGE_IN_WORDS:
-                    await self.broadcast_interruption()  # they're really talking over Buddy: Buddy stops
-                if isinstance(frame, TranscriptionFrame):
+                final = isinstance(frame, TranscriptionFrame)
+                now = asyncio.get_running_loop().time()
+                kind = speech_kind(text)
+                if kind:
+                    quiet.they_spoke(text)
+                over_buddy = self._speaking()
+                if final and self.guessed is not None:  # Flux is sure now: was its guess the whole turn?
+                    if " ".join(_words(text)) == " ".join(_words(self.guessed["text"])):
+                        self.guessed["sure"].set()  # yes: the answer Claude started on goes out
+                        self.langs.append(str(getattr(frame.language, "value", frame.language) or ""))
+                        return
+                    self._drop_reply()  # no: answer what they really said
+                elif kind in ("stop", "talk") and not mind.ended and (final or text != self.last_final):
+                    if over_buddy:
+                        await self._cut_in()  # they're talking over Buddy: Buddy stops
+                    elif self.guessed is None:
+                        self._drop_reply()  # they went on before Buddy had said a word: answer it all together
+                if final:
+                    self.last_final = text
+                    if kind == "nod" and over_buddy and spoken.left(now) > NOD_TAIL_S:
+                        return  # "mm-hmm" while Buddy talks: they're listening, it isn't a turn
                     self.words.append(text)
                     self.langs.append(str(getattr(frame.language, "value", frame.language) or ""))
                     timing.text(self.langs[-1])
+                    if over_buddy and kind in ("nod", "word"):
+                        # a "yes" or a goodbye under Buddy's last words: answered once it has finished
+                        self._later(spoken.left(now) + 0.3, after_buddy=True)
+                        return
                     if flux:  # Flux sends the whole turn once it's sure they've finished: answer now
                         self._later(0.0, final=True)
                     elif not self.user_talking:
@@ -1866,10 +2263,13 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
                 return
             if isinstance(frame, BotStartedSpeakingFrame):
                 self.bot_talking = True
+                spoken.started(asyncio.get_running_loop().time())
                 timing.voice()
             elif isinstance(frame, BotStoppedSpeakingFrame):
                 self.bot_talking = False
                 done_speaking.set()
+                if self.words and not self.thinking and not self.user_talking:
+                    self._later(0.3, after_buddy=True)  # what they said under Buddy's last words
             await self.push_frame(frame, direction)
 
     env_get = (lambda n: _env(n, env))
@@ -1887,7 +2287,7 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
         try:
             from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService  # noqa: PLC0415
             stt = flux_hearing(env, languages=languages, hints=hint_languages(env),
-                               terms=[w for w in o["name"].split() if len(w) > 2])
+                               terms=[w for w in o["name"].split() if len(w) > 2], eager=eager_level(env))
         except Exception:
             log.warning("call %s: Deepgram Flux isn't available here; using %s", call["id"], STT_MODEL, exc_info=True)
             flux = many = False
@@ -1925,7 +2325,17 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
         @stt.event_handler("on_connection_error")
         async def _hearing_trouble(_service, error):
             log.warning("call %s: Deepgram's connection had trouble (%s)", call["id"], str(error)[:200])
+            state["deaf_at"] = asyncio.get_running_loop().time()  # a line that then stays silent may be Buddy's fault
     talk = Talk()
+    if flux and eager_level(env):
+        with contextlib.suppress(Exception):  # a Pipecat without these events: every turn waits for Flux to be sure
+            @stt.event_handler("on_eager_end_of_turn")
+            async def _maybe_done(_service, transcript):
+                talk.guess(str(transcript or ""))
+
+            @stt.event_handler("on_turn_resumed")
+            async def _not_done(_service, *_a):
+                talk.took_back()
     done_speaking = asyncio.Event()
     done_speaking.set()  # nothing said yet
     call_uuid = data.get("call_id") or call["call_sid"]
@@ -1951,8 +2361,11 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
     async def speak(text: str) -> None:
         if many:
             await follow_language(text)
-        timing.words("a filler" if text in FILLERS or any(text in f for f in FILLERS_BY_LANGUAGE.values())
-                     else "the ready greeting" if text == mind.opener else "Claude")
+        spoken.add(text, asyncio.get_running_loop().time())
+        filler = text in FILLERS or any(text in f for f in FILLERS_BY_LANGUAGE.values())
+        if talk.thinking and not filler:
+            talk.reply_said = True
+        timing.words("a filler" if filler else "the ready greeting" if text == mind.opener else "Claude")
         last_said["text"], last_said["at"] = text, asyncio.get_running_loop().time() + 0.08 * len(text)
         spoken_chars[0] += len(text)
         done_speaking.clear()
@@ -1991,8 +2404,12 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
         asyncio.ensure_future(watch())
 
     async def finish(move: dict) -> None:
-        await spoken_out()  # Buddy's last words are heard in full
-        await asyncio.sleep(0.4)  # a natural beat before the line goes quiet
+        if state["finished"]:
+            return  # one ending per call
+        state["finished"] = True
+        if not state["gone"]:
+            await spoken_out()  # Buddy's last words are heard in full
+            await asyncio.sleep(0.4)  # a natural beat before the line goes quiet
         connect = (move["action"] == "connect" and call["kind"] == "hold_connect" and bool(o["phone"])) or \
             (move["action"] == "transfer" and can_transfer(memory, call, env))
         update(memory, call["id"], status="connected" if connect else "done",
@@ -2030,14 +2447,53 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
 
     @transport.event_handler("on_client_disconnected")
     async def _gone(_transport, _client):
+        state["gone"] = True
         await worker.cancel()
+
+    async def quiet_move(deaf: bool) -> dict:
+        """How a call that ended on a silent line is filed."""
+        if call["kind"] != SCREEN:
+            return {"action": "end", "say": "", "digits": "", "outcome": "The line went quiet, so I hung up."}
+        trouble = " My hearing had trouble on this call, so I may have missed what they said." if deaf else ""
+        if mind.their_words < 2:
+            return {"action": "end", "say": "", "digits": "", "priority": "low", "silent": not deaf,
+                    "outcome": "They said nothing after I answered." + trouble}
+        move, cost = await written_up(memory, call, mind, QUIET_NOTE, " ".join(talk.words), env,
+                                      failed="The line went quiet before they finished, and I couldn't write up "
+                                             "what they'd said. You may want to call them back.")
+        mind.claude_usd += cost
+        move["outcome"] = ((move.get("outcome") or "The line went quiet before they left a full message.").rstrip()
+                           + trouble)
+        return move
+
+    async def quiet_watch():
+        """A silent line isn't held open: Buddy asks once whether they're there, then says goodbye (calls Buddy
+        answers, and calls with the owner; a business may rightly go quiet while it looks something up)."""
+        loop = asyncio.get_running_loop()
+        while not mind.ended and not state["finished"]:
+            await asyncio.sleep(0.5)
+            now = loop.time()
+            speaking = talk._speaking() or (talk.bot_talking and spoken.over(now) < 4.0)
+            busy = (speaking or talk.user_talking or talk.thinking or bool(talk.words) or not mind.spoke_any
+                    or mind.closing_move is not None or mind.ended)
+            step = quiet.step(now, busy)
+            if step == "ask":
+                await speak(still_there(call, mind.language, env))
+            elif step == "end":
+                mind.ended = True
+                deaf = bool(state["deaf_at"]) and now - state["deaf_at"] < 120
+                await speak(quiet_bye(call, mind.language, env, deaf))
+                await finish(await quiet_move(deaf))
+                return
+
+    async def warm_up():
+        mind.claude_usd += await warm(memory, call, env)
 
     async def nobody_speaks():
         if call["kind"] == SCREEN:  # they called: Buddy speaks first
             await asyncio.sleep(0.6)
             mind.spoke_any = True
             await speak(screen_greeting(env, call, memory))
-            await asyncio.sleep(QUIET_START_S + 4)
         else:
             if call["kind"] == "tell_me" and call.get("windows") == OWNER_IN:  # the owner phoned: Buddy speaks first
                 await asyncio.sleep(0.6)
@@ -2050,8 +2506,8 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
                 await asyncio.sleep(QUIET_START_S - OWNER_OPEN_S)
             else:
                 await asyncio.sleep(QUIET_START_S)
-        if not mind.heard_any and not talk.words and not talk.user_talking and not mind.spoke_any:
-            await mind.heard("[No one has spoken yet]")  # silence or voicemail: Claude decides
+            if not mind.heard_any and not talk.words and not talk.user_talking and not mind.spoke_any:
+                await mind.heard("[No one has spoken yet]")  # silence or voicemail: Claude decides
 
     async def lag_watch():  # testing only: is the server ever too busy to send the audio on time?
         loop, worst = asyncio.get_running_loop(), 0.0
@@ -2066,12 +2522,32 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
 
     starter = asyncio.ensure_future(nobody_speaks())
     watcher = asyncio.ensure_future(lag_watch()) if _env("BUDDY_CALL_DEBUG", env) == "1" else None
+    silence = asyncio.ensure_future(quiet_watch()) if call["kind"] in (SCREEN, "tell_me") else None
+    warming = asyncio.ensure_future(warm_up()) if mind.convo is None and _env("BUDDY_CALL_WARM", env) != "off" \
+        else None
     try:
         await WorkerRunner(handle_sigint=False).run(worker)
+        if call["kind"] == SCREEN and not state["finished"]:  # they hung up before Buddy had wrapped the call up
+            for task in (starter, silence, talk.reply):
+                if task and not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+            state["gone"] = True
+            try:
+                if mind.closing_move is not None:  # Buddy had said its goodbye: the call is filed as it stood
+                    move, mind.closing_move, mind.ended = mind.closing_move, None, True
+                    await finish({**move, "say": ""})
+                elif not mind.ended:
+                    state["finished"] = True
+                    await left_early(memory, call, mind, " ".join(talk.words), deliver, env)
+            except Exception:
+                log.warning("call %s: couldn't file a call that ended early", call["id"], exc_info=True)
     finally:
         starter.cancel()
-        if watcher:
-            watcher.cancel()
+        for task in (watcher, silence, warming):
+            if task:
+                task.cancel()
         if talk.reply and not talk.reply.done():
             talk.reply.cancel()
         if mind.heard_any:
@@ -2244,7 +2720,7 @@ def screened(memory: Memory, call: dict, move: dict) -> None:
             "contact", "saved"):
         from . import contacts  # noqa: PLC0415
         contacts.save_caller(memory, call["number"], move["caller"], move.get("outcome", "")[:120])
-    if move.get("priority") != "scam" and not _caller(call)[1]:
+    if move.get("priority") != "scam" and not _caller(call)[1] and not move.get("silent"):
         with contextlib.suppress(Exception):  # no contacts shared: say so once a week, so callers can be greeted by name
             from . import contacts  # noqa: PLC0415
             week = local_now().strftime("%G-%V")
@@ -2293,9 +2769,87 @@ def transferred_xml(memory: Memory, call: dict, form: dict, env=None) -> tuple[s
     return xml, note
 
 
+_STREAMED: dict[int, float] = {}  # answered calls whose audio reached Buddy: the stream reports how they ended
+HANG_UP_NOTE = ("[The caller has hung up; the call is over and nothing more will be said. Write no words to say: only "
+                "the ## line now, with action \"end\", and from what they said so far: who they are, the number to "
+                "call back if they gave one, how much it matters, and in \"outcome\" the message for {first} "
+                "in one or two sentences, saying that they hung up before finishing. If it was a scam or a robocall, "
+                "priority \"scam\".]")
+NO_MESSAGE = "They hung up without leaving a message."
+
+
+def streamed(call_id: int) -> None:
+    import time  # noqa: PLC0415
+    now = time.monotonic()
+    for old in [k for k, at in _STREAMED.items() if now - at > 900]:
+        _STREAMED.pop(old, None)
+    _STREAMED[call_id] = now
+
+
+QUIET_NOTE = ("[The line has gone silent and you have said goodbye; nothing more will be said. Write no words to say: "
+              "only the ## line now, with action \"end\", and from what they said so far: who they are, the number "
+              "to call back if they gave one, how much it matters, and in \"outcome\" the message for {first} in one "
+              "or two sentences, saying that the line went quiet before they finished. If it was a scam or a "
+              "robocall, priority \"scam\".]")
+
+
+async def written_up(memory: Memory, call: dict, mind, note: str, pending: str = "", env=None,
+                     failed: str = "") -> tuple[dict, float]:
+    """The call's message for the owner, written by Claude from what was said so far, with nothing spoken (the
+    caller is gone, or silent). Returns (the move, what it cost); `failed` is the outcome when Claude can't be
+    reached."""
+    first = (owner(env)["name"].split() or ["the owner"])[0]
+    history = list(mind.history)
+    if pending.strip():
+        history.append({"role": "user", "content": f"[They said] {pending.strip()}"})
+    history.append({"role": "user", "content": note.format(first=first)})
+    mind.history, kept = history, mind.history
+    try:
+        move = await asyncio.wait_for(mind.brain(memory, call, mind._history(), env), 20)
+        cost = float(move.pop("cost_usd", 0.0) or 0.0)
+        move.pop("spoken", None)
+    except Exception as e:  # noqa: BLE001
+        log.warning("call %s: couldn't write up a call that ended early (%s)", call["id"], type(e).__name__)
+        move, cost = {"priority": "normal", "outcome": failed}, 0.0
+    finally:
+        mind.history = kept
+    return {**move, "action": "end", "say": "", "digits": ""}, cost
+
+
+async def left_early(memory: Memory, call: dict, mind, pending: str = "", deliver=None, env=None) -> dict | None:
+    """A caller hung up before Buddy had wrapped the call up. What they'd said by then still reaches the owner:
+    Claude writes the message from the call so far (nothing is spoken), and it is filed like any other call Buddy
+    answered. Someone who said nothing real is reported as before: only when Buddy knows the number."""
+    update(memory, call["id"], status="done")
+    said = mind.their_words + real_words(pending)
+    if said < 2:
+        update(memory, call["id"], outcome=NO_MESSAGE)
+        if deliver and _caller(call)[1]:
+            await deliver("call", f"📞 Missed call from {call['who']} ({call['number']}); they hung up without "
+                                  "leaving a message.")
+        return None
+    move, cost = await written_up(memory, call, mind, HANG_UP_NOTE, pending, env,
+                                  failed="They hung up before finishing, and I couldn't write up what they'd said. "
+                                         "You may want to call them back.")
+    if not (move.get("outcome") or "").strip():
+        move["outcome"] = "They hung up before leaving a full message."
+    elif "hung up" not in move["outcome"].lower():
+        move["outcome"] = move["outcome"].rstrip() + " (They hung up before I'd finished.)"
+    update(memory, call["id"], outcome=move["outcome"])
+    if cost:
+        memory.db.execute("UPDATE phone_calls SET cost_usd = cost_usd + ? WHERE id = ?", (round(cost, 5), call["id"]))
+        memory.db.commit()
+    screened(memory, call, move)
+    message = screen_message(call, move)
+    if deliver and message:
+        await deliver("call", message)
+    return move
+
+
 def screen_hung_up(memory: Memory, form: dict) -> str:
     """Plivo's report when a forwarded call ends. If the caller hung up before Buddy finished, the owner hears
-    about it only when Buddy knows the number."""
+    about it only when Buddy knows the number (and from the call's own stream, when its audio had reached Buddy:
+    that knows what they'd said)."""
     uuid = str(form.get("CallUUID") or "")
     row = memory.db.execute("SELECT * FROM phone_calls WHERE call_sid = ? AND kind = ?", (uuid, SCREEN)).fetchone()
     if not row:
@@ -2309,9 +2863,8 @@ def screen_hung_up(memory: Memory, form: dict) -> str:
         return ""
     call = dict(row)
     minutes = round(int(form.get("BillDuration") or form.get("Duration") or 0) / 60, 1)
-    finished = call["status"] in ("done", "connected")
-    update(memory, call["id"], status="done", minutes=minutes,
-           outcome=call["outcome"] or "They hung up without leaving a message.")
+    finished = call["status"] in ("done", "connected") or call["id"] in _STREAMED
+    update(memory, call["id"], status="done", minutes=minutes, outcome=call["outcome"] or NO_MESSAGE)
     add_cost(memory, call["id"], "plivo", "call minutes", minutes * price("BUDDY_CALL_PRICE_LINE_MIN"), minutes * 60)
     if finished or not _caller(call)[1]:
         return ""

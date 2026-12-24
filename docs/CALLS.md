@@ -95,12 +95,15 @@ Optional settings (each asks for its value, hidden, and restarts Buddy):
 sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_VOICE          # voice ID from step 3.5
 sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_VOICE_MODEL    # only to force one model; Enter clears it
 sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_STT            # nova-3 to go back to the older hearing model
+sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_EAGER          # 1 to try quicker replies (section 12); Enter clears it
+sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_WARM           # off to stop the warm-up during the greeting
 ```
 
 How Buddy keeps the conversation natural: Deepgram **Flux** hears the other side and decides when they've finished
 speaking (from their words and tone, not just silence), so Buddy answers in about a second; the voice uses ElevenLabs'
-**Flash** model, the quickest to start speaking; replies start with a short sentence. If calls ever go silent on
-Buddy's side after it greets (it can't hear), set `BUDDY_CALL_STT` to `nova-3` and tell Claude Code.
+**Flash** model, the quickest to start speaking; replies start with a short sentence. Section 12 covers what
+happens when people talk over Buddy, go quiet or hang up early. If calls ever go silent on Buddy's side after it
+greets (it can't hear), set `BUDDY_CALL_STT` to `nova-3` and tell Claude Code.
 
 ## 6. Check it
 
@@ -329,3 +332,41 @@ Tell Buddy, in the app or on the phone: "I'm out for dinner with my colleagues u
 
 This sits beside the sharing notes ("callers can know I'm in India from Dec 3 to Dec 14") and the messages for one
 caller described above.
+
+## 12. Talking like a person
+
+**When someone talks over Buddy**
+- "Wait", "no", "hold on", or a couple of real words: Buddy stops at once and answers what they said. Claude is told
+  about how much of its last sentence they heard, so it doesn't start over.
+- "Mm-hmm", "okay", "right", or a "Hello?" over the greeting: they're listening. Buddy carries on and doesn't answer
+  it.
+- A single word or a goodbye under Buddy's last words ("Thursday", "thanks, bye"): Buddy finishes its sentence, then
+  answers.
+- If they carry on speaking before Buddy has said a word, the half-written reply is dropped and everything they said
+  is answered together. On your own calls with Buddy's whole brain the reply's remaining words are skipped, but the
+  turn runs to its end, so something you approved is never cut off half-way.
+
+**When the line goes quiet** (calls Buddy answers, and calls with you)
+- After 8 seconds with nobody speaking Buddy asks once: "Hello? Are you still there?"
+- 8 seconds later, still nothing: a short goodbye, and Buddy hangs up. What they had said so far is written up for
+  you like any other message. An unknown number that never said a word isn't reported.
+- Someone who says "hold on, let me find it" gets 45 seconds before Buddy asks.
+- On calls Buddy places to a business, silence is left alone: they may be looking something up.
+
+**When a caller hangs up early**
+- Their message isn't lost. Claude writes it up from what they'd said by then, and you get it like any other missed
+  call, marked as cut short.
+- Someone who said nothing real is reported as before: only when Buddy knows the number.
+
+**When Claude is slow or can't be reached**
+- No word after 6 seconds: Buddy asks once more. If that fails too it says so and ends the call, with words that
+  fit: "I'll let Aneesh know you called" on calls it answers, "I'll call back shortly" only on calls it placed.
+- You're told the call broke off, and whether they'd started to leave a message.
+
+**Quicker first reply**
+- While the greeting plays, Claude reads the call's instructions once (no reply is written), so the first real
+  answer starts sooner. It costs about what one ordinary turn's reading costs. `BUDDY_CALL_WARM=off` stops it.
+- `BUDDY_CALL_EAGER=1` (off by default, and not yet tried on a real call): Buddy starts on an answer when Deepgram
+  thinks they've finished, before it is sure. Nothing is said until Deepgram is sure; if they go on talking, that
+  answer is thrown away. Replies should start a little sooner; some answers are written and never used, so it
+  costs a little more. Try it on a test call first, and clear it if replies ever answer half a sentence.
