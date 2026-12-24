@@ -290,3 +290,29 @@ def test_cash_flow_of_the_account_the_salary_lands_in():
     # paying the card isn't spending: the card's own purchases are what count
     spent = rv.compute("month:2026-10", today=_date(2026, 11, 4))["spent"]
     assert spent == 2400 + 2950 + 120
+
+
+def test_the_breakdown_adds_up_to_the_total_however_many_rows_are_sent():
+    """The page is sent only the newest rows; the bars by type and by place are added up over all of them."""
+    m = Memory(":memory:")
+    Money(m)
+    Plaid(m, env={})
+    day = local_now().date().replace(day=1) - timedelta(days=10)
+    rows = [("Bistro", "Restaurant", 40.0)] * 30 + [("Burger Hut", "Fast food", 10.0)] * 20 + [("Corner Bar", "", 25.0)] * 4
+    for n, (merchant, detail, amount) in enumerate(rows):
+        m.db.execute("INSERT INTO transactions (day, amount, currency, merchant, category, card, source, created_at, "
+                     "detail) VALUES (?, ?, 'USD', ?, 'food', '1004', ?, ?, ?)",
+                     ((day - timedelta(days=n % 5)).isoformat(), amount, merchant, f"plaid:i:{n}", day.isoformat(), detail))
+    start, end = (day - timedelta(days=30)).isoformat(), day.isoformat()
+    got = review.drill(m, start, end, category="food", limit=10)
+    assert got["count"] == 54 and len(got["rows"]) == 10 and got["total"] == 1500.0
+    assert got["by"]["detail"] == [{"name": "Restaurant", "total": 1200.0, "count": 30},
+                                   {"name": "Fast food", "total": 200.0, "count": 20},
+                                   {"name": "Other", "total": 100.0, "count": 4}]
+    assert round(sum(g["total"] for g in got["by"]["detail"]), 2) == got["total"]
+    assert round(sum(g["total"] for g in got["by"]["what"]), 2) == got["total"]
+    assert sum(x["amount"] for x in got["rows"]) < got["total"]            # what the page used to add up
+    other = review.drill(m, start, end, category="food", detail="Other")  # tapping "Other" finds the untyped rows
+    assert other["count"] == 4 and other["total"] == 100.0 and other["rows"][0]["what"] == "Corner Bar"
+    one = review.drill(m, start, end, category="food", detail="Fast food", limit=5)
+    assert one["total"] == 200.0 and one["by"]["what"] == [{"name": "Burger Hut", "total": 200.0, "count": 20}]

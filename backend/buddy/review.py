@@ -817,7 +817,9 @@ async def review_tool(memory: Memory, args: dict) -> str:
 
 def drill(memory: Memory, start: str, end: str, category: str = "", detail: str = "", merchant: str = "",
           card: str = "", transfer: str = "", recipient: str = "", limit: int = 300) -> dict:
-    """The transactions behind one slice of the dashboard (newest first), with their total."""
+    """The transactions behind one slice of the dashboard (newest first), with their total. Only the newest
+    `limit` rows are sent, so the breakdowns (by type, by place) are added up here over ALL of them: the page
+    must never add up the rows it was sent, or its bars fall short of the total above them."""
     rv = Review(memory)
     try:
         a, b = date.fromisoformat(start), date.fromisoformat(end)
@@ -845,14 +847,25 @@ def drill(memory: Memory, start: str, end: str, category: str = "", detail: str 
         out = []
         for r in sorted(rv._rows(a, b), key=lambda r: r["day"], reverse=True):
             cat = "fees" if rv._is_fee(r) else r["category"]
-            if (category and cat != category) or (detail and r["detail"] != detail) or \
-                    (merchant and r["merchant"] != merchant) or (card and r["card"] != card):
+            # A row with no type or no place is shown as "Other", and tapping "Other" must find it again.
+            if (category and cat != category) or (detail and (r["detail"] or "Other") != detail) or \
+                    (merchant and (r["merchant"] or "Other") != merchant) or (card and r["card"] != card):
                 continue
             out.append({"day": r["day"], "amount": r["amount"], "currency": r["currency"], "what": r["merchant"],
                         "category": LABELS.get(cat, cat), "detail": r["detail"],
                         "account": names.get(r["card"], f"••{r['card']}" if r["card"].isdigit() else r["card"])})
+    def grouped(key: str) -> list[dict]:
+        sums: dict[str, list] = {}
+        for x in out:
+            if x["currency"] != "USD":   # the total above counts dollars only, so the bars do too
+                continue
+            g = sums.setdefault(x.get(key) or "Other", [0.0, 0])
+            g[0] += x["amount"]
+            g[1] += 1
+        return sorted(({"name": k, "total": round(v[0], 2), "count": v[1]} for k, v in sums.items()),
+                      key=lambda g: -g["total"])
     return {"count": len(out), "total": round(sum(x["amount"] for x in out if x["currency"] == "USD"), 2),
-            "rows": out[:limit]}
+            "rows": out[:limit], "by": {"detail": grouped("detail"), "what": grouped("what")}}
 
 
 def dashboard(memory: Memory, period: str = "last_month") -> dict:

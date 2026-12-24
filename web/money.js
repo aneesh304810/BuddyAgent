@@ -546,8 +546,10 @@ async function drill(stack) {
   catch (e) { $("panel").querySelector("p").outerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   const rows = got.rows, parts = [`<h2>${esc(level.label)} · ${money(got.total)} <span class="muted">(${got.count})</span></h2>`];
   if (!stack.some((s) => s.transfers)) {
-    const group = (key) => { const m = {}; rows.forEach((r) => { const k = r[key] || "Other"; m[k] = (m[k] || 0) + r.amount; });
-      return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+    // The server adds these up over every transaction in the slice. Never add up `rows` here: only the newest
+    // few hundred are sent, so their sum falls short of the total above them.
+    const group = (key) => ((got.by || {})[key] || []).map((g) => [g.name, g.total, g.count]);
+    const MOST = 60;
     // the next level down: by type, then by place; a level with only one group is skipped
     const keys = [];
     if (q.category && !q.detail) keys.push("detail");
@@ -556,8 +558,10 @@ async function drill(stack) {
       const groups = group(key);
       if (groups.length > 1) {
         const max = groups[0][1];
+        const rest = groups.slice(MOST), restSum = rest.reduce((s, g) => s + g[1], 0);
         parts.push(`<p class="muted">${key === "detail" ? "By type" : "By place"} · tap to go deeper</p>` +
-          groups.map(([k, v], i) => barRow(k, v, max, { attrs: `data-next="${i}"` })).join(""));
+          groups.slice(0, MOST).map(([k, v], i) => barRow(k, v, max, { attrs: `data-next="${i}"` })).join("") +
+          (rest.length ? `<p class="muted">And ${rest.length} more, ${money(restSum)} in all.</p>` : ""));
         level._groups = groups; level._key = key;
         break;
       }
