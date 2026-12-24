@@ -415,6 +415,22 @@ async def _jobs(memory: Memory, deliver: Deliver, connected=None) -> None:
             except Exception:
                 log.exception("credit watch failed")
                 watch = None
+            try:  # rewards: program emails that state a balance; bonus and expiring-points reminders, each once
+                from .rewards import Rewards  # noqa: PLC0415
+                from . import awards  # noqa: PLC0415
+                points = Rewards(memory)
+                points.prune()
+                awards.prune(memory)   # award answers and fares aren't kept past a few days
+                await points.scan_emails()
+                if not in_quiet_hours() and local_now().hour >= 9:
+                    for alert in points.bonus_alerts():
+                        if await deliver("money", alert["text"]):
+                            points.told_bonus(alert)
+                    for alert in points.expiry_alerts():
+                        if await deliver("money", alert["text"]):
+                            points.told_expiry(alert)
+            except Exception:
+                log.exception("rewards watch failed")
             try:  # today's best free OpenRouter models per task (free models come and go)
                 from . import openrouter_catalog  # noqa: PLC0415
                 if os.getenv("BUDDY_OPENROUTER_KEY") and openrouter_catalog.due(memory) and \

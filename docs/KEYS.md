@@ -160,6 +160,17 @@ Buddy downloads the whole US catalog (about 360 cards) once a week, at most 60 c
 and see the best new card for your spending and the catalog's 0% offers in your debt comparisons.
 `BUDDY_CARDAPI_COUNTRY=CA` switches to the Canadian catalog.
 
+## 5g. Seats.aero (award flights, optional)
+1. Chrome → **seats.aero** → sign in → subscribe to **Pro** (about $10 a month).
+2. Settings → **API** → copy the key.
+3. `sudo bash /opt/buddy/deploy/set.sh BUDDY_SEATSAERO_KEY` → paste.
+4. `sudo bash /opt/buddy/deploy/keys.sh` → the Seats.aero line should say OK. It makes one real search, and also
+   fails if Seats.aero's answer is no longer in the format Buddy reads.
+
+The Pro key is for **personal, non-commercial use**. Buddy sends Seats.aero only the two airports and the dates of
+a search you ask for, reuses each answer for 6 hours, and stops at 50 searches a day (`BUDDY_SEATSAERO_PER_DAY`;
+the plan allows 1,000). Without the key, everything else in Rewards still works.
+
 ## 5e. Google Places and Routes (restaurant and sight ratings, opening hours, times to leave)
 One Google key does both: Places (ratings, number of reviews, price level, opening hours, where a place is) and
 Routes (how long it takes from where you stay to a sight, with traffic).

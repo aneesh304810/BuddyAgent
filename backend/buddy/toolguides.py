@@ -79,7 +79,7 @@ again unless they ask. If it failed, say why in its words and offer the other wa
 
 What you can do that isn't in front of you. Each of these tools carries its own instructions, which you get \
 when you find it with tool search: money and cards (spending, bills, finance, money_advisor, debt, credit, \
-card_benefits, card_catalog, bank_link, cancel_subscription), their day, family and trips (my_day, life_memory, \
+card_benefits, card_catalog, rewards, bank_link, cancel_subscription), their day, family and trips (my_day, life_memory, \
 life_log, travel, flight_status, pick_seat, get_ride), places and deals (find_places, find_deals, watch_price), \
 research and news (research_library, intelligence, trends, start_research), markets on paper (markets, \
 strategy_lab), work on a computer (start_task, process_data, browse, fill_form), phone calls (phone_call), the \
@@ -292,6 +292,29 @@ hasn't answered.""",
 Outside services (Buddy Connect): when a task needs one (live data, a feed, an account) and you aren't sure \
 it's attached, or a tool says it isn't set up, use connections find; if it isn't attached, say which service \
 and the one command to attach it, then carry on with what you can. Never invent a service's answer.""",
+    "rewards": """\
+Welcome bonuses, points and miles, award flights -> rewards. {user} asks you and expects you to do the research \
+and come back with a recommendation, not a list of numbers and never "open the page". For any "what should I \
+do", "is it worth it", "how do I get there on points" question: (1) get their own numbers first (overview, \
+advice, and awards for a trip); the tool's "My pick" and "What I'd do" lines are worked out by code from their \
+data: lead with them and keep their figures exactly. (2) Then look up yourself whatever changes and matters to \
+the answer, with your search tools: today's transfer partners, rates and transfer bonuses for the pair you're \
+about to recommend, a card's current welcome offer, a program's rule on points lapsing. Search with program and card names only, \
+never their balances, spending or card digits. Name the source and its date. (3) Answer with one clear recommendation, the numbers behind it, what you checked and what you \
+couldn't confirm. If a fact you looked up changes the pick (a transfer bonus, a worse rate), say so and give \
+the new pick with your reasoning shown. Never invent a rate, a partner or a value. \
+"My new Sapphire: $4,000 in three months for 80,000 \
+points, opened December 1" -> bonus_add (card, target, months or deadline, starts, reward); ask for the day the \
+card was opened if they didn't say, because spending counts from then. "How am I doing on the bonus?" -> \
+overview. A card Buddy can't see -> bonus_spent with what they tell you. "I have 182,000 Amex points", a \
+screenshot of a points balance -> balance (program, balance, expires when they say points lapse). "What are my \
+points worth?" -> overview: every dollar value says where its cents-per-point figure comes from; say that too, \
+and never call a value exact. "Can I use points to fly JFK to Paris in March?", "award seats to Tokyo in \
+business" -> awards (origin, destination as airport codes; depart and depart_to for a stretch of days; cabin). \
+Read back miles, taxes and the cents a mile beside the cash fare. Seats are ones seen recently, not live, and \
+the list of which card points move to which airline carries no rates and may be out of date: say both, tell \
+them to check the issuer's app, and that a transfer can't be undone. You never transfer points, redeem or book: \
+{user} does. If award search isn't set up, pass on the tool's setup line as it is.""",
     "credit": """\
 Credit score: "what's my credit score", "any new inquiries?", "my Experian FICO is 782", a screenshot of Credit \
 Karma or their bank's credit app -> credit (overview, add_score, add_event). "Read my credit" with Credit Karma \

@@ -30,6 +30,8 @@ flowchart LR
         debt_py["debt.py<br/>a core part of Buddy Finance, beside card benefits, spending and goals"]
         cardapi_py["cardapi.py<br/>the owner's own key to a catalog of US credit cards (published rates,…"]
         credit_py["credit.py<br/>the score over time, and an alert for anything new on the report"]
+        rewards_py["rewards.py<br/>welcome bonuses, and the points and miles the owner holds"]
+        awards_py["awards.py<br/>seats bookable with miles, beside the cash fare, so the owner sees…"]
         card_optimizer_py["card_optimizer.py<br/>the user's card benefits organized like a benefits tracker, and which…"]
         finops_py["finops.py<br/>what running Buddy costs, all in, this month"]
         benefits_py["benefits.py<br/>credits and perks that quietly expire, tracked so none is wasted"]
@@ -85,6 +87,11 @@ flowchart LR
     cardapi_py --> finance_py
     credit_py --> benefits_py
     credit_py --> finance_py
+    rewards_py --> awards_py
+    rewards_py --> benefits_py
+    rewards_py --> card_optimizer_py
+    rewards_py --> cardapi_py
+    awards_py --> rewards_py
     card_optimizer_py --> benefits_py
     benefits_py --> finance_py
     cancelling_py --> finance_py
@@ -97,7 +104,7 @@ flowchart LR
     review_py --> credit_py
     review_py --> finance_py
     review_py --> plaid_py
-    db[("Your database<br/>bank_accounts, bills, cardapi_cards, cardapi_matches, fin_benefit_uses, fin_benefits, fin_cancel_jobs, fin_cancel_proofs and more")]
+    db[("Your database<br/>aw_cache, bank_accounts, bills, cardapi_cards, cardapi_matches, fin_benefit_uses, fin_benefits, fin_cancel_jobs and more")]
     money_py --> db
     bankfeed_py --> db
     plaid_py --> db
@@ -107,6 +114,8 @@ flowchart LR
     debt_py --> db
     cardapi_py --> db
     credit_py --> db
+    rewards_py --> db
+    awards_py --> db
     benefits_py --> db
     cancelling_py --> db
     subcancel_py --> db
@@ -149,6 +158,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide | debt.py |
 | `card_catalog` | The owner's CardAPI catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, point values), kept on Buddy's server and matched ther | status, matches, confirm, reject, card, best_new, refresh | cardapi.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
+| `rewards` | The owner's credit card welcome bonuses, the points and miles they hold, and award flights | overview, advice, bonus_add, bonus_spent, bonus_done, bonus_drop, balance, forget, value, awards | rewards.py |
 | `cost_report` | What running Buddy costs this month, all in, service by service: Claude, the server (DigitalOcean), Zapier, Plaid (banks connected and calls), speech to text an | - | finops.py |
 | `card_benefits` | The user's credit card credits and perks that expire (store, travel, dining, streaming credits...) and their wish list | add, list, used, remove, wish_add, wishes, wish_remove, plan, lookup, lookup_all, setup, add_from_catalog, deals, cards, name_card | benefits.py |
 | `cancel_subscription` | The subscription cancel service | review, start, status, check | subcancel.py |
@@ -406,6 +416,72 @@ Kept: fin_credit_scores, fin_credit_events (the email's record id, never the who
 
 - Tables: `fin_credit_events`, `fin_credit_scores`
 - Uses: agent.py, benefits.py, config.py, finance.py, formfill.py, jobs.py, library.py, memory.py, tools.py, usage.py
+
+### rewards.py
+
+```text
+Rewards: welcome bonuses, and the points and miles the owner holds. Advice only; every number is worked out here.
+
+  welcome bonus  "My Sapphire has an 80,000-point bonus: $4,000 in three months, opened December 1" -> bonus_add.
+                 Progress is that card's purchases in the bank feed since it was opened: returns are taken off, and
+                 fees and interest never count (card payments aren't in the feed at all). The pace says what is
+                 left, how much a day that is, and whether the spending so far would get there. Reminders at 30, 14,
+                 7 and 3 days before the deadline, the first two only when the pace falls short, each said once; one
+                 message when the target is reached and one if the deadline passes without it. The issuer decides
+                 what counts, so Buddy says "should", never "has".
+  balances       Points and miles per program: what the owner tells Buddy ("I have 182,000 Amex points"), a
+                 screenshot they share, and the programs' own emails, each read once by Claude (personal details
+                 go to Claude only) and only when the email shows a number of points or miles. No program is
+                 logged in to: issuers and airlines have no feed an individual may use, and Plaid carries no points.
+  dollar value   points x cents per point: the owner's own figure when they gave one, else the card catalog's
+                 published value (cardapi.py), else BUDDY_POINT_CENTS (1 cent). Each line says which.
+  expiring       points that lapse on a known date: said 60, 30 and 7 days before, each once.
+  advice         what Buddy would do, worked out here so the chat model words it and never invents it: for a
+                 bonus, whether the owner's usual spending across all their cards (the last USUAL_DAYS) would
+                 reach it if put on that card, and how short it falls if not (a bill they'd pay anyway, never
+                 extra spending); points about to lapse. awards.py adds the pick for a trip (miles or cash).
+
+Buddy never transfers, redeems, books or buys: the owner does. Kept: rw_bonuses (a bonus the owner stops tracking is
+deleted; an earned or missed one KEEP_CLOSED_DAYS after it closed), rw_balances (until the owner says forget) and
+rw_balance_log (each balance by day, KEEP_LOG_DAYS).
+```
+
+- Tables: `rw_balance_log`, `rw_balances`, `rw_bonuses`
+- Settings: `BUDDY_POINT_CENTS`
+- Uses: agent.py, awards.py, benefits.py, card_optimizer.py, cardapi.py, config.py, memory.py, privacy.py, tools.py, usage.py
+
+### awards.py
+
+```text
+Award flights: seats bookable with miles, beside the cash fare, so the owner sees what a mile is worth on a trip.
+
+  where the seats come from   Seats.aero's cached search (GET /partnerapi/search), on the owner's own Pro key
+                              (BUDDY_SEATSAERO_KEY). That key is for personal, non-commercial use: Buddy asks only
+                              when the owner asks, reuses each answer CACHE_HOURS, and stops at PER_DAY calls a day
+                              (the plan allows 1,000). Seats.aero is told the two airports and the dates, nothing
+                              else. Cached means "seen recently", not "bookable right now": every answer says so.
+                              Kept answers and fares (aw_cache) are deleted after KEEP_DAYS.
+  what an answer holds        per day and program: miles, taxes, seats left, direct or not, for the cabin asked.
+  beside the cash fare        the cheapest one-way cash fare for one adult in that cabin on the best one or two
+                              days (travel.py's own sources, asked directly so the route's price history isn't
+                              mixed with other cabins; kept CASH_HOURS).
+                              cents a mile = (cash fare - award taxes) / miles, worked out here.
+  the pick                    one recommendation per search, worked out here (verdict): the option that gets
+                              the most for a mile among those the owner can pay for, judged against what the
+                              paying points are valued at (rewards.py; 1 cent when only a placeholder is known):
+                              at or above it, use miles; below it, pay cash and keep them.
+  which of the owner's points could pay
+                              miles they hold in that program (rewards.py), and card points whose program
+                              partners with it. PARTNERS is a short built-in list of long-standing partnerships
+                              as of mid-2026 with NO rates: partners and rates change, so every line says to
+                              check the issuer's app, and that a transfer can't be undone.
+
+Buddy never transfers points and never books: the owner does both, at the program's own site.
+```
+
+- Tables: `aw_cache`
+- Settings: `BUDDY_SEATSAERO_KEY`, `BUDDY_SEATSAERO_PER_DAY`
+- Uses: gateway.py, memory.py, rewards.py, tools.py, travel.py
 
 ### card_optimizer.py
 

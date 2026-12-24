@@ -286,6 +286,13 @@ CATALOG: dict[str, dict] = {
                 "auth": {"type": "param", "secret": "BUDDY_AIRLABS_KEY"},
                 "health": {"path": "/api/v9/ping", "key_param": "api_key", "refused": "error"}, "cost": 0.0, "per_minute": 30,
                 "privacy": "public", "used_for": "flight status", "moved": True},
+    # Award flights (awards.py): the owner's own Pro key, personal use; only the two airports and the dates go out.
+    "seatsaero": {"group": "Travel & transit", "title": "Seats.aero (award flights)", "hosts": ["https://seats.aero"],
+                  "auth": {"type": "header", "header": "Partner-Authorization", "prefix": "", "secret": "BUDDY_SEATSAERO_KEY"},
+                  "cost": 0.0, "per_minute": 10, "privacy": "public", "no_backup": True,
+                  "health": {"custom": "awards.health"},
+                  "used_for": "seats bookable with miles for a trip you ask about: the two airports and the dates, "
+                              "never your points, cards or name"},
     "openmeteo": {"group": "Weather", "title": "Open-Meteo (weather)",
                   "hosts": ["https://api.open-meteo.com", "https://geocoding-api.open-meteo.com"],
                   "auth": {"type": "none"}, "cost": 0.0, "per_minute": 60, "privacy": "public",

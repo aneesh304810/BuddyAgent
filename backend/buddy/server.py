@@ -1816,6 +1816,37 @@ async def api_cards_dashboard() -> dict:
     return json.loads(json.dumps(view, default=str))
 
 
+@app.get("/api/rewards", dependencies=[Depends(require_admin)])
+async def api_rewards() -> dict:
+    """Welcome bonuses with their progress, points and miles with their value, and whether award search is set up."""
+    from . import awards
+    from .rewards import Rewards
+    view = await asyncio.to_thread(lambda: Rewards(memory).view())
+    a = awards.Awards(memory)
+    view["awards"] = {"ready": a.ready(), "left_today": max(0, a.per_day() - a.used_today()), "setup": awards.NOT_SET_UP}
+    return json.loads(json.dumps(view, default=str))
+
+
+@app.post("/api/rewards/action", dependencies=[Depends(require_admin)])
+async def api_rewards_action(body: dict) -> dict:
+    """The Rewards tab's buttons: the same actions as the chat tool (bonus_add, bonus_spent, bonus_done,
+    bonus_drop, balance, forget, value, awards). Award searches come back as data too."""
+    from . import awards, rewards
+    action = str(body.get("action") or "")
+    args = {k: v for k, v in body.items() if v not in (None, "")}
+    try:
+        if action == "awards":
+            got = await awards.Awards(memory).search(
+                str(body.get("origin") or ""), str(body.get("destination") or ""), str(body.get("depart") or ""),
+                str(body.get("depart_to") or ""), str(body.get("cabin") or ""))
+            return {"ok": True, "text": awards.text_of(got), "result": json.loads(json.dumps(got, default=str))}
+        if action not in ("bonus_add", "bonus_spent", "bonus_done", "bonus_drop", "balance", "forget", "value"):
+            raise ToolError("Unknown action.")
+        return {"ok": True, "text": await rewards.run_tool(memory, args)}
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 @app.get("/api/cards/credit/{benefit_id}", dependencies=[Depends(require_admin)])
 async def api_cards_credit(benefit_id: int) -> dict:
     from . import benefits

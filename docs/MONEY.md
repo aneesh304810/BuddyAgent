@@ -126,6 +126,53 @@ in the catalog are never kept or shown: the issuer's own page is.
 - In conversation: "what are the Citi Double Cash's terms", "which new card fits my spending", "is my Gold card
   matched". API: `GET /api/cardapi?view=status|best|card&what=`, `POST /api/cardapi` (confirm, reject, refresh).
 
+## Rewards: welcome bonuses, points and miles, award flights (`rewards.py`, `awards.py`)
+
+On the Card benefits page, the **Points & bonuses** tab; in conversation, the `rewards` tool. Every number is worked
+out by code on your server. Buddy never transfers points, redeems or books.
+
+- **Welcome bonus tracker.** Say "my new Sapphire: $4,000 in three months for 80,000 points, opened December 1".
+  Buddy matches the card to a connected one and counts that card's purchases in the bank feed from the day it was
+  opened: returns come off, fees and interest never count, and card payments aren't in the feed. It shows what is
+  left, how much a day that is, and whether your spending so far would get there. Reminders 30, 14, 7 and 3 days
+  before the deadline (the first two only when the pace falls short), one message when the target is reached and
+  one if the deadline passes, each once, in the app. The bank feed is refreshed weekly, so each bonus says the
+  date of the latest purchase it counted. A card Buddy can't see: tell it what you've spent. The issuer decides
+  what counts and when the bonus posts.
+- **Points and miles.** A balance per program, from what you tell Buddy ("I have 182,000 Amex points"), a
+  screenshot you share, and the programs' own statement emails from the last 120 days: only an email that names a
+  program and shows a number of points or miles next to balance-like words is read, once, by Claude (card and
+  account numbers masked first), which answers whether it states a balance (an offer to earn points doesn't). No loyalty account is logged in to, and Plaid
+  carries no points. Dollar value = points x cents each: your own figure if you gave one ("value my Amex points at
+  1.6 cents"), else the card catalog's published value, else `BUDDY_POINT_CENTS` (1 cent) marked as a placeholder.
+  Every line says which. Points that lapse on a known date: a reminder 60, 30 and 7 days before.
+- **Award flights** (optional, your own Seats.aero Pro key: [KEYS.md](KEYS.md) 5g). "Award seats JFK to Paris,
+  March 14 to 21, business": seats bookable with miles per day and program (miles, taxes, seats left, direct or
+  not), from Seats.aero's cached search. Beside the best one or two days, the cheapest one-way cash fare in that
+  cabin from Buddy's own flight sources, and **cents a mile = (cash fare - award taxes) / miles**. When the taxes
+  are in another currency they aren't taken off, and the line says "before the award's taxes". It also names
+  which of your balances could pay: miles you hold in that program, or card points whose program partners with
+  it. That partner list is built in (long-standing partnerships as of mid-2026) and carries **no rates**: partners
+  and rates change, so check the issuer's app, and remember a transfer can't be undone.
+  Limits: seats are ones Seats.aero saw recently, not live; it tracks mostly routes with direct flights; one
+  search covers at most 30 days; the same search is reused for 6 hours; Buddy stops at 50 searches a day
+  (`BUDDY_SEATSAERO_PER_DAY`) to stay well inside the key's personal-use terms. That key is for personal,
+  non-commercial use only.
+- **Recommendations, not just numbers.** You ask Buddy in chat and it does the research. Two things are worked
+  out by code so the chat model words them and never invents them: **What I'd do** (for an open bonus, whether
+  your usual spending across all your cards over the last 60 days would reach it if you put it on that card, and
+  how short it falls if not, with the rule that a bill you'd pay anyway is fine and extra spending isn't; points
+  lapsing within 90 days) and **My pick** for a trip (the award that gets the most for a mile among those you can
+  pay for, judged against what the paying points are valued at: at or above it, use miles; below it, pay cash and
+  keep them; it also says when you don't hold enough, or when no cash fare could be found). Buddy is then told to
+  look up what changes (today's transfer partners, rates and bonuses for the pair it is about to recommend, a
+  card's current welcome offer, a program's lapsing rule) with its search tools, using program and card names
+  only, to name the source and date, and to say what it could not confirm.
+- Kept: a bonus you stop tracking is deleted; an earned or missed one a year after it closed; balances until you
+  say "forget my Delta miles"; each balance's history two years; award answers and cash fares three days.
+- API: `GET /api/rewards`, `POST /api/rewards/action` (bonus_add, bonus_spent, bonus_done, bonus_drop, balance,
+  forget, value, awards).
+
 ## What the research says, and ideas from research
 
 - **Research** beside a recommendation: Ways to save, Waste and leaks, the credit card (limits used), each strategy

@@ -39,6 +39,7 @@ from .makers import MAKER_TOOL_NAMES, MAKER_TOOLS, run_maker_tool
 from .merchants import MERCHANTS_TOOL
 from .customize import CUSTOMIZE_TOOL
 from .credit import CREDIT_TOOL
+from .rewards import REWARDS_TOOL
 from .markets import MARKETS_TOOL
 from .transit import TRANSIT_TOOL
 from .flights import FLIGHT_TOOL
@@ -972,7 +973,7 @@ class Conversation:
                      prices.NOTE_PRICE_TOOL, rides.RIDE_TOOL, formfill.FORM_TOOL, seats.SEAT_TOOL, selfcode.CODE_TOOL,
                      library.LIBRARY_TOOL, brain.BRAIN_TOOL, finance.FINANCE_TOOL, REFUNDS_TOOL, LEDGER_TOOL, RESEARCH_TOOL, STRATEGY_LAB_TOOL, DEBT_TOOL, CARD_CATALOG_TOOL, MY_DAY_TOOL,
                      advisor.ADVISOR_TOOL, benefits.BENEFITS_TOOL, plaid.BANK_TOOL, travel.TRAVEL_TOOL,
-                     compliance.COMPLIANCE_TOOL, MERCHANTS_TOOL, CUSTOMIZE_TOOL, CREDIT_TOOL, MARKETS_TOOL, ROUTING_TOOL, TRENDS_TOOL,
+                     compliance.COMPLIANCE_TOOL, MERCHANTS_TOOL, CUSTOMIZE_TOOL, CREDIT_TOOL, REWARDS_TOOL, MARKETS_TOOL, ROUTING_TOOL, TRENDS_TOOL,
                      TRANSIT_TOOL, FLIGHT_TOOL, DECISION_TOOL, MAPS_TOOL,
                      WEATHER_TOOL, PACKAGES_TOOL, MESSAGE_TOOL, BUDGET_TOOL, COSTWATCH_TOOL, ADVICE_TOOL, EDIT_TOOL,
                      RECALL_CONVO_TOOL, CLAUDE_FIX_TOOL, COMMUTE_TOOL, ROUTINE_TOOL, KITCHEN_TOOL, CALENDAR_ADD_TOOL,
@@ -1333,6 +1334,9 @@ class Conversation:
         if name == "flight_status":
             from . import flights  # noqa: PLC0415
             return await asyncio.to_thread(flights.run_tool, self.memory, args)
+        if name == "rewards":
+            from . import rewards  # noqa: PLC0415
+            return await rewards.run_tool(self.memory, args)
         if name == "credit":
             from . import credit  # noqa: PLC0415
             return await credit.run_tool_async(self.memory, args, self.phone_request, self.say_now)

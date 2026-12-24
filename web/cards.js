@@ -62,7 +62,7 @@ function evidence(x) {  // what the card's own statement (Plaid) says about this
 }
 
 function tabs() {
-  const all = [["overview", "Overview"], ["category", "By category"], ["best", "Best card"], ["missed", "Missed rewards"], ["cards", "My cards"]];
+  const all = [["overview", "Overview"], ["category", "By category"], ["best", "Best card"], ["missed", "Missed rewards"], ["rewards", "Points & bonuses"], ["cards", "My cards"]];
   return `<div class="chips" style="margin:2px 0 12px">${all.map(([k, l]) => `<button class="chip${k === tab ? " on" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`;
 }
 
@@ -131,8 +131,16 @@ function missed(d) {
 function render() {
   const d = data, t = d.totals, s = d.summary || {};
   $("label").textContent = d.cards.length ? `· ${d.cards.length} card${d.cards.length === 1 ? "" : "s"}` : "";
+  if (tab === "rewards") {  // works without a connected card too: bonuses and balances can be told to Buddy
+    $("main").innerHTML = tabs() + rewardsTab();
+    const on = document.querySelector(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
+    document.querySelectorAll("[data-tab]").forEach((el) => el.onclick = () => { tab = el.dataset.tab; storageSet(TAB_KEY, tab); render(); scrollTo(0, 0); });
+    wireRewards();
+    return;
+  }
   if (!d.cards.length) {
-    $("main").innerHTML = card("No cards yet", `<p class="muted">Connect your bank in Buddy, or tell Buddy which cards you have. Then say "set up my card benefits".</p>`);
+    $("main").innerHTML = tabs() + card("No cards yet", `<p class="muted">Connect your bank in Buddy, or tell Buddy which cards you have. Then say "set up my card benefits".</p>`);
+    document.querySelectorAll("[data-tab]").forEach((el) => el.onclick = () => { tab = el.dataset.tab; storageSet(TAB_KEY, tab); render(); scrollTo(0, 0); });
     return;
   }
   const parts = [`<div class="kpis" style="margin-bottom:10px">
@@ -288,6 +296,111 @@ async function openCredit(c, x) {
   };
   if ($("used")) $("used").onclick = () => act({ action: "used", id: v.id });
   $("untrack").onclick = () => act({ action: "untrack", id: v.id });
+}
+
+// --- Rewards tab: welcome bonuses, points and miles, award flights. Numbers come from the server (rewards.py, awards.py).
+let rewards = null, awardResult = null, awardError = "", awardAsked = {};
+const num = (v) => Math.round(Number(v) || 0).toLocaleString();
+const longDay = (iso) => { if (!iso) return ""; const d = new Date(iso + "T12:00:00"); return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); };
+const field = (id, label, attrs = "", value = "") => `<label class="fld"><span>${label}</span><input id="${id}" ${attrs} value="${esc(value)}"></label>`;
+
+async function loadRewards() {
+  try { rewards = await api("/api/rewards"); } catch (e) { rewards = { error: e.message }; }
+  if (tab === "rewards") render();
+}
+
+function bonusCards(r) {
+  const rows = r.bonuses.map((b) => `<div class="bonus">
+      <div class="head"><b>${esc(b.card)}${b.last4 ? ` <span class="muted">••${esc(b.last4)}</span>` : ""}</b>
+        <span>${b.reward ? esc(b.reward) + " · " : ""}by ${esc(longDay(b.deadline))}</span></div>
+      <span class="prog${b.on_track ? "" : " warn"}" style="display:block;height:12px;margin:8px 0 6px"><i style="width:${b.percent}%"></i></span>
+      <p style="margin:0">${esc(b.say)}</p>
+      <p class="muted" style="margin:4px 0 0">${b.last4 ? (b.latest_purchase ? `Counted from your bank feed through ${esc(day(b.latest_purchase))}.` :
+        "No purchases on this card in the bank feed yet.") : "Buddy can't see this card: tell it what you've spent."}
+        Returns and fees don't count; the issuer decides what does.</p>
+      <p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" data-bonus="bonus_done:${b.id}">I got it</button>
+        <button class="btn" data-bonus="bonus_drop:${b.id}">Stop tracking</button></p></div>`).join("");
+  const form = `<details class="add"${r.bonuses.length ? "" : " open"}><summary>Track a welcome bonus</summary>
+      <div class="form">${field("b_card", "Card", 'placeholder="Sapphire Preferred"')}${field("b_target", "Spend ($)", 'inputmode="decimal" placeholder="4000"')}
+      ${field("b_months", "Months to do it", 'inputmode="numeric"', "3")}${field("b_starts", "Card opened", 'type="date"')}
+      ${field("b_reward", "The bonus", 'placeholder="80,000 points"')}</div>
+      <p style="margin:10px 0 0"><button class="btn solid" id="b_add">Track it</button></p></details>`;
+  return card("Welcome bonuses", (rows || '<p class="muted">Not tracking any. Add a new card\'s bonus and Buddy counts that card\'s spending toward it.</p>') + form);
+}
+
+function balanceCard(r) {
+  const rows = r.balances.map((b) => `<div class="bal">
+      <div class="what"><b>${esc(b.name)}</b><span>${num(b.balance)} · as of ${esc(day(b.as_of))} (${esc(b.source)})${b.change ? ` · ${b.change > 0 ? "+" : "−"}${num(Math.abs(b.change))} since ${esc(day(b.since))}` : ""}</span>
+        <span>Valued at ${b.cents}¢ each: ${esc(b.basis)}</span>
+        ${b.expires ? `<span class="ev warn">${num(b.expiring || b.balance)} lapse on ${esc(longDay(b.expires))}</span>` : ""}</div>
+      <div class="rt"><b>${money(b.value)}</b><br><button class="btn" data-forget="${esc(b.program)}">Forget</button></div></div>`).join("");
+  const form = `<details class="add"${r.balances.length ? "" : " open"}><summary>Add or update a balance</summary>
+      <div class="form">${field("p_program", "Program", 'placeholder="Amex points, Delta SkyMiles…"')}${field("p_balance", "Points or miles", 'inputmode="numeric" placeholder="182000"')}
+      ${field("p_expires", "Lapse on (if they do)", 'type="date"')}${field("p_cents", "Your own value, cents each (optional)", 'inputmode="decimal" placeholder="1.5"')}</div>
+      <p style="margin:10px 0 0"><button class="btn solid" id="p_add">Save</button></p></details>`;
+  const head = r.balances.length ? `Points and miles · about ${money(r.total_value)}` : "Points and miles";
+  return card(head, (rows || '<p class="muted">None yet. Tell Buddy a balance, share a screenshot, or let it read the programs\' statement emails.</p>') + form +
+    '<p class="muted" style="margin:10px 0 0;font-size:12px">A dollar value is points × cents each. Each line says where its cents figure comes from; it is an estimate, not an offer.</p>');
+}
+
+function awardCard(r) {
+  const a = r.awards || {};
+  const found = awardResult ? awardResult.options : null;
+  const rows = found ? (found.length ? found.map((o) => `<div class="award">
+      <div class="head"><b>${esc(day(o.date))} · ${num(o.miles)} ${esc(o.program_name)} miles</b>
+        <span>${o.taxes == null ? "" : "+ " + Number(o.taxes).toFixed(2) + " " + esc(o.taxes_currency || "USD") + " taxes · "}${o.direct ? "direct" : "with a stop"}${o.seats ? " · " + o.seats + " left" : ""}</span></div>
+      ${o.cash ? `<p style="margin:6px 0 0">Cash fare ${num(o.cash)} ${esc(o.cash_currency)}${o.cents != null ? `: about <b>${o.cents}¢ a mile</b>${o.cents_note ? " " + esc(o.cents_note) : ""}
+        ${o.valued_known ? `<span class="muted">(Buddy values these miles at ${o.valued_at}¢: ${esc(o.valued_by)})</span>` : ""}` : ""}</p>` : ""}
+      ${o.pay.map((p) => `<p class="ev ${p.enough ? "good" : ""}" style="margin:4px 0 0">${p.how === "direct" ? `You hold ${num(p.have)} ${esc(p.name)}: ${p.enough ? "enough" : "not enough"}` :
+        `Your ${num(p.have)} ${esc(p.name)} can move to this program (${p.enough ? "enough" : "not enough"} at 1:1)`}</p>`).join("")}</div>`).join("") :
+      `<p class="muted">None seen on these days${awardResult.other_cabins.length ? ", but there are seats in " + esc(awardResult.other_cabins.join(", ")) : ""}. Seats.aero tracks mostly routes with direct flights: try a bigger airport or other days.</p>`) : "";
+  const notes = awardResult ? `<p class="muted" style="margin:10px 0 0;font-size:12px">${awardResult.notes.map(esc).join(" ")}
+      ${awardResult.cached ? "Kept from an earlier search. " : ""}${awardResult.searches_left_today} searches left today.</p>` : "";
+  const q = awardAsked, pick = (v) => (q.cabin || "") === v ? " selected" : "";
+  const form = `<div class="form">${field("a_from", "From (airport)", 'maxlength="3" placeholder="JFK" style="text-transform:uppercase"', q.origin)}${field("a_to", "To (airport)", 'maxlength="3" placeholder="CDG" style="text-transform:uppercase"', q.destination)}
+      ${field("a_day", "First day", 'type="date"', q.depart)}${field("a_day2", "Last day (optional)", 'type="date"', q.depart_to)}
+      <label class="fld"><span>Cabin</span><select id="a_cabin"><option value=""${pick("")}>My usual</option><option value="economy"${pick("economy")}>Economy</option><option value="premium"${pick("premium")}>Premium economy</option><option value="business"${pick("business")}>Business</option><option value="first"${pick("first")}>First</option></select></label></div>
+      <p style="margin:10px 0 0"><button class="btn solid" id="a_go">Find award seats</button></p>`;
+  const best = awardResult && awardResult.verdict && awardResult.verdict.text ? `<p class="pick">${esc(awardResult.verdict.text)}</p>` : "";
+  const body = a.ready ? form + (awardError ? `<p class="err" style="padding:8px 0 0">${esc(awardError)}</p>` : "") + best + rows + notes :
+    `<p class="muted">${esc(a.setup || "Award search isn't set up.")}</p>
+     <p class="muted">It is your own Seats.aero Pro subscription, for personal use. Buddy sends it only the two airports and the dates.</p>`;
+  return card("Award flights", `<p class="muted" style="margin:-6px 0 8px">Seats you could book with miles, beside the cash fare, so you see what a mile is worth on that trip. Buddy never transfers points or books.</p>` + body);
+}
+
+function adviceCard(r) {
+  if (!r.advice || !r.advice.length) return "";
+  return card("What Buddy would do", r.advice.map((a) => `<p style="margin:0 0 8px">${esc(a.text)}</p>`).join("") +
+    '<p class="muted" style="margin:0;font-size:12px">Worked out from your own spending and balances. Ask Buddy in chat for the research behind a choice.</p>');
+}
+
+function rewardsTab() {
+  if (!rewards) { loadRewards(); return '<p class="muted">Loading…</p>'; }
+  if (rewards.error) return `<p class="err">${esc(rewards.error)}</p>`;
+  return adviceCard(rewards) + bonusCards(rewards) + balanceCard(rewards) + awardCard(rewards);
+}
+
+function wireRewards() {
+  const val = (id) => ($(id) ? $(id).value.trim() : "");
+  const run = async (body, after) => {
+    try { const r = await api("/api/rewards/action", body); if (after) after(r); else { notice(r.text); rewards = null; await loadRewards(); } }
+    catch (e) { if (body.action === "awards") { awardError = e.message; awardResult = null; render(); } else notice(e.message); }
+  };
+  document.querySelectorAll("[data-bonus]").forEach((el) => el.onclick = () => { const [action, id] = el.dataset.bonus.split(":"); run({ action, which: id }); });
+  document.querySelectorAll("[data-forget]").forEach((el) => el.onclick = () => run({ action: "forget", program: el.dataset.forget }));
+  if ($("b_add")) $("b_add").onclick = () => run({ action: "bonus_add", card: val("b_card"), target: Number(val("b_target").replace(/[$,]/g, "")) || null,
+    months: Number(val("b_months")) || 3, starts: val("b_starts"), reward: val("b_reward") });
+  if ($("p_add")) $("p_add").onclick = async () => {
+    const program = val("p_program"), cents = val("p_cents");
+    if (cents) { try { await api("/api/rewards/action", { action: "value", program, cents: Number(cents) }); } catch (e) { notice(e.message); return; } }
+    run({ action: "balance", program, balance: Number(val("p_balance").replace(/,/g, "")) || null, expires: val("p_expires") });
+  };
+  if ($("a_go")) $("a_go").onclick = () => {
+    const body = { action: "awards", origin: val("a_from").toUpperCase(), destination: val("a_to").toUpperCase(), depart: val("a_day"), depart_to: val("a_day2"), cabin: val("a_cabin") };
+    awardAsked = body; $("a_go").disabled = true; $("a_go").textContent = "Looking…";
+    run(body, (r) => { awardResult = r.result; awardError = ""; render(); });
+  };
 }
 
 if (!token) $("main").innerHTML = '<p class="err">Open this page from the Buddy app (☰ → Card benefits).</p>';

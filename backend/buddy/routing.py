@@ -54,6 +54,7 @@ TASKS = [
     ("investing", r"\b(invest|stock|shares|etf|crypto|bitcoin|portfolio|trade|trading|breakout|options?|calls?|puts?)\b",
      "main", True),
     ("credit", r"\b(credit (score|report|karma)|hard inquir|fico|experian|transunion|equifax)\b", "main", False),
+    ("rewards", r"\b(points|miles|avios|(welcome|sign-?up) bonus|award (seat|flight|ticket|travel)s?)\b", "main", False),
     ("money", r"\b(money|spend|spent|bill|bank|card|budget|payment|salary|savings?|loan|mortgage|subscription|refund)\b",
      "main", False),
     ("email", r"\b(e-?mail|mail|inbox|reply to|draft)\b", "main", False),
@@ -152,7 +153,7 @@ PERSONAL_REF = re.compile(r"(?i)\b(my|mine|our|ours|we|us|i'm|i've|i'd|i was|i a
                           r"i owe|i need to|me and)\b")
 CURRENT = re.compile(r"(?i)\b(today|tonight|tomorrow|yesterday|right now|current(ly)?|latest|recent|news|this (week|month|"
                      r"year)|price|weather|score|stock|near|nearby|open now)\b")
-NEEDS_TOOLS = {"reminder", "memory", "money", "credit", "investing", "email", "travel", "places", "planning", "research",
+NEEDS_TOOLS = {"reminder", "memory", "money", "credit", "rewards", "investing", "email", "travel", "places", "planning", "research",
                "health_legal_tax", "quick_fact"}
 
 
