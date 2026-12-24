@@ -1050,6 +1050,41 @@ async def call_stream(websocket: WebSocket, call_id: int, token: str):
         _call_streams.discard(call_id)
 
 
+@app.get("/api/voice", dependencies=[Depends(require_admin)])
+async def voice_status() -> dict:
+    """The app's natural voice (appvoice.py): chosen or not, usable or not, what's left of today's allowance."""
+    from . import appvoice  # noqa: PLC0415
+    return await asyncio.to_thread(appvoice.status, memory)
+
+
+@app.post("/api/voice", dependencies=[Depends(require_admin)])
+async def voice_choose(body: dict) -> dict:
+    """The owner picks the natural voice, or the phone's own, in the app's settings."""
+    from . import appvoice  # noqa: PLC0415
+    await asyncio.to_thread(appvoice.choose, memory, bool((body or {}).get("natural")))
+    return await asyncio.to_thread(appvoice.status, memory)
+
+
+@app.post("/api/voice/say", dependencies=[Depends(require_admin)])
+async def voice_say(body: dict):
+    """One sentence of a reply as audio. A POST, so the words never land in a URL or an access log. 204 with the
+    reason when the natural voice won't say it (off, about the owner's health, personal details, today's limit):
+    the phone's own voice says it instead."""
+    from fastapi.responses import Response  # noqa: PLC0415
+
+    from . import appvoice, gateway  # noqa: PLC0415
+    text = str((body or {}).get("text") or "")
+    why = await asyncio.to_thread(appvoice.declined, memory, text)
+    if why:
+        return Response(status_code=204, headers={"X-Buddy-Voice": why.replace(" ", "-")})
+    try:
+        audio = await asyncio.to_thread(appvoice.say, memory, text)
+    except gateway.ConnectError as e:
+        log.warning("the natural voice couldn't say a sentence (%s)", str(e)[:200])
+        return Response(status_code=204, headers={"X-Buddy-Voice": "voice-service-trouble"})
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/contacts/sync", dependencies=[Depends(require_admin)])
 async def contacts_sync(body: dict) -> dict:
     """The phone's contacts (names and numbers only, the owner's permission): who's calling, for phone calls."""

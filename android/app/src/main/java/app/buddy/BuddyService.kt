@@ -299,6 +299,13 @@ class BuddyService : Service() {
         if (::mouth.isInitialized) main.post { mouth.useVoice(name, "Hey, it's Buddy. How do I sound?") }
     }
 
+    /** The natural voice (Buddy's phone-call voice) on or off, with a line to hear it. */
+    fun useNaturalVoice(on: Boolean) {
+        if (::mouth.isInitialized) main.post {
+            mouth.useNatural(on, if (on) "Hey, it's Buddy. This is my natural voice." else null)
+        }
+    }
+
     /** Make Buddy the app that receives the earbud's play/pause tap. */
     fun claimEarbud() {
         if (::button.isInitialized) main.post { button.claim() }

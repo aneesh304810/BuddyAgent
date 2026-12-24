@@ -27,6 +27,11 @@ class BuddyPrefs(context: Context) {
                 .apply()
         }
 
+    /** Replies spoken in the voice Buddy uses on phone calls (made on the server by ElevenLabs); off: the phone's. */
+    var naturalVoice: Boolean
+        get() = prefs.getBoolean("naturalVoice", false)
+        set(value) = prefs.edit().putBoolean("naturalVoice", value).apply()
+
     /** Talk mode: keep listening after each reply instead of one question per tap. */
     var handsFree: Boolean
         get() = prefs.getBoolean("handsFree", true)

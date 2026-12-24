@@ -19,6 +19,7 @@ flowchart LR
         addressee_py["addressee.py<br/>Is the user talking to Buddy, or to someone else in the room?"]
         voiceprint_py["voiceprint.py<br/>in Talk mode, only the user's own voice counts"]
         pausehabit_py["pausehabit.py<br/>How the owner pauses and interrupts while speaking, learned per user…"]
+        appvoice_py["appvoice.py<br/>Buddy's replies in the app, spoken by the same ElevenLabs voice as…"]
         transcripts_py["transcripts.py<br/>what Listen-in heard, kept as text for 2 days, if you switch it on"]
         vocabulary_py["vocabulary.py<br/>names, places and terms from your life, and words you corrected"]
     end
@@ -33,6 +34,8 @@ flowchart LR
     voiceprint_py --> whisper_py
     db[("Your database<br/>room_lines, saved_transcripts")]
     transcripts_py --> db
+    s_elevenlabs["ElevenLabs (Buddy's call voice)<br/>(may see personal data)"]
+    appvoice_py --> s_elevenlabs
     o_0["Buddy Connect"]
     whisper_py -. uses .-> o_0
     o_1["Claude"]
@@ -211,6 +214,23 @@ each time the rest of a sentence arrives, the gap is folded into a running avera
 is counted too. Stored under the setting key "pause_habit" (JSON), so it can be read back and shown.
 ```
 
+### appvoice.py
+
+```text
+The app's natural voice: Buddy's replies in the app, spoken by the same ElevenLabs voice as its phone calls.
+
+Off until the owner picks it (Settings, Buddy's voice). Then the app asks this server for each sentence's audio and
+plays it; the phone's own voice says anything this module declines, so a reply is never silent.
+
+What never goes to ElevenLabs, whatever the setting: a sentence about the owner's health (the Privacy Gateway: health
+goes to no outside AI), and a sentence with an email address, a phone number, a street address, a date of birth or a
+card, account or identity number. No audio is kept here: it is made, sent to the app and forgotten.
+```
+
+- Outside services: ElevenLabs (Buddy's call voice)
+- Settings: `BUDDY_APP_VOICE`, `BUDDY_APP_VOICE_CHARS_PER_DAY`, `BUDDY_CALL_PRICE_VOICE_1K`, `BUDDY_ELEVENLABS_KEY`
+- Uses: calls.py, config.py, gateway.py, memory.py, privacygate.py, tools.py, travel.py
+
 ### transcripts.py
 
 ```text
@@ -251,6 +271,6 @@ every time you correct a misheard word ("no, I said Barranco"), Claude records i
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Insights and costs; Making and doing things; Memory; Money; Phone calls; Security and privacy
+- Relies on: Buddy Connect; Claude: the brain; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Insights and costs; Making and doing things; Memory; Money; Phone calls; Security and privacy; Travel and getting around
 - Relied on by: Claude: the brain; Insights and costs; Learning: the English and investing tutors; Security and privacy; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

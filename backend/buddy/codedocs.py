@@ -178,6 +178,7 @@ COMPONENTS = [  # every server module belongs to one feature (tests check none i
      "on your server or Groq), optional noise removal, knowing when you talk to Buddy, your voice match, how you "
      "pause, the words it should hear right, and Listen-in's whispers",
      ["whisper.py", "liveears.py", "denoise.py", "ambient.py", "addressee.py", "voiceprint.py", "pausehabit.py",
+      "appvoice.py",
       "transcripts.py", "vocabulary.py"]),
     ("Phone calls", "Calls businesses for you after your yes and answers calls: Plivo, Pipecat on your server, "
      "Deepgram, Claude and ElevenLabs; your contacts and meeting proposals",

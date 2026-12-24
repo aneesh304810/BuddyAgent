@@ -370,3 +370,21 @@ caller described above.
   thinks they've finished, before it is sure. Nothing is said until Deepgram is sure; if they go on talking, that
   answer is thrown away. Replies should start a little sooner; some answers are written and never used, so it
   costs a little more. Try it on a test call first, and clear it if replies ever answer half a sentence.
+
+## 13. The same voice in the app
+
+Buddy's replies in the app can be spoken by the voice it uses on phone calls instead of the phone's own. Off until
+you choose it: **Settings → Buddy's voice → Choose a voice → Natural voice** (needs the new app build).
+
+- **How it works:** for each sentence the app asks your Buddy server, the server has ElevenLabs make the audio, and
+  the phone plays it. The phone's own voice says anything that can't be had in time, so a reply is never silent.
+- **What never goes to ElevenLabs:** a sentence about your health, and any sentence with an email address, a phone
+  number, a street address, a date of birth, or a card, account or ID number. The phone's own voice says those.
+  Malayalam, Hindi and other Indian scripts also stay with the phone's voices.
+- **Cost:** about 4 cents per 1,000 characters at ElevenLabs' price for its Flash model, capped at 20,000
+  characters a day (about 80 cents). Past the cap the phone's voice takes over until tomorrow. It shows in your
+  costs under ElevenLabs, "app voice". To change the cap: `sudo bash /opt/buddy/deploy/set.sh
+  BUDDY_APP_VOICE_CHARS_PER_DAY`. To switch it off for the whole server: `BUDDY_APP_VOICE` = `off`.
+- **Nothing is kept:** the audio is made, played and discarded; only the day's character count is stored.
+- Voice speed (Settings) applies to it too. Not yet tried on a real phone: if replies start late or sound cut
+  off, pick a phone voice again and tell Claude Code.

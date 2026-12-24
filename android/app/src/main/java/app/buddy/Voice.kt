@@ -14,7 +14,23 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import java.io.File
+import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
 
 /** Room language "automatic": the recognizer detects it (Android 14+). */
 const val AUTO_LANGUAGE = "auto"
@@ -299,6 +315,9 @@ class Ears(
             ?.takeIf { it.isNotEmpty() }
 }
 
+/** Why the server says the natural voice isn't to be had for a while (the X-Buddy-Voice header). */
+private val RESTING = setOf("off", "not-set-up", "today's-limit")
+
 /** Buddy's mouth: text-to-speech, played wherever the phone's audio goes (your earbuds). */
 /** One voice Buddy can speak with, as shown in Settings. */
 data class VoiceChoice(val name: String, val label: String)
@@ -326,6 +345,19 @@ class Mouth(
     private val playing = mutableSetOf<String>()
     private var ready = false
     private var counter = 0
+
+    // The natural voice: Buddy's server turns each sentence into audio in the voice it uses on phone calls
+    // (ElevenLabs), and the phone plays it. Sentences are said in order, on one thread. Whatever the server
+    // declines (about your health, personal details, the day's allowance) or can't make in time is said by the
+    // phone's own voice, so a reply is never silent.
+    private val http = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build()
+    private val line = Executors.newSingleThreadExecutor()
+    private val cache: File = context.applicationContext.cacheDir
+    @Volatile private var round = 0                       // stop() moves it on: what was queued before is dropped
+    @Volatile private var player: android.media.MediaPlayer? = null
+    @Volatile private var turn: CountDownLatch? = null     // what the line is waiting on right now
+    @Volatile private var restUntil = 0L                  // the server said "not now": the phone's voice for a while
+    private val byPhone = ConcurrentHashMap<String, CountDownLatch>()
 
     val speaking: Boolean
         get() = playing.isNotEmpty()
@@ -426,6 +458,11 @@ class Mouth(
         val id = "u${counter++}"
         if (playing.isEmpty()) onSpeaking(true)
         playing += id
+        if (prefs.naturalVoice) sayNaturally(text, quiet, id) else speakWithPhone(text, quiet, id)
+    }
+
+    /** The phone's own speech engine says it. */
+    private fun speakWithPhone(text: String, quiet: Boolean, id: String) {
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, if (quiet) 0.6f else 1f)
         }
@@ -435,8 +472,138 @@ class Mouth(
         tts.speak(text, TextToSpeech.QUEUE_ADD, params, id)
     }
 
+    /** The natural voice on or off. The server is told first, so it only makes audio when you chose this. */
+    fun useNatural(on: Boolean, preview: String? = null) {
+        prefs.naturalVoice = on
+        restUntil = 0L
+        val hear = { preview?.let { main.post { stop(); speak(it) } } }
+        val link = prefs.link
+        if (link == null) {
+            hear()
+            return
+        }
+        val body = JSONObject().put("natural", on).toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url(link.baseUrl + "/api/voice")
+            .header("Authorization", "Bearer ${link.token}").post(body).build()
+        http.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                hear()
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+                restUntil = 0L
+                hear()
+            }
+        })
+    }
+
+    /** One sentence in the natural voice, in its turn; the phone's voice if that can't be had. */
+    private fun sayNaturally(text: String, quiet: Boolean, id: String) {
+        val mine = round
+        val otherScript = SCRIPTS.keys.any { range -> text.any { it in range } }
+        val wanted = !quiet && !otherScript && System.currentTimeMillis() >= restUntil
+        val audio = if (wanted) fetchAudio(text, id) else null  // asked for now, so it is ready when its turn comes
+        line.execute {
+            if (mine != round) return@execute
+            val file = runCatching { audio?.get(8, TimeUnit.SECONDS) }.getOrNull()
+            if (mine != round) {
+                file?.delete()
+                return@execute
+            }
+            if (file != null && play(file, mine)) {
+                finished(id)
+                return@execute
+            }
+            if (mine != round) return@execute
+            val done = CountDownLatch(1)
+            byPhone[id] = done
+            turn = done
+            main.post { if (mine == round) speakWithPhone(text, quiet, id) else done.countDown() }
+            done.await(90, TimeUnit.SECONDS)  // until the phone's voice has said it: the next sentence waits
+            byPhone.remove(id)
+        }
+    }
+
+    /** Ask Buddy's server for one sentence's audio. Null: the server won't or can't, the phone says it. */
+    private fun fetchAudio(text: String, id: String): Future<File?> {
+        val result = CompletableFuture<File?>()
+        val link = prefs.link
+        if (link == null) {
+            result.complete(null)
+            return result
+        }
+        val body = JSONObject().put("text", text).toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url(link.baseUrl + "/api/voice/say")
+            .header("Authorization", "Bearer ${link.token}").post(body).build()
+        http.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                result.complete(null)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val file = response.use { r ->
+                    val bytes = if (r.code == 200) runCatching { r.body?.bytes() }.getOrNull() else null
+                    if (r.code == 204 && RESTING.contains(r.header("X-Buddy-Voice") ?: "")) {
+                        restUntil = System.currentTimeMillis() + 10 * 60_000L  // off, or today's allowance is used
+                    }
+                    if (bytes == null || bytes.size < 200) {
+                        null
+                    } else {
+                        runCatching { File(cache, "buddy-say-$id.mp3").also { it.writeBytes(bytes) } }.getOrNull()
+                    }
+                }
+                result.complete(file)
+            }
+        })
+        return result
+    }
+
+    /** Play one sentence's audio to its end. False: it couldn't be played, or Buddy was told to stop. */
+    private fun play(file: File, mine: Int): Boolean {
+        val done = CountDownLatch(1)
+        var ok = true
+        val p = android.media.MediaPlayer()
+        return try {
+            p.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            p.setDataSource(file.absolutePath)
+            p.setOnCompletionListener { done.countDown() }
+            p.setOnErrorListener { _, _, _ ->
+                ok = false
+                done.countDown()
+                true
+            }
+            p.prepare()
+            if (mine != round) {
+                false
+            } else {
+                player = p
+                turn = done
+                p.start()
+                runCatching { p.playbackParams = p.playbackParams.setSpeed(prefs.voiceRate) }  // Settings → Voice speed
+                done.await(90, TimeUnit.SECONDS)
+                ok && mine == round
+            }
+        } catch (e: Exception) {
+            false
+        } finally {
+            player = null
+            runCatching { p.release() }
+            file.delete()
+        }
+    }
+
     fun stop() {
         waiting.clear()
+        round++  // whatever the natural voice had queued is dropped
+        runCatching { player?.stop() }
+        turn?.countDown()
+        byPhone.values.forEach { it.countDown() }
         tts.stop()
         if (playing.isNotEmpty()) {
             playing.clear()
@@ -446,10 +613,12 @@ class Mouth(
 
     fun shutdown() {
         stop()
+        line.shutdownNow()
         tts.shutdown()
     }
 
     private fun finished(id: String?) {
+        if (id != null) byPhone.remove(id)?.countDown()  // the natural voice's line was waiting for the phone's voice
         main.post {
             if (id != null && playing.remove(id) && playing.isEmpty()) onSpeaking(false)
         }

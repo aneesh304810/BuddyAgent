@@ -1387,6 +1387,7 @@ private fun VoiceMatch(prefs: BuddyPrefs) {
 @Composable
 private fun VoicePicker(prefs: BuddyPrefs) {
     var chosen by remember { mutableStateOf(prefs.voiceName) }
+    var natural by remember { mutableStateOf(prefs.naturalVoice) }
     var open by remember { mutableStateOf(false) }
     val voices = remember(open) { BuddyService.instance?.voices().orEmpty() }
     Text("Buddy's voice", color = Pal.text, fontSize = 18.sp)
@@ -1401,15 +1402,39 @@ private fun VoicePicker(prefs: BuddyPrefs) {
         Text("Start Buddy first, then come back here to pick a voice.", color = Muted, fontSize = 13.sp)
         return
     }
+    Row(
+        Modifier.fillMaxWidth().clickable {
+            natural = true
+            BuddyService.instance?.useNaturalVoice(true)
+        }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = natural, onClick = null)
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text("Natural voice", color = Pal.text, fontSize = 15.sp)
+            Text(
+                "The voice Buddy uses on phone calls. Each sentence goes from your Buddy server to ElevenLabs to " +
+                    "be spoken. Anything about your health, and any sentence with an email, a phone number, an " +
+                    "address or an account number, is said by the phone's voice instead. Needs internet; at most " +
+                    "about a dollar a day.",
+                color = Muted, fontSize = 12.sp,
+            )
+        }
+    }
     (listOf(VoiceChoice("", "Phone's default voice")) + voices).forEach { voice ->
         Row(
             Modifier.fillMaxWidth().clickable {
                 chosen = voice.name
+                if (natural) {
+                    natural = false
+                    BuddyService.instance?.useNaturalVoice(false)
+                }
                 BuddyService.instance?.useVoice(voice.name)
             }.padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RadioButton(selected = chosen == voice.name, onClick = null)
+            RadioButton(selected = !natural && chosen == voice.name, onClick = null)
             Spacer(Modifier.width(8.dp))
             Text(voice.label, color = Pal.text, fontSize = 15.sp)
         }
