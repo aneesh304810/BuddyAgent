@@ -118,7 +118,7 @@ def test_a_quiet_line_is_asked_once_then_let_go():
 
 def test_the_words_for_a_quiet_line_and_for_trouble_fit_the_call(env):
     screen, mine, shop = {"kind": "screen"}, {"kind": "tell_me"}, {"kind": "question"}
-    assert calls.still_there(screen) == "Hello? Are you still there?"
+    assert calls.still_there(screen) == "Hello? You still there?"
     assert calls.still_there(mine) == "Sam, are you still there?" and "¿Sigue ahí?" in calls.still_there(screen, "es")
     assert calls.quiet_bye(screen) == "I can't hear anything, so I'll let Sam know you called. Bye for now."
     assert "trouble hearing you" in calls.quiet_bye(screen, deaf=True) and "Adiós" in calls.quiet_bye(screen, "es")
@@ -525,7 +525,7 @@ def test_a_silent_line_is_asked_once_then_ended(monkeypatch, env):
     monkeypatch.setattr(calls, "GIVE_UP_S", 0.5)
     call = _answered(server.memory, "12015550222", "live-2")
     _ring(server, call, "live-2")
-    assert out["spoken"][1:] == ["Hello? Are you still there?",
+    assert out["spoken"][1:] == ["Hello? You still there?",
                                  "I can't hear anything, so I'll let Sam know you called. Bye for now."]
     assert out["hung"] == ["live-2"] and out["told"] == []  # an unknown number that said nothing: no message
     got = calls.get(server.memory, call["id"])

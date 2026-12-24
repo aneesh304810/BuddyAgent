@@ -26,8 +26,9 @@ contacts who call (in the greeting, and when they ask), until the time it ends (
 time: a new one replaces the last, "I'm back" clears it. A health, money or legal matter is kept as "at an
 appointment". Unknown callers still hear only busy and when free, unless the owner shares it with everyone.
 
-How Buddy greets: by who the caller is to the owner. Friendly and professional with a manager, colleague, client,
-doctor or teacher; playful with family and friends; warm with any other contact; polite with a stranger.
+How Buddy greets: the same casual, upbeat Buddy for everyone who calls (the owner's choice; calls.manner). Who
+the caller is to the owner (greeting_style) still matters for two things: what they may hear, and how careful
+the humour is (never teasing someone the owner works with; a touch less familiar with a stranger).
 
 After a real message: a follow-up task in the owner's tasks ("Call Priya back: school pickup", due today when
 urgent, else tomorrow) and the caller's profile updated. Transfer: only urgent calls from phone contacts, never between

@@ -99,7 +99,7 @@ every request there carries the call's random token in its path, and Plivo's own
 
 - Tables: `phone_calls`
 - Outside services: ElevenLabs (Buddy's call voice), Plivo (phone calls)
-- Settings: `BUDDY_CALLS_PER_DAY`, `BUDDY_CALLS_PUBLIC_URL`, `BUDDY_CALL_BRAIN`, `BUDDY_CALL_DEBUG`, `BUDDY_CALL_EAGER`, `BUDDY_CALL_LANGUAGES`, `BUDDY_CALL_LANGUAGE_HINTS`, `BUDDY_CALL_PRICE_LINE_MIN`, `BUDDY_CALL_PRICE_LISTEN_MIN`, `BUDDY_CALL_PRICE_VOICE_1K`, `BUDDY_CALL_PRICE_VOICE_1K_FULL`, `BUDDY_CALL_SHOW_MY_NUMBER` and 13 more
+- Settings: `BUDDY_CALLS_PER_DAY`, `BUDDY_CALLS_PUBLIC_URL`, `BUDDY_CALL_BRAIN`, `BUDDY_CALL_DEBUG`, `BUDDY_CALL_EAGER`, `BUDDY_CALL_ENERGY`, `BUDDY_CALL_LANGUAGES`, `BUDDY_CALL_LANGUAGE_HINTS`, `BUDDY_CALL_PRICE_LINE_MIN`, `BUDDY_CALL_PRICE_LISTEN_MIN`, `BUDDY_CALL_PRICE_VOICE_1K`, `BUDDY_CALL_PRICE_VOICE_1K_FULL` and 15 more
 - Uses: config.py, contacts.py, gateway.py, memory.py, modules.py, receptionist.py, scheduling.py, tools.py, travel.py, usage.py
 
 ### contacts.py
@@ -165,8 +165,9 @@ contacts who call (in the greeting, and when they ask), until the time it ends (
 time: a new one replaces the last, "I'm back" clears it. A health, money or legal matter is kept as "at an
 appointment". Unknown callers still hear only busy and when free, unless the owner shares it with everyone.
 
-How Buddy greets: by who the caller is to the owner. Friendly and professional with a manager, colleague, client,
-doctor or teacher; playful with family and friends; warm with any other contact; polite with a stranger.
+How Buddy greets: the same casual, upbeat Buddy for everyone who calls (the owner's choice; calls.manner). Who
+the caller is to the owner (greeting_style) still matters for two things: what they may hear, and how careful
+the humour is (never teasing someone the owner works with; a touch less familiar with a stranger).
 
 After a real message: a follow-up task in the owner's tasks ("Call Priya back: school pickup", due today when
 urgent, else tomorrow) and the caller's profile updated. Transfer: only urgent calls from phone contacts, never between

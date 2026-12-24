@@ -46,9 +46,13 @@ Never paste a key in chat. The setup scripts ask for each one with hidden typing
    A voice has to be on your account (the ready-made ones, or ones you added) to be used. If the chosen voice
    is ever refused, the call carries on with a voice your account certainly has, looked up once a day, since
    ElevenLabs retires its ready-made voices from time to time.
-   How Buddy *talks* (playful, formal, brief) is not the voice: tell Buddy, e.g. *"be funny with me"*. That
-   applies when it talks to you, in the app and on calls to you; on calls to other people it stays polite and
-   to the point.
+   How Buddy *talks* is not the voice. On calls it is casual, upbeat and lightly funny with everyone who calls
+   (see "Buddy answers the calls you miss" below), and with you. On calls it *places* for you (a restaurant, a
+   doctor's office) it stays warm, polite and to the point.
+   How the voice *delivers* the words is set apart: **lively** by default (natural pace, a voice that moves with
+   the words). `BUDDY_CALL_ENERGY=steady` goes back to slower and flatter, for a line where words get lost.
+   `BUDDY_CALL_VOICE_STYLE` (0 to 1, off unless set; try 0.3) adds ElevenLabs' own style exaggeration: more
+   character, a little slower to start speaking. These settings have not been judged by ear on a real call yet.
 6. The voice model is chosen automatically: at the first call each day, Buddy asks ElevenLabs which models your
    account has and uses the newest **Turbo** model, the cheapest one made for live conversation (v4 Turbo,
    $0.04 per 1,000 characters), falling back to Flash. If the key's permissions list **Models**, give it
@@ -97,6 +101,8 @@ sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_VOICE_MODEL    # only to force one
 sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_STT            # nova-3 to go back to the older hearing model
 sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_EAGER          # 1 to try quicker replies (section 12); Enter clears it
 sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_WARM           # off to stop the warm-up during the greeting
+sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_ENERGY         # steady for a slower, flatter voice; Enter = lively
+sudo bash /opt/buddy/deploy/set.sh BUDDY_CALL_VOICE_STYLE    # 0 to 1 (try 0.3) for more character; Enter clears it
 ```
 
 How Buddy keeps the conversation natural: Deepgram **Flux** hears the other side and decides when they've finished
@@ -221,10 +227,14 @@ says which hearing and voice models it used.
 Once set up, a call you don't pick up goes to Buddy instead of your voicemail. Buddy answers like your fun, capable
 personal manager and says up front that it's an AI ("Heyyy Sarah! What's happening? You've reached Buddy! I'm
 Aneesh's personal AI sidekick and manager. Aneesh's tied up at the moment, but you've got me! What can I help you
-with?"). People you know are greeted by first name, in the manner that suits who they are to you: friendly and
-professional with a manager, colleague, client, doctor or teacher ("Hi Olimpio, this is Buddy, Aneesh's AI
-assistant. Aneesh is out at dinner with colleagues until about 9 PM. Can I take a message, or have Aneesh call you
-back?"), playful with family and friends, warm with any other contact. Buddy knows who someone is from what you told
+with?"). Everyone who calls gets the same Buddy, your choice: casual, upbeat, real, with a light joke when it
+fits, and no formal phrases. People you know are greeted by first name ("Hey hey, Olimpio! You've reached Buddy,
+Aneesh's personal AI sidekick and manager. Aneesh is out at dinner with colleagues until about 9 PM. So you've got
+me! What's going on?"). The humour is light and stops at once when a caller is upset or rushed, or the call is
+about health, an emergency, money trouble or bad news. With someone you work with or see professionally (a
+manager, colleague, client, doctor, teacher) the manner is the same but Buddy never teases them and never jokes
+about your work or where you are. Who the caller is still decides **what they may hear**; being casual changes
+none of that. Buddy knows who someone is from what you told
 it ("Olimpio is my manager"); it needs **Share contacts** on in the app (Profile, then Connections) to recognise
 anyone, and tells you once a week when it's off and a caller couldn't be recognised. Someone new gets the same warmth
 without the familiarity and is asked their name. At the end: "don't worry, I promise I'll make sure Aneesh gets the message!". It never claims to be
@@ -304,7 +314,9 @@ set up. On a Plivo trial account, only calls from numbers you've verified in Pli
 
 ## 10. When you phone Buddy yourself
 
-Call Buddy's number from your own mobile and it knows it's you: "Hey Aneesh! It's Buddy. What can I do for you?".
+Call Buddy's number from your own mobile and it knows it's you: "Hey Aneesh! It's Buddy. What's up?" (one of three
+openers, so it isn't the same every time). It talks to you like a close friend who's glad you called: casual,
+upbeat, a light joke when it fits, and no jokes when the subject is serious.
 On that call you have your whole assistant, as in the app: calendar, messages, tasks, money, and a spoken yes for
 anything that needs one.
 

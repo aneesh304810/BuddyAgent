@@ -39,7 +39,11 @@ def test_the_owner_calling_is_recognised_once_the_carrier_confirms_it(tmp_path, 
     how, call = calls.owner_inbound(m, {"From": OWNER, "CallUUID": "u1", "STIRVerification": "Verified"})
     assert how == "talk" and call["kind"] == "tell_me" and call["windows"] == calls.OWNER_IN
     assert call["call_sid"] == "u1" and call["number"] == "+12015550199" and call["who"] == "you"
-    assert calls.opener_line(call) == "Hey Sam! It's Buddy. What can I do for you?"  # by name, no "who's calling?"
+    said = calls.opener_line(call)                                # by name, like a friend, no "who's calling?"
+    assert "Sam" in said and "Buddy" in said and said.endswith("?") and "can I do for you" not in said
+    assert {calls.opener_line({**call, "id": i}) for i in range(3)} == {
+        "Hey Sam! It's Buddy. What's up?", "Sam! Hey hey, Buddy here. What are we doing?",
+        "Hey Sam, your sidekick's on the line. What do you need?"}
     assert calls.screen_hung_up(m, {"CallUUID": "u1", "BillDuration": "120"}) == ""  # nothing to report to them
     assert calls.get(m, call["id"])["status"] == "done" and calls.get(m, call["id"])["minutes"] == 2.0
 
@@ -49,7 +53,7 @@ def test_an_unconfirmed_caller_id_gets_a_call_back_never_the_assistant(tmp_path,
     for stir in ("Not Verified", "Not Applicable", ""):
         how, call = calls.owner_inbound(m, {"From": OWNER, "CallUUID": "x", "STIRVerification": stir})
         assert how == "callback" and call["windows"] == calls.OWNER_BACK and call["status"] != "answered"
-        assert calls.opener_line(call) == "Hi Sam, it's Buddy, calling you right back. What can I do for you?"
+        assert calls.opener_line(call) == "Hi Sam, it's Buddy, calling you right back. What's up?"
     said = calls.callback_xml()
     assert "calling your phone right back" in said and "<Hangup/>" in said and "Sam" not in said  # nothing personal
     assert calls.owner_inbound(m, {"From": OWNER, "STIRVerification": "Not Verified"}) == ("limit", None)  # 3 an hour
@@ -94,7 +98,7 @@ def test_what_the_owner_is_doing_is_heard_by_contacts_until_it_ends(tmp_path, en
     assert len(receptionist.share_notes(m, now=now)) == 2
 
 
-def test_each_known_caller_is_greeted_the_way_that_suits_them(tmp_path, env):
+def test_everyone_who_calls_gets_the_same_casual_upbeat_buddy(tmp_path, env):
     m = _memory(tmp_path)
     form = {"STIRVerification": "Verified"}
     manager = calls.screen_call(m, {**form, "From": "12015550122", "CallUUID": "a"})
@@ -103,21 +107,27 @@ def test_each_known_caller_is_greeted_the_way_that_suits_them(tmp_path, env):
     stranger = calls.screen_call(m, {**form, "From": "12015550999", "CallUUID": "d"})
     assert [calls.greeting_style(m, c) for c in (manager, wife, contact, stranger)] == [
         "professional", "playful", "warm", "polite"]
-    hi = calls.screen_greeting(None, manager, m)
-    assert "Olimpio" in hi and "AI assistant" in hi and "Heyyy" not in hi and "sidekick" not in hi
-    assert "Priya" in calls.screen_greeting(None, wife, m) and "AI sidekick" in calls.screen_greeting(None, wife, m)
-    plain = calls.screen_greeting(None, contact, m)
-    assert "Raj" in plain and "Heyyy" not in plain and "AI sidekick" in plain
+    for caller, name in ((manager, "Olimpio"), (wife, "Priya"), (contact, "Raj")):   # one manner for all of them
+        hi = calls.screen_greeting(None, caller, m)
+        assert name in hi and "AI sidekick" in hi and "you've got me" in hi or "all yours" in hi
+        assert "Can I take a message" not in hi and "Good " not in hi and "Hello " not in hi   # nothing stiff
+    assert {calls.screen_greeting(None, {**manager, "id": i}, m).split("!")[0] for i in range(3)} == {
+        "Heyyy Olimpio", "Hey hey, Olimpio", "Olimpio"}
     assert "Who" in calls.screen_greeting(None, stranger, m) or "who" in calls.screen_greeting(None, stranger, m)
     receptionist.set_status(m, "out at dinner with colleagues", "23:59")
     hi = calls.screen_greeting(None, manager, m)
-    assert "Sam is out at dinner with colleagues until about" in hi and "can't take your call" not in hi
+    assert "Sam is out at dinner with colleagues until about" in hi and "tied up" not in hi
+    assert "So you've got me!" in hi
     assert "out at dinner" in calls.screen_greeting(None, wife, m)
     assert "dinner" not in calls.screen_greeting(None, stranger, m)  # an unknown caller hears only busy and free
     prompt = calls.system_prompt(m, manager)
-    assert "executive assistant" in prompt and "playful" not in prompt  # one tone, not two that disagree
+    assert "executive assistant" not in prompt and "real positive energy" in prompt      # casual for a manager too
+    assert "Never tease them" in prompt and f"never joke about Sam's work" in prompt     # but careful humour
     assert "right now: out at dinner with colleagues" in prompt and "their manager" in prompt
-    assert "executive assistant" not in calls.system_prompt(m, wife) and "playful" in calls.system_prompt(m, wife)
+    home = calls.system_prompt(m, wife)
+    assert "real positive energy" in home and "Never tease them" not in home
+    assert "drop the jokes at once" in home and "never changes what you may share" in home
+    assert "You don't know this caller yet" in calls.system_prompt(m, stranger)
     assert "out at dinner" not in calls.system_prompt(m, stranger)
     unverified = calls.screen_call(m, {"From": "12015550122", "CallUUID": "e", "STIRVerification": "Not Verified"})
     assert calls.greeting_style(m, unverified) == "warm"  # the number may be faked: no relationship is assumed
@@ -175,3 +185,19 @@ def test_the_inbound_address_routes_the_owners_own_call(env, monkeypatch):
         assert "<Stream" in client.post("/calls/inbound/0/k").text  # anyone else: answered as a call for the owner
     row = server.memory.db.execute("SELECT kind FROM phone_calls WHERE call_sid = 'other-1'").fetchone()
     assert row["kind"] == calls.SCREEN and dialled == [calls.OWNER_BACK]
+
+
+def test_the_owner_hears_a_friend_not_a_formal_assistant():
+    for note in (calls.Mind.OWNER_NOTE, calls.Mind.BRAIN_NOTE):
+        assert "close friend who's glad to hear from them" in note and "light joke" in note
+        assert "If it's serious" in note and "no jokes" in note          # humour stops when it should
+        assert "asking for a yes first as always" in note                # being casual changes no rule
+
+
+def test_the_voice_is_lively_by_default_and_steady_on_request():
+    assert calls.delivery({}) == {"speed": 1.0, "stability": 0.45}
+    assert calls.delivery({"BUDDY_CALL_ENERGY": "steady"}) == {"speed": 0.95, "stability": 0.6}
+    assert calls.delivery({"BUDDY_CALL_ENERGY": "whatever"}) == calls.delivery({})
+    assert calls.delivery({"BUDDY_CALL_VOICE_STYLE": "0.3"})["style"] == 0.3
+    for bad in ("", "lots", "0", "1.5", "-1"):                           # off unless it is a sensible number
+        assert "style" not in calls.delivery({"BUDDY_CALL_VOICE_STYLE": bad})

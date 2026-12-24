@@ -129,7 +129,7 @@ sí si vale claro oui ja haan achha theek da да हाँ जी""".split())
 # The first of these and Buddy stops at once, without waiting for more words.
 STOPS = frozenset("""wait stop no nope hold sorry excuse actually hang but listen pardon what
 espera para perdón perdon attends pardon warte stopp ruko nahi nahin нет стоп подождите aspetta wacht""".split())
-STILL_THERE = {"en": "Hello? Are you still there?", "es": "¿Hola? ¿Sigue ahí?", "fr": "Allô ? Vous êtes toujours là ?",
+STILL_THERE = {"en": "Hello? You still there?", "es": "¿Hola? ¿Sigue ahí?", "fr": "Allô ? Vous êtes toujours là ?",
                "de": "Hallo? Sind Sie noch da?", "hi": "हेलो? क्या आप लाइन पर हैं?", "ru": "Алло? Вы ещё здесь?",
                "pt": "Alô? Ainda está aí?", "ja": "もしもし？聞こえていますか？", "it": "Pronto? È ancora lì?",
                "nl": "Hallo? Bent u er nog?"}
@@ -143,6 +143,13 @@ NOISE_WORDS = {"uh", "um", "umm", "hmm", "mm", "er", "ah", "eh"}
 EASY = re.compile(r"^(oh,? )?no (problem|worries|rush|big deal)\b")  # a "no" that isn't a no
 WAIT_FOR_ME = re.compile(r"\b(hold on|hang on|bear with me|(one|just a|give me a|wait a) (moment|sec|second|minute)|"
                          r"let me (just )?(check|find|look|grab|get|see|pull|write)|hold the line)\b")
+
+
+# How Buddy talks to its owner on a call: the same person as in the app, with the energy of a friend picking up.
+FRIEND_ON_THE_PHONE = ("Talk like a close friend who's glad to hear from them: casual, upbeat, real, with a light "
+                       "joke or playful line when it fits and never a formal phrase (\"How may I assist you\", "
+                       "\"Certainly\"). If it's serious (health, money trouble, bad news, they sound stressed), no "
+                       "jokes: calm, kind and quick.")
 
 
 def speech_kind(text: str) -> str:
@@ -307,7 +314,24 @@ FIRST_PIECE_WORDS = 4             # the first words spoken while Claude still wr
 VOICE_RATE = 16000                # ElevenLabs renders at 16 kHz; it is brought down to the 8 kHz line cleanly
 FILLERS = ("Mm-hmm.", "Okay,", "Sure,", "Got it,", "Right,")
 AUDIO_LEAD_S = 0.4                # Buddy's voice is sent this far ahead, so network jitter doesn't stutter it
-VOICE_SPEED = 0.95                # ElevenLabs: 1.0 is normal; a little slower is clearer on a phone line
+VOICE_SPEED = 0.95                # the "steady" delivery: a little slower, clearer on a poor line
+# How the voice delivers the words (ElevenLabs): "lively" is the default, a natural pace and more movement in the
+# voice, so an upbeat line sounds upbeat; "steady" (BUDDY_CALL_ENERGY=steady) is slower and flatter, for a line
+# where words get lost. speed: 1.0 is normal. stability: lower lets the voice vary more with the words.
+DELIVERY = {"lively": {"speed": 1.0, "stability": 0.45}, "steady": {"speed": VOICE_SPEED, "stability": 0.6}}
+
+
+def delivery(env=None) -> dict:
+    """The voice settings for calls. BUDDY_CALL_VOICE_STYLE (0 to 1, off unless set) adds ElevenLabs' own style
+    exaggeration on top: more character, a little slower to start speaking."""
+    got = dict(DELIVERY.get((_env("BUDDY_CALL_ENERGY", env) or "lively").strip().lower(), DELIVERY["lively"]))
+    try:
+        style = float(_env("BUDDY_CALL_VOICE_STYLE", env) or "")
+    except ValueError:
+        style = None
+    if style is not None and 0 < style <= 1:
+        got["style"] = style
+    return got
 TTS_MODEL = "eleven_flash_v2_5"  # the fallback voice model; voice_model() normally picks a newer real-time one
 STT_MODEL = "nova-3-general"      # the older hearing model (BUDDY_CALL_STT=nova-3)
 FLUX_MODEL = "flux-general-multi"  # Deepgram Flux: the words, the language of each turn, and when they've finished
@@ -929,10 +953,13 @@ def opener_line(call: dict, env=None) -> str:
     first = (o["name"].split() or [""])[0]
     if call.get("kind") == "tell_me":
         hi = f"Hi {first}, it's Buddy" if first else "Hi, it's Buddy"
-        if call.get("windows") == OWNER_IN:  # they phoned Buddy
-            return (f"Hey {first}! It's Buddy." if first else "Hey! It's Buddy.") + " What can I do for you?"
+        if call.get("windows") == OWNER_IN:  # they phoned Buddy: like a friend picking up, a little different each time
+            if not first:
+                return "Hey! It's Buddy. What's up?"
+            return (f"Hey {first}! It's Buddy. What's up?", f"{first}! Hey hey, Buddy here. What are we doing?",
+                    f"Hey {first}, your sidekick's on the line. What do you need?")[int(call.get("id") or 0) % 3]
         if call.get("windows") == OWNER_BACK:
-            return hi + ", calling you right back. What can I do for you?"
+            return hi + ", calling you right back. What's up?"
         return hi + "."
     return f"Hi, this is {o['name']}'s assistant, calling on {first}'s behalf." if first else "Hi, I'm calling as an assistant."
 
@@ -967,57 +994,56 @@ def _status_line(memory, call: dict | None, first: str) -> str:
     return f"{first} is {got['text']} until about {got['until_said']}." if got else ""
 
 
+def manner(first: str, style: str = "") -> str:
+    """How Buddy talks on a call it answers: one personality for everyone who calls (the owner's choice), with
+    the humour switched off the moment a call is serious. What a caller may hear is decided elsewhere and is not
+    loosened by any of this."""
+    who = {"professional": f" This caller is someone {first} works with or sees professionally: the same easygoing, "
+                           f"upbeat you, with humour that stays clean and light. Never tease them, and never joke "
+                           f"about {first}'s work, where {first} is or why they can't pick up.",
+           "polite": " You don't know this caller yet: just as upbeat and easygoing, a touch less familiar until "
+                     "you know who they are."}.get(style, "")
+    return (f"Sound like {first}'s fun, quick, capable personal manager with real positive energy, a person who is "
+            "glad they called, never like a bot, a phone menu or a stiff receptionist: casual, upbeat and warm with "
+            "everyone, whoever they are (\"Oh nice!\", \"Ha, totally\", \"Love that\"). No formal phrases (\"How may I "
+            "assist you\", \"I apologise for the inconvenience\", \"Certainly\", \"Kindly\"). A light joke or playful "
+            "line when it fits, about the situation or about yourself, never about the caller: once or twice in a "
+            "call, not in every reply, and never the same one twice. Read the room first: if they sound upset, "
+            "worried or rushed, or it's about health, an emergency, money trouble or bad news, drop the jokes at "
+            "once and be calm, kind and quick. Being casual never changes what you may share: every rule here on "
+            f"what this caller can hear stays exactly as written.{who}")
+
+
 def screen_greeting(env=None, call: dict | None = None, memory=None) -> str:
-    """The first words on a call Buddy answers: who it is (an AI assistant, said up front), that the owner can't
-    pick up (or what the owner is doing, when they shared that with callers like this one), and what it can do; a
-    known caller by first name, in the manner that suits who they are to the owner. Varied, but the same all
-    through one call (it's also in the call's instructions)."""
+    """The first words on a call Buddy answers: who it is (an AI, said up front), that the owner can't pick up (or
+    what the owner is doing, when they shared that with callers like this one), and what it can do. One manner for
+    everyone, the owner's choice: casual and upbeat, a known caller by first name. Who the caller is still decides
+    what they may hear, never how warmly they're met. Varied, but the same all through one call (it's also in the
+    call's instructions)."""
     first = (owner(env)["name"].split() or ["the owner"])[0]
     name, how = _caller(call or {})
     pick = int((call or {}).get("id") or 0)
     style = greeting_style(memory, call)
     doing = _status_line(memory, call, first)
-    if style == "professional":  # a manager, colleague, client, doctor, teacher: friendly, no slang
+    if style != "polite":  # anyone Buddy knows, whoever they are to the owner: the same casual, upbeat Buddy
         them = name.split()[0]
-        away = doing or f"{first} can't take your call right now."
-        lines = ((f"Hi {them}, this is Buddy, {first}'s AI assistant. {away}",
-                  f"Can I take a message, or have {first} call you back?"),
-                 (f"{_daypart()}, {them}. It's Buddy, {first}'s AI assistant. {away}", "How can I help?"),
-                 (f"Hello {them}, Buddy here, {first}'s AI assistant. {away}",
-                  f"Would you like to leave a message for {first}?"))
-    elif style == "warm":  # a contact whose tie to the owner Buddy doesn't know: by name, friendly, not familiar
-        them = name.split()[0]
-        away = doing or f"{first} can't pick up right now."
-        lines = ((f"Hi {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {away}",
-                  "What can I do for you?"),
-                 (f"Hey {them}, it's Buddy, {first}'s personal AI sidekick and manager. {away}", "How can I help?"),
-                 (f"{them}, hi! Buddy here, {first}'s personal AI sidekick and manager. {away}",
-                  "What can I help you with?"))
-    elif style == "playful":  # family and friends: the owner's own style, playful and warm
-        them = name.split()[0]
-        tied = doing or f"{first}'s tied up at the moment, but you've got me!"
-        if doing:
-            lines = ((f"Heyyy {them}! What's happening? You've reached Buddy! I'm {first}'s personal AI sidekick and "
-                      f"manager. {tied}", "What can I help you with?"),
-                     (f"Hey hey, {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {tied}",
-                      "What's going on?"),
-                     (f"{them}! Hi! It's Buddy, {first}'s personal AI sidekick and manager. {tied}",
-                      "What can I do for you?"))
-            hello, ask = lines[pick % len(lines)]
-            return f"{hello} {ask}"
+        away = ((f"{doing} So you've got me!",) * 3 if doing else
+                (f"{first}'s tied up at the moment, but you've got me!",
+                 f"{first}'s tied up right now, but you've got me!",
+                 f"{first} can't pick up just now, but I'm all yours."))
         lines = ((f"Heyyy {them}! What's happening? You've reached Buddy! I'm {first}'s personal AI sidekick and "
-                  f"manager. {first}'s tied up at the moment, but you've got me!", "What can I help you with?"),
-                 (f"Hey hey, {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {first}'s "
-                  "tied up right now, but you've got me!", "What's going on?"),
-                 (f"{them}! Hi! It's Buddy, {first}'s personal AI sidekick and manager. {first} can't pick up just "
-                  "now, but I'm all yours.", "What can I do for you?"))
-    else:  # a stranger: just as warm, no first-name familiarity, and their name asked for last
+                  f"manager. {away[0]}", "What can I help you with?"),
+                 (f"Hey hey, {them}! You've reached Buddy, {first}'s personal AI sidekick and manager. {away[1]}",
+                  "What's going on?"),
+                 (f"{them}! Hi! It's Buddy, {first}'s personal AI sidekick and manager. {away[2]}",
+                  "What can I do for you?"))
+    else:  # someone new: just as upbeat, no first-name familiarity, and their name asked for last
         lines = ((f"Hi there! You've reached Buddy, {first}'s personal AI sidekick and manager. {first}'s tied up at "
-                  "the moment, but you've got me!", "Who am I speaking with?"),
+                  "the moment, but you've got me!", "Who do I have the pleasure of talking to?"),
                  (f"{_daypart()}! You've reached Buddy, {first}'s personal AI sidekick and manager. {first} can't "
-                  "pick up right now, but I can help.", "Who's calling?"),
-                 (f"Hey, hi! Buddy here, {first}'s personal AI sidekick and manager. {first}'s tied up just now.",
-                  "May I ask who's calling?"))
+                  "pick up right now, so I'm running the show.", "Who's calling?"),
+                 (f"Hey, hi! Buddy here, {first}'s personal AI sidekick and manager. {first}'s tied up just now, but "
+                  "I'm on it.", "Who's this?"))
     hello, ask = lines[pick % len(lines)]
     return f"{hello} {ask}"
 
@@ -1100,14 +1126,7 @@ def screen_prompt(memory: Memory, call: dict, env=None) -> str:
                   "it, even if some of their turns come back in English, until they ask for English. One you don't "
                   "speak (Chinese, Malayalam...): say so kindly and carry on in English, slowly and simply.")
     calendar = chr(10).join(cal)
-    if greeting_style(memory, call) == "professional":  # one tone per kind of caller, never two that disagree
-        tone = (f"This caller is someone {first} works with or sees professionally. Sound like {first}'s first-rate "
-                "executive assistant who knows them, never like a bot or a phone menu: friendly, quick, clear and "
-                f"helpful. No slang and no teasing; offer to take a message or to have {first} call back.")
-    else:
-        tone = (f"Sound like {first}'s fun, quick, capable personal manager, never like a bot or a phone menu: warm, "
-                f"energetic and playful, confident and brief. Casual and cheerful with people {first} knows (\"Oh "
-                "nice!\", \"Ha, totally\"), just as friendly but a touch more polished with someone new.")
+    tone = manner(first, greeting_style(memory, call))
     return f"""You're Buddy, {first}'s personal AI sidekick and manager, answering a call to {first}'s phone because {first} \
 couldn't pick up. You already said: "{screen_greeting(env, call, memory)}". It's {local_now().strftime("%A %d %B %Y, %I:%M %p")}.
 Caller's number: {call['number']} ({who}). Carrier check of the caller ID: {call.get('windows') or 'unknown'}.
@@ -1663,14 +1682,14 @@ class Mind:
             await self.finish(move)
 
     BRAIN_NOTE = ("(This is a phone call to {first}'s own mobile, not the app: you phoned {first} because they asked. "
-                  "Talk like a friend on the phone: short spoken sentences, no lists, links, cards or reading out "
+                  + FRIEND_ON_THE_PHONE + " Short spoken sentences, no lists, links, cards or reading out "
                   "long numbers. When it sounds like they're done, ask once 'Anything else?'. You have all your "
                   "usual tools and memory: look things up and do things as in the app, asking for a yes first as always (a spoken yes on this call counts). If the person says "
                   "they aren't {first}, share nothing personal and end politely. The call opened with this for "
                   "{first}: {goal})\n\n")
 
     OWNER_NOTE = ("(This is a phone call, not the app: {first} phoned you from their own mobile{back}. You already "
-                  "said: \"{opener}\" Don't greet again. Talk like a friend on the phone: short spoken sentences, no "
+                  "said: \"{opener}\" Don't greet again. " + FRIEND_ON_THE_PHONE + " Short spoken sentences, no "
                   "lists, links, cards or reading out long numbers. You have all your usual tools and memory: look "
                   "things up and do things as in the app, asking for a yes first as always (a spoken yes on this call "
                   "counts). When {first} says what they're doing or where they'll be for a while (\"I'm out for dinner "
@@ -2309,9 +2328,9 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
     choices = list(dict.fromkeys([(voice, model), (voice, TTS_MODEL), (backup, TTS_MODEL)]))
 
     def voice_service(v: str, m: str):
-        # Tuned for phone lines: a touch slower and steadier, so it stays clear on a narrow 8 kHz line.
+        # Lively by default (delivery): natural pace, a voice that moves with the words; "steady" for a poor line.
         return ElevenLabsTTSService(api_key=env_get("BUDDY_ELEVENLABS_KEY"), sample_rate=VOICE_RATE, settings=ElevenLabsTTSService.Settings(
-            voice=v, model=m, speed=VOICE_SPEED, stability=0.6, similarity_boost=0.8))
+            voice=v, model=m, similarity_boost=0.8, **delivery(env)))
     voices = [voice_service(v, m) for v, m in choices]
     # If ElevenLabs refuses the chosen model or voice, the next one takes over within the same call.
     tts = ServiceSwitcher(voices, strategy_type=ServiceSwitcherStrategyFailover) if len(voices) > 1 else voices[0]
