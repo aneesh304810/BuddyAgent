@@ -534,8 +534,9 @@ def test_a_silent_line_is_asked_once_then_ended(monkeypatch, env):
 
 def test_talking_over_buddy_stops_it_and_a_nod_doesnt(monkeypatch, env):
     pytest.importorskip("pipecat")
-    long_answer = ("Sam's in a meeting until three this afternoon, but I can take a message and make sure it gets "
-                   "passed on today.")
+    long_answer = ("Sam's in a meeting until three this afternoon, and after that there's a call with the school, "
+                   "so the best I can do is take a message and make sure it gets passed on today, or find a time "
+                   "tomorrow morning when a call back would suit you.")  # about five seconds of speech
     moves = Moves({"say": long_answer, "action": "continue"},
                   {"say": "Got it, the invoice. Bye for now!", "action": "end", "priority": "normal",
                    "caller": "Maria", "outcome": "Maria called about the invoice."})
@@ -543,9 +544,11 @@ def test_talking_over_buddy_stops_it_and_a_nod_doesnt(monkeypatch, env):
     async def script(stt):
         await _greeted(out, 0.02)
         await stt.say("Hi, is Sam there? It's Maria.")
-        await asyncio.sleep(0.7)                            # Buddy is a few words into its answer
-        await stt.say("Mm-hmm.")                            # listening: Buddy carries on
-        await asyncio.sleep(0.4)
+        while len(out["spoken"]) < 2:                       # Buddy has started on its answer
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.6)
+        await stt.say("Mm-hmm.")                            # listening: Buddy carries on (seconds of it still to say)
+        await asyncio.sleep(0.5)
         await stt.partly("Wait, actually")                  # talking over it: Buddy stops
         await asyncio.sleep(0.3)
         await stt.say("Wait, actually it's about the invoice.")
@@ -617,3 +620,32 @@ def test_a_quick_yes_isnt_kept_waiting_when_the_line_is_slow_to_notice_buddy_sto
     _ring(server, call, "live-5")
     assert out["spoken"][1:] == ["Shall I take a message?", "Go ahead, I'm listening.", "Got it. Bye for now!"]
     assert out["at"][2] - mark["yes"] < 1.0 and out["cuts"] == []
+
+
+def test_a_yes_kept_for_after_buddys_sentence_joins_what_they_say_when_they_cut_in(monkeypatch, env):
+    """Near the end of Buddy's sentence a "yeah" is kept, to be answered once Buddy has finished. If they then talk
+    over Buddy, it isn't answered on its own in the gap: it goes with what they are saying."""
+    pytest.importorskip("pipecat")
+    answer = "Sam's in a meeting until three, shall I take a message?"   # about a second of speech
+    moves = Moves({"say": answer, "action": "continue"},
+                  {"say": "Got it, the invoice. Bye for now!", "action": "end", "priority": "normal",
+                   "caller": "Maria", "outcome": "Maria called about the invoice."})
+
+    async def script(stt):
+        await _greeted(out, 0.02)
+        await stt.say("Hi, is Sam there? It's Maria.")
+        while len(out["spoken"]) < 2:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        await stt.say("Yeah.")                              # under Buddy's last words: kept
+        await asyncio.sleep(0.2)
+        await stt.partly("Wait, actually")                  # and now they're talking over it
+        await asyncio.sleep(1.2)                            # long enough for a kept word to be answered alone
+        await stt.say("Wait, actually it's about the invoice.")
+    server, out = _stage(monkeypatch, lambda stt: script(stt), per_char=0.02)
+    monkeypatch.setattr(calls, "think", moves)
+    monkeypatch.setattr(calls, "CLOSE_WAIT_S", 0.2)
+    call = _answered(server.memory, "12015550777", "live-6")
+    _ring(server, call, "live-6")
+    assert len(moves.seen) == 2 and out["spoken"][1:] == [answer, "Got it, the invoice. Bye for now!"]
+    assert moves.seen[1][-1]["content"].startswith("[They said] Yeah. Wait, actually it's about the invoice.")

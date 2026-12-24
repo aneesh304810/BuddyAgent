@@ -2088,6 +2088,7 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
             self.thinking = False
             self.guessed: dict | None = None  # Flux thinks they've finished: the reply waits until it is sure
             self.reply_said = False           # words of the reply being written have gone to the voice
+            self.cutting_in = False           # they talked over Buddy and are still speaking
             self.last_final = ""
             self.quiet_done = asyncio.Event()
             self.started = asyncio.get_running_loop().time()
@@ -2124,9 +2125,14 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
                 mind.cut_note = note
             if self.thinking and mind.convo is not None:
                 mind.muted = True  # the rest of this answer isn't said; the turn itself runs to its end
+            self.cutting_in = True  # until their words arrive whole
+            if self.reply and not self.reply.done() and not self.thinking:
+                self.reply.cancel()  # a "yes" kept for after Buddy's sentence: it now belongs with what they say next
             self._drop_reply()
             await self.broadcast_interruption()
             done_speaking.set()  # whatever was queued is gone
+            if self.words and not self.thinking:
+                self._later(4.0)  # if nothing more comes after all, what they'd said is still answered
 
         def guess(self, text: str) -> None:
             """Flux thinks they've finished (it isn't sure yet): Claude starts on the answer now, and its words wait
@@ -2246,7 +2252,7 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
                     elif self.guessed is None:
                         self._drop_reply()  # they went on before Buddy had said a word: answer it all together
                 if final:
-                    self.last_final = text
+                    self.last_final, self.cutting_in = text, False
                     if kind == "nod" and over_buddy and spoken.left(now) > NOD_TAIL_S:
                         return  # "mm-hmm" while Buddy talks: they're listening, it isn't a turn
                     self.words.append(text)
@@ -2268,7 +2274,7 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
             elif isinstance(frame, BotStoppedSpeakingFrame):
                 self.bot_talking = False
                 done_speaking.set()
-                if self.words and not self.thinking and not self.user_talking:
+                if self.words and not self.thinking and not self.user_talking and not self.cutting_in:
                     self._later(0.3, after_buddy=True)  # what they said under Buddy's last words
             await self.push_frame(frame, direction)
 
