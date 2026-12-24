@@ -148,8 +148,9 @@ before Claude has finished writing, which is what makes it feel live.
 ```text
 Which Claude model answers each turn: the cheapest one that does it well.
 
-  (free)      small talk on its own ("thanks", "good night", "tell me a joke"), with free models on
-  Haiku 5.5   short chat, closers even mid-topic, reminders, tasks, quick facts (about 20x cheaper)
+  (free)      simple, general, timeless questions with free models on; small talk too, only when
+              BUDDY_FREE_SMALL_TALK=1 (a free model knows nothing about the owner or the conversation)
+  Haiku 5.5   small talk, short chat, closers even mid-topic, reminders, tasks, quick facts (about 20x cheaper)
   Sonnet 5.5  everything else: email, money, places, planning, follow-ups to those
   Opus 5.5    hard questions, through the ask_expert step-up (unchanged)
 
@@ -157,6 +158,7 @@ Rules decide (no extra model call, no delay). Haiku gets a hand_over tool: when 
 question turns out to need more, it passes it to Sonnet in the same turn.
 ```
 
+- Settings: `BUDDY_FREE_SMALL_TALK`
 - Uses: config.py, routing.py
 
 ### reasoning.py
@@ -314,7 +316,7 @@ Tools Buddy can use, and the code that runs them.
 Runtime settings, read from environment variables (or a .env file).
 ```
 
-- Settings: `BUDDY_AGENTS`, `BUDDY_ANNOUNCE_APPS`, `BUDDY_APPROVE_OVER_USD`, `BUDDY_CHAT_MODEL`, `BUDDY_DAILY_ALLOWANCE_USD`, `BUDDY_DEV`, `BUDDY_EFFORT`, `BUDDY_EVENING_WRAP`, `BUDDY_EXPERT_DAILY_LIMIT`, `BUDDY_EXPERT_EFFORT`, `BUDDY_EXPERT_MODEL`, `BUDDY_FAST_MODEL` and 25 more
+- Settings: `BUDDY_AGENTS`, `BUDDY_ANNOUNCE_APPS`, `BUDDY_APPROVE_OVER_USD`, `BUDDY_CHAT_MODEL`, `BUDDY_DAILY_ALLOWANCE_USD`, `BUDDY_DEV`, `BUDDY_EFFORT`, `BUDDY_EVENING_WRAP`, `BUDDY_EXPERT_DAILY_LIMIT`, `BUDDY_EXPERT_EFFORT`, `BUDDY_EXPERT_MODEL`, `BUDDY_FAST_MODEL` and 26 more
 - Uses: budgets.py, privacygate.py
 
 ### customize.py

@@ -241,7 +241,8 @@ def test_in_the_chat_a_health_message_is_answered_by_buddy_and_a_health_tools_re
 
     asyncio.run(convo.reply("My HRV was 42 last night, is that bad?", say))
     assert fake.requests == []                                         # nothing was sent to the model
-    assert "Privacy Gateway blocked this request" in said[0] and "on your screen now" in said[0]
+    assert "Privacy Gateway" in said[0] and "AI model" in said[0] and "on your screen now" in said[0]
+    assert "blocked this request" not in said[0]                       # a friend's words, the same promise
     kept_turns = json.dumps(convo.messages, default=str)               # and the words are not kept for later turns
     assert "HRV" not in kept_turns and "is that bad" not in kept_turns  # (not bare digits: the time of day is in there)
     assert any(c.get("title") == "Your health" for c in convo.cards.cards.values()) if hasattr(convo.cards, "cards") else True
@@ -253,6 +254,37 @@ def test_in_the_chat_a_health_message_is_answered_by_buddy_and_a_health_tools_re
     actions = [e["action"] for e in privacygate.status(mem)["events"]]
     assert "blocked" in actions and "withheld" in actions
     privacygate._memory = None
+
+
+def test_the_rest_of_a_message_still_gets_done_and_the_health_part_goes_nowhere(monkeypatch):
+    """ "I've got a headache. Remind me to call the dentist at 3.": the reminder is a request of its own, so it goes
+    on; the headache is not sent to any model and not kept in the conversation."""
+    rest = privacygate.rest_of
+    assert rest("I've got a headache. Remind me to call the dentist at 3.") == "Remind me to call the dentist at 3."
+    assert rest("I have a fever and also remind me to email Priya about the deck tomorrow") == \
+        "remind me to email Priya about the deck tomorrow"
+    # half a thought is never sent on: it leans on what was cut, or isn't a request, or nothing can be told apart
+    for whole in ("My HRV was 42 last night. Is that bad?", "I have a migraine. Remind me to take it at 8.",
+                  "My blood pressure was 140 over 90. Can you look that up?", "I feel dizzy. Thanks.",
+                  "My HRV was 42 last night, is that bad?", "Remind me to call mum at 6"):
+        assert rest(whole) == "", whole
+    for line in (privacygate.kept_line(True), privacygate.kept_line(False, True)) + privacygate.KEPT_HEALTH:
+        assert privacygate.health(line) == [] and "Privacy Gateway" in line  # Buddy's own words pass its own check
+
+    mem = Memory(":memory:")
+    privacygate.attach(mem)
+    convo = agent.Conversation(mem)
+    fake = Scripted([[text("Done, I'll remind you at three.")]])
+    monkeypatch.setattr(agent.client.beta.messages, "stream", fake.stream)
+    said = []
+
+    async def say(s):
+        said.append(s)
+    asyncio.run(convo.reply("I've got a headache. Remind me to call the dentist at 3.", say))
+    assert said[0].endswith("The rest of what you asked, I'm on it.") and "Privacy Gateway" in said[0]
+    assert said[-1] == "Done, I'll remind you at three." and len(fake.requests) == 1
+    sent = json.dumps(fake.requests[0], default=str) + json.dumps(convo.messages, default=str)
+    assert "Remind me to call the dentist at 3." in sent and "headache" not in sent
 
 
 def test_there_is_one_door_to_each_kind_of_model_and_no_way_to_switch_the_gateway_off():

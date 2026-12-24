@@ -65,6 +65,47 @@ BLOCKED_HEALTH = ("Privacy Gateway blocked this request. It contains personal he
                   "habits and plan are on the Health page (More, then Health). You can still "
                   "ask a general question that is not about you (for example, what a test or a medicine is).")
 REMOVED = "[Removed by the Privacy Gateway: health information, which is not sent to any AI model.]"
+# Said in the chat when the owner's own message is about their health: the same promise, in a friend's words.
+KEPT_HEALTH = (
+    "That's about your own health, so it stays with me: the Privacy Gateway keeps health information away from "
+    "every AI model.",
+    "I've kept that one to myself. It's about your health, and the Privacy Gateway doesn't let health information "
+    "reach any AI model.",
+    "That one's about your health, so it never leaves Buddy: the Privacy Gateway keeps it from every AI model.",
+)
+ASKS = re.compile(r"(?i)\b(remind me|set (?:a|an|the|my) |add |schedule |book |call |text |email |message |send |"
+                  r"order |buy |find |search |look up |what'?s on |show me |tell me |play |turn (?:on|off) |cancel |"
+                  r"move |reschedule |remember (?:that|to) |can you |could you |please )")
+POINTS_BACK = re.compile(r"(?i)\b(?:it|them|those|these)\b|\b(?:that|this)\b(?=\s*(?:[?.!]|$|up\b|is\b|was\b|for me\b))")
+CLAUSE = re.compile(r"(?<=[.!?;])\s+|\n+|,?\s+(?:and|also|so|then)\s+(?=(?:please\s+)?(?:remind|add|set|schedule|book|"
+                    r"call|text|email|send|order|find|can you|could you)\b)", re.I)
+
+
+def kept_line(shown: bool = False, rest: bool = False, pick=None) -> str:
+    """What Buddy says in the chat for a message about the owner's own health. `shown`: their health card is on the
+    screen now. `rest`: the message also asked for something else, which Buddy goes on to do."""
+    import random  # noqa: PLC0415
+    line = (pick or random.choice)(KEPT_HEALTH)
+    if rest:
+        return line + " The rest of what you asked, I'm on it."
+    return (line + " Your numbers, habits and plan are on the Health page (More, then Health)."
+            + (" Your latest health data is on your screen now." if shown else "")
+            + " A general question that isn't about you is fine, like what a test or a medicine is.")
+
+
+def rest_of(text: str, owner_name: str = "") -> str:
+    """The part of a message that isn't about the owner's health and stands on its own as a request ("I've got a
+    headache. Remind me to call the dentist at 3." gives the reminder), or ''. Kept only when it reads as a request,
+    passes the same health check alone, and doesn't lean on the part that was cut ("is that bad?", "remind me to
+    take it"): half a thought sent on would only confuse, and could hint at what was cut."""
+    parts = [p.strip() for p in CLAUSE.split(str(text or "")) if p and p.strip()]
+    kept = [p for p in parts if not health(p, owner_name)]
+    if len(parts) < 2 or not kept or len(kept) == len(parts):
+        return ""
+    rest = " ".join(kept)
+    if health(rest, owner_name) or len(rest.split()) < 3 or not ASKS.search(rest + " ") or POINTS_BACK.search(rest):
+        return ""
+    return rest
 BLOCKED_PERSONAL = ("Privacy Gateway blocked this request. It contains personal details, which go to Claude only and "
                     "to no other AI model.")
 BLOCKED_UNSURE = ("Privacy Gateway blocked this request because it could not be checked. Nothing was sent.")

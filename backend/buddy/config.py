@@ -37,6 +37,9 @@ class Settings:
     # The router sends simple turns (small talk, reminders, tasks) to this cheaper model.
     fast_model: str = os.getenv("BUDDY_FAST_MODEL", "claude-haiku-5-5")
     free_direct: bool = os.getenv("BUDDY_FREE_DIRECT", "1") != "0"  # simple general questions: free model first
+    # "thanks", "good morning", "tell me a joke": Buddy's own quick model answers, with its voice, the conversation
+    # and what it knows about the owner. "1" sends them to a free model again (cheaper, and it knows none of that).
+    small_talk_free: bool = os.getenv("BUDDY_FREE_SMALL_TALK", "0") == "1"
     router_enabled: bool = os.getenv("BUDDY_ROUTER", "1") != "0"
     # Listen-in: a cheap first pass decides whether anything needs attention;
     # only then does the listen model read it. Empty triage = no first pass.

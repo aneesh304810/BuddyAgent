@@ -1,7 +1,8 @@
 """Which Claude model answers each turn: the cheapest one that does it well.
 
-  (free)      small talk on its own ("thanks", "good night", "tell me a joke"), with free models on
-  Haiku 5.5   short chat, closers even mid-topic, reminders, tasks, quick facts (about 20x cheaper)
+  (free)      simple, general, timeless questions with free models on; small talk too, only when
+              BUDDY_FREE_SMALL_TALK=1 (a free model knows nothing about the owner or the conversation)
+  Haiku 5.5   small talk, short chat, closers even mid-topic, reminders, tasks, quick facts (about 20x cheaper)
   Sonnet 5.5  everything else: email, money, places, planning, follow-ups to those
   Opus 5.5    hard questions, through the ask_expert step-up (unchanged)
 

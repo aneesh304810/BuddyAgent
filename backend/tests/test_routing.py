@@ -55,7 +55,7 @@ def test_decisions_are_logged_and_a_task_the_quick_model_keeps_missing_moves_up(
 def test_simple_general_requests_go_to_a_free_model_and_hard_or_personal_ones_to_a_paid_one():
     mem = Memory(":memory:")
     fk = lambda t: routing.free_kind(t, mem)[0]   # noqa: E731
-    assert fk("thanks buddy") == "small_talk"
+    assert fk("thanks buddy") == ""               # small talk is Buddy's own: a free model doesn't know the owner
     assert fk("what is a black hole") == "explain"
     assert fk("write a short poem about the monsoon") == "brainstorm"
     assert fk("give me some names for a golden retriever puppy") == "brainstorm"
@@ -68,7 +68,15 @@ def test_simple_general_requests_go_to_a_free_model_and_hard_or_personal_ones_to
                  "compare the trade-offs of Kafka and Pulsar step by step for a bank's event platform and explain why"):
         assert fk(text) == "", text
     Customize(mem).set("routing", "best")
-    assert fk("what is a black hole") == "" and fk("thanks") == "small_talk"
+    assert fk("what is a black hole") == "" and fk("thanks") == ""
+
+
+def test_small_talk_goes_to_a_free_model_only_when_the_owner_asks_for_that(monkeypatch):
+    import dataclasses
+    mem = Memory(":memory:")
+    assert routing.free_kind("good morning buddy", mem) == ("", "small talk: Buddy answers it itself, in its own voice")
+    monkeypatch.setattr(routing, "settings", dataclasses.replace(routing.settings, small_talk_free=True))
+    assert routing.free_kind("good morning buddy", mem)[0] == "small_talk"
 
 
 def test_a_kind_the_free_models_keep_missing_goes_to_claude():

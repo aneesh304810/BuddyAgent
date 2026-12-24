@@ -146,7 +146,7 @@ def test_a_reply_without_words_is_never_silent(monkeypatch):
     async def say(s):
         said.append(s)
     asyncio.run(convo.reply("writer prime number program", say))
-    assert said and "didn't get an answer" in said[-1]
+    assert said and said[-1] in agent.NO_ANSWER  # one of a few ways to say it, never silence
     assert mem.db.execute("SELECT outcome FROM turns").fetchone()["outcome"] == "silent"
 
 

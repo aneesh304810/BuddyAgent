@@ -165,6 +165,8 @@ def free_kind(text: str, memory=None, learner: "Learner | None" = None) -> tuple
     m = mode(memory)
     kind = basic(t)
     if kind == "small_talk":
+        if not settings.small_talk_free:  # a free model has no idea who it is talking to
+            return "", "small talk: Buddy answers it itself, in its own voice"
         return kind, "small talk"
     if m == "best":
         return "", "best mode: paid models only"

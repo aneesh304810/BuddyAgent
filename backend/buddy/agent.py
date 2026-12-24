@@ -124,6 +124,16 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_TOOL_ROUNDS = 8
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 FILLER_AFTER_SECONDS = 2.5
+# Stock lines, a few ways each: the same sentence every time is what a machine does.
+CANT_HELP = ("Hmm, that's one I can't help with. Anything else?",
+             "That one's outside what I can help with, sorry. What else is on your mind?",
+             "I can't help with that one. Happy to take anything else.")
+TANGLED = ("Sorry, I got a bit tangled up there. Can you say that again?",
+           "I lost my thread on that one, sorry. Say it again for me?",
+           "Sorry, I tied myself in a knot there. One more time?")
+NO_ANSWER = ("Sorry, I didn't get an answer together on that one. Can you ask me again, maybe in other words?",
+             "I came up empty on that one, sorry. Try me again, maybe put another way?",
+             "Sorry, nothing solid came together there. Ask me once more, in other words if you can?")
 # Loaded on every request; everything else is found with tool search when needed.
 # "Speak Malayalam, show English": Claude writes each sentence twice; the phone speaks the first
 # half (Malayalam voice) and shows the second (English). Set by voice with reply_style.
@@ -324,6 +334,7 @@ class Conversation:
         """
         self.turn += 1
         self.via = via
+        turn_began = time.monotonic()  # when their message arrived: what they've been waiting since
         self.previous_turn, self.turn_key = self.turn_key, secrets.token_hex(6)
         usage.current_turn.set(self.turn_key)
         self.cards = cards.CardBox()
@@ -353,14 +364,20 @@ class Conversation:
                 return
         if privacygate.health(user_text):
             # The Privacy Gateway: a message about the owner's own health is answered here, by Buddy itself. It is
-            # not sent to any model and its words are not kept in the conversation that later turns send.
+            # not sent to any model and its words are not kept in the conversation that later turns send. A request
+            # in the same message that isn't about their health and stands on its own ("...Remind me to call the
+            # dentist at 3.") still gets done: only that part goes on.
+            rest = privacygate.rest_of(user_text, settings.user_name) if via == "user" else ""
             privacygate.record("the chat", "any model", {"level": privacygate.RESTRICTED, "kinds": ["health"]},
-                               "blocked", "a message about the owner's own health")
-            shown = await asyncio.to_thread(self._health_card)
-            said = privacygate.BLOCKED_HEALTH + (" Your latest health data is on your screen now." if shown else "")
+                               "blocked", "a message about the owner's own health" if not rest else
+                               "the part of a message about the owner's own health")
+            shown = False if rest else await asyncio.to_thread(self._health_card)
+            said = privacygate.kept_line(shown, bool(rest))
             await say(said)
             self._note_exchange("[A message about my health, kept from every AI model by the Privacy Gateway]", said)
-            return
+            if not rest:
+                return
+            user_text = rest
         if via != "room":  # budgets, in the user's own words, in code: works even when Claude is stopped
             from . import budgets  # noqa: PLC0415
             try:
@@ -486,8 +503,9 @@ class Conversation:
             await say(sentence)
 
         async def filler() -> None:
-            # Searching or checking places can take a while: don't leave the user in silence.
-            await asyncio.sleep(FILLER_AFTER_SECONDS)
+            # Searching or checking places can take a while: don't leave the user in silence. Counted from when
+            # their message arrived, not from here: looking things up in memory first is part of their wait.
+            await asyncio.sleep(max(0.2, FILLER_AFTER_SECONDS - (time.monotonic() - turn_began)))
             if not said_anything.is_set():
                 perf["filler"] = True
                 await say(random.choice(FILLERS))
@@ -500,7 +518,7 @@ class Conversation:
                 self.cards.seen_web_results(response.content)
                 if response.stop_reason == "refusal":
                     perf["outcome"] = "refusal"
-                    await speak("Hmm, that's one I can't help with. Anything else?")
+                    await speak(random.choice(CANT_HELP))
                     self.messages.append({"role": "assistant", "content": " ".join(spoken)})
                     return
                 self.messages.append({"role": "assistant", "content": response.content})
@@ -525,7 +543,7 @@ class Conversation:
                 results = [await self._run(b) for b in tool_uses]
                 self.messages.append({"role": "user", "content": results})
             perf["outcome"] = "too_many_steps"
-            await speak("Sorry, I got a bit tangled up there. Can you say that again?")
+            await speak(random.choice(TANGLED))
         except BaseException as e:
             perf["outcome"] = "interrupted" if isinstance(e, asyncio.CancelledError) else f"error: {type(e).__name__}"
             # Interrupted or failed mid-step: record what the user actually heard.
@@ -617,7 +635,7 @@ class Conversation:
         kinds = [getattr(b, "type", "?") + (f":{b.name}" if getattr(b, "name", None) else "") for b in response.content]
         log.warning("reply ended without words: stop=%s content=%s tools=%s", response.stop_reason, kinds, perf["tools"])
         perf["outcome"] = "silent"
-        await speak("Sorry, I didn't get an answer together on that one. Can you ask me again, maybe in other words?")
+        await speak(random.choice(NO_ANSWER))
 
     async def _stream_step(self, speak: Say):
         buffer = ""
