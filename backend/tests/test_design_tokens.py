@@ -54,3 +54,16 @@ def test_theme_css_names_only_tokens():
     css = (REPO / "web" / "theme.css").read_text()
     values = [d.split(":", 1)[1].strip() for d in css.split("{", 1)[1].split("}")[0].split(";") if ":" in d]
     assert values and all(v.startswith("var(--b-") for v in values)
+
+
+def test_every_server_page_takes_its_sizes_from_one_file_loaded_last():
+    """buddy.css sets the size of text and of the things you tap for every page. It comes after the page's own
+    styles, so a page that copies an old, smaller button still gets the shared size."""
+    css = (REPO / "web" / "buddy.css").read_text()
+    assert ".chip { min-height: 40px;" in css and ".btn { min-height: 44px;" in css and "body { font-size: 16px;" in css
+    for page in sorted((REPO / "web").glob("*.html")):
+        if page.name == "index.html":  # the chat shell has its own stylesheet
+            continue
+        html = page.read_text()
+        assert html.count('<link rel="stylesheet" href="buddy.css">') == 1, page.name
+        assert html.index('href="buddy.css"') > html.rindex("</style>"), f"{page.name}: buddy.css must come last"

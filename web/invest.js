@@ -62,7 +62,7 @@ async function load() {
 const OLD_TABS = params.get("tabs") === "1";
 if (["portfolio", "pros", "practice", "themes", "watch"].includes(params.get("part"))) tab = params.get("part");
 const PARTS = [["portfolio", "My portfolio", "Your $100,000 of pretend money: value, positions, mix and closed trades"],
-  ["pros", "Copy the pros", "What well-known investment firms bought last quarter (their SEC 13F filings)"],
+  ["pros", "Copy the pros", "What well-known investment firms bought last quarter, from the holdings reports they file with the SEC"],
   ["practice", "Trading", "The strategies in use, closed trades and the strategy lab"],
   ["themes", "Themes", "Technology themes and the evidence behind each basket"], ["watch", "Watchlist", "The symbols you follow"]];
 function openTab(t, push = true) {
@@ -266,9 +266,9 @@ function prosTab() {
       <p><button class="btn" id="pros-refresh">Read new filings now</button></p>`,
       `${esc(d.note)} Last checked: ${esc(d.checked || "not yet")}. The lab's "Copy the pros" rule paper-trades what two or more bought, once you approve it.`) +
     d.firms.map(firm).join("") +
-    card("Follow another firm", `<div class="add"><input id="pros-cik" placeholder="SEC number (CIK)" inputmode="numeric" maxlength="10" aria-label="SEC number">
+    card("Follow another firm", `<div class="add"><input id="pros-cik" placeholder="The firm's SEC number" inputmode="numeric" maxlength="10" aria-label="SEC number">
       <input id="pros-name" placeholder="Name (optional)" maxlength="80" aria-label="Firm name"><button class="btn solid" id="pros-add">Follow</button></div>`,
-      "The number is on the firm's page at sec.gov/edgar. Only firms that file 13Fs (managers of more than $100 million in US stocks) have them.");
+      "The number is on the firm's page at sec.gov/edgar, where it is called the CIK. Only firms that manage more than $100 million in US stocks file these quarterly holdings reports (the SEC calls them 13F).");
 }
 
 async function loadFolio() {

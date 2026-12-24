@@ -1,0 +1,25 @@
+/* One size for the things every Buddy page has: text you can read at arm's length and buttons a thumb can hit.
+   Loaded last on each page (after the page's own <style>), so it sets these for all of them; a page keeps only
+   what is its own. Sizes follow the design tokens' type scale (tokens.css): body 16, small 14, caption 12. */
+body { font-size: 16px; line-height: 1.5; }
+h1 { font-size: 22px; }
+h2 { font-size: 17px; }
+.muted { font-size: 14px; }
+.kpi span { font-size: 13px; }
+.kpi b { font-size: 20px; }
+.tag, .pill { font-size: 12px; }
+.crumbs { font-size: 14px; }
+
+/* Things you tap: at least 40px tall for chips and 44px for buttons and fields (they were 26 to 30px). */
+.chip { min-height: 40px; padding: 8px 14px; font-size: 14px; display: inline-flex; align-items: center; }
+.subtabs .chip { min-height: 36px; padding: 6px 12px; font-size: 13.5px; }
+#tabs .chip { padding-left: 10px; padding-right: 10px; }
+.btn { min-height: 44px; padding: 9px 16px; font-size: 14px; display: inline-flex; align-items: center;
+  justify-content: center; }
+.btn.small { min-height: 36px; padding: 6px 12px; font-size: 13px; }
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { min-height: 44px; font-size: 16px; }
+.close { min-width: 44px; min-height: 44px; }
+.row { min-height: 44px; }
+
+/* Wide screens (the Fold open, a tablet): the same sizes; only the reading width grows a little. */
+@media (min-width: 840px) { main { max-width: 960px; } }
