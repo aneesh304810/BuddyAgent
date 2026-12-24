@@ -3451,6 +3451,33 @@ async def api_money_dashboard(period: str = "last_month") -> dict:
 _mail_scan: asyncio.Task | None = None
 
 
+@app.post("/api/mail/read", dependencies=[Depends(require_admin)])
+async def mail_read(body: dict):
+    """One email, for the owner to read in the app: {"url": the link on its card}. Gmail's Android app opens such
+    a link on the inbox, not on the email, so the app shows the email itself. Read-only, and the email stays
+    unread in Gmail. A POST, so the email's id never lands in a URL or an access log. Its words go to the owner's
+    screen and to no model."""
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+
+    from .email_accounts import email_accounts, gmail_link_parts  # noqa: PLC0415
+    from .mailbrain import _gmail_mailbox  # noqa: PLC0415
+    address, message_id = gmail_link_parts(str((body or {}).get("url") or ""))
+    if not address or not message_id:
+        return JSONResponse({"detail": "That isn't a link to one of your emails."}, status_code=400)
+    if address.lower() not in {a.address.lower() for a in email_accounts()}:
+        return JSONResponse({"detail": f"{address} isn't one of the email accounts connected to Buddy."},
+                            status_code=404)
+    try:
+        box = await asyncio.to_thread(_gmail_mailbox, address)
+        return await asyncio.to_thread(box.open_one, message_id)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ in ("MailError", "ToolError", "LookupError")
+        if not known:
+            log.warning("couldn't open an email for the app (%s)", type(e).__name__)
+        return JSONResponse({"detail": str(e) if known else "Gmail couldn't be reached just now. Try again in a "
+                                                              "moment."}, status_code=404 if known else 502)
+
+
 @app.get("/api/mail/map", dependencies=[Depends(require_admin)])
 async def api_mail_map() -> dict:
     from . import mailmap  # noqa: PLC0415

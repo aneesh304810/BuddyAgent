@@ -46,6 +46,29 @@ def text_of(message) -> str:
     return " ".join(text.split())
 
 
+MAX_READ = 20000  # an email shown to the owner on their own screen (text_of's limit is for what Claude reads)
+_BREAKS = re.compile(r"(?i)<\s*(br|/p|/div|/tr|/li|/h[1-6]|/table|/blockquote)\b[^>]*>")
+
+
+def reading_text(message) -> str:
+    """An email's words as a person reads them: its paragraphs and line breaks kept (text_of runs them together
+    for Claude). From the plain part when there is one, else from the HTML with its layout taken out. No picture
+    or link in it is fetched, so opening it tells the sender nothing."""
+    import html  # noqa: PLC0415
+    part = message.get_body(preferencelist=("plain", "html"))
+    if part is None:
+        return ""
+    try:
+        text = part.get_content()
+    except (LookupError, ValueError):
+        return ""
+    if part.get_content_type() == "text/html":
+        text = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", text)
+        text = html.unescape(_TAGS.sub(" ", _BREAKS.sub("\n", text)))
+    lines = [" ".join(line.split()) for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
 class Mailbox:
     def __init__(self, address: str, app_password: str, imap_host: str = "imap.gmail.com",
                  smtp_host: str = "smtp.gmail.com", smtp_port: int = 465,
@@ -175,6 +198,35 @@ class Mailbox:
             "date": str(message.get("Date", "")),
             "text": text_of(message)[:MAX_TEXT],
             "attachments": attachments,
+            "open": open_in_gmail(self.address, str(message.get("Message-ID", ""))),
+        }
+
+    def open_one(self, message_header_id: str) -> dict:
+        """One email by its own Message-ID header (what a link to it carries), wherever it is filed, for the owner
+        to read on their screen. It stays unread in Gmail."""
+        wanted = (message_header_id or "").strip().strip("<>")
+        if not wanted:
+            raise MailError("That link doesn't name an email.")
+        imap, _ = self._open(readonly=True)
+        try:
+            uids = self._search(imap, f"rfc822msgid:{wanted}")
+            if not uids:
+                raise MailError("That email wasn't found. It may have been deleted.")
+            _, data = imap.uid("FETCH", uids[-1].decode(), "(BODY.PEEK[])")  # PEEK: stays unread
+            raw = next(p[1] for p in data if isinstance(p, tuple))
+        finally:
+            self._close(imap)
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        text = reading_text(message)
+        return {
+            "from": str(message.get("From", "")),
+            "to": str(message.get("To", "")),
+            "cc": str(message.get("Cc", "")),
+            "subject": str(message.get("Subject", "")),
+            "date": str(message.get("Date", "")),
+            "text": text[:MAX_READ],
+            "cut": len(text) > MAX_READ,
+            "attachments": [p.get_filename() for p in message.iter_attachments() if p.get_filename()],
             "open": open_in_gmail(self.address, str(message.get("Message-ID", ""))),
         }
 

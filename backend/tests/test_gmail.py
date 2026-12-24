@@ -70,6 +70,8 @@ class FakeGmail:
                     ok &= "\\Inbox" in m["labels"]
                 elif term == "is:unread":
                     ok &= not m["seen"]
+                elif term.startswith("rfc822msgid:"):
+                    ok &= f"<{term[12:]}>".encode() in m["raw"]
             if ok:
                 out.append(uid)
         return out
@@ -362,3 +364,66 @@ def test_misheard_account_names_are_matched_or_asked():
         pick_account(accounts, "aneesh near 3048")
     with pytest.raises(LookupError, match="No account matches"):
         pick_account(accounts, "my work outlook")
+
+
+# --- an email opened inside the app (Gmail's Android app opens a link on the inbox, not on the email) --------------
+def test_the_link_on_an_email_card_says_which_email_and_no_other_address_does():
+    from buddy.email_accounts import gmail_link_parts, open_in_gmail
+    link = open_in_gmail("me@gmail.com", "<4111111111111111.77+a/b@mail.chase.com>")
+    assert gmail_link_parts(link) == ("me@gmail.com", "4111111111111111.77+a/b@mail.chase.com")
+    for other in ("", "https://mail.google.com/mail/u/0/#inbox", "https://evil.example/mail/?authuser=me@gmail.com"
+                  "#search/rfc822msgid%3Ax", "http://mail.google.com/mail/u/?authuser=me@gmail.com#search/rfc822msgid%3Ax",
+                  "https://mail.google.com/mail/u/#search/rfc822msgid%3Ax", "not a link"):
+        assert gmail_link_parts(other) == ("", ""), other
+
+
+def test_an_email_is_read_by_its_own_id_with_its_paragraphs_and_stays_unread(gmail):
+    fake, box = gmail
+    fake.add(5, 1005, "School <office@school.org>", "Field trip",
+             "Dear parents,\r\n\r\nThe trip is on Friday.\r\nPlease sign the form.\r\n\r\n\r\n\r\nThanks,\r\nThe office")
+    got = box.open_one("<m1005@x.com>")
+    assert got["subject"] == "Field trip" and got["from"] == "School <office@school.org>" and got["cut"] is False
+    assert got["text"] == "Dear parents,\n\nThe trip is on Friday.\nPlease sign the form.\n\nThanks,\nThe office"
+    assert got["open"].endswith("rfc822msgid%3Am1005%40x.com")
+    assert fake.selected == ('"[Gmail]/All Mail"', True) and fake.mail[5]["seen"] is False  # wherever it is filed
+    with pytest.raises(mb.MailError, match="wasn't found"):
+        box.open_one("gone@x.com")
+    with pytest.raises(mb.MailError, match="doesn't name an email"):
+        box.open_one("  ")
+
+
+def test_an_html_email_reads_as_lines_of_text_and_nothing_in_it_is_fetched():
+    import email
+    raw = (b"Message-ID: <h1@x.com>\r\nFrom: Shop <a@shop.com>\r\nSubject: Your order\r\n"
+           b"Content-Type: text/html; charset=utf-8\r\n\r\n"
+           b"<html><head><style>p{color:red}</style></head><body><h1>Thanks, Sam!</h1><p>Your order &amp; receipt"
+           b"<br>arrive <b>Friday</b>.</p><img src='https://track.example/open.gif'><div>Total: $41.20</div>"
+           b"<script>alert(1)</script></body></html>")
+    text = mb.reading_text(email.message_from_bytes(raw, policy=email.policy.default))
+    assert text == "Thanks, Sam!\nYour order & receipt\narrive Friday .\nTotal: $41.20"
+    assert "track.example" not in text and "alert" not in text and "color" not in text
+
+
+def test_the_app_asks_the_server_for_the_email_on_a_card(gmail, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from buddy import mailbrain, server
+    _, box = gmail
+    monkeypatch.setenv("BUDDY_EMAIL_ADDRESS", "me@gmail.com")
+    monkeypatch.setenv("BUDDY_EMAIL_APP_PASSWORD", "apppass")
+    monkeypatch.setattr(server, "authorized", lambda token: token == "t0ken")
+    monkeypatch.setattr(mailbrain, "_gmail_mailbox", lambda account, env=None: box)
+    auth = {"Authorization": "Bearer t0ken"}
+    link = box.search("from:chase")["messages"][0]["open"]
+    with TestClient(server.app) as client:
+        assert client.post("/api/mail/read", json={"url": link}).status_code == 401
+        got = client.post("/api/mail/read", json={"url": link}, headers=auth)
+        assert got.status_code == 200 and got.json()["subject"] == "Payment due"
+        assert "4111 1111 1111 1111" in got.json()["text"]  # their own email on their own screen, as Gmail shows it
+        bad = client.post("/api/mail/read", json={"url": "https://mail.google.com/mail/u/0/#inbox"}, headers=auth)
+        assert bad.status_code == 400 and "isn't a link to one of your emails" in bad.json()["detail"]
+        other = link.replace("me@gmail.com", "someone@gmail.com")
+        assert client.post("/api/mail/read", json={"url": other}, headers=auth).status_code == 404
+        gone = link.replace("m1001", "m9999")
+        missing = client.post("/api/mail/read", json={"url": gone}, headers=auth)
+        assert missing.status_code == 404 and "wasn't found" in missing.json()["detail"]

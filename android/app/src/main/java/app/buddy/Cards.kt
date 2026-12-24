@@ -24,6 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +42,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.PI
@@ -86,10 +98,11 @@ fun CardsRow(json: String, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
         items(cards) { c ->
-            // A Word document or deck opens straight in its app; everything else opens its full page.
+            // A Word document or deck opens straight in its app; everything else opens its full page. An email
+            // opens here too: Gmail's Android app opens a link on the inbox, never on the one email.
             CardTile(c) {
                 when {
-                    c.str("kind") in setOf("file", "email") && c.str("url").isNotEmpty() -> uri.openUri(c.str("url"))
+                    c.str("kind") == "file" && c.str("url").isNotEmpty() -> uri.openUri(c.str("url"))
                     c.str("kind") == "ride" -> Links.launch(context, RideLink(c.str("app_url"), c.str("url"), c.str("title")))
                     else -> onOpen(c.toString())
                 }
@@ -194,7 +207,7 @@ fun CardScreen(json: String) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (c.str("maps_url").isNotEmpty()) Action("Open in Google Maps") { uri.openUri(c.str("maps_url")) }
             if (c.str("url").isNotEmpty()) Action(when (c.str("kind")) {
-                "place" -> "Website"; "image" -> "Open full size"; "email" -> "Open in Gmail"; "ride" -> "Open the app"; else -> "Open" }) {
+                "place" -> "Website"; "image" -> "Open full size"; "email" -> "Open Gmail"; "ride" -> "Open the app"; else -> "Open" }) {
                 if (c.str("kind") == "ride") Links.launch(context, RideLink(c.str("app_url"), c.str("url"), c.str("title")))
                 else uri.openUri(c.str("url"))
             }
@@ -204,6 +217,7 @@ fun CardScreen(json: String) {
                 if (c.str("maps_url").isNotEmpty()) uri.openUri(c.str("maps_url"))
             }) { MapTile(c.optDouble("lat"), c.optDouble("lng"), Modifier.height(180.dp)) }
         }
+        if (c.str("kind") == "email" && c.str("url").isNotEmpty()) EmailBody(c.str("url"))
         if (c.str("address").isNotEmpty()) Text("📍 ${c.str("address")}", color = CardText)
         if (c.str("phone").isNotEmpty()) Text("📞 ${c.str("phone")}", color = CardText)
         c.optJSONObject("hours")?.let { hours ->
@@ -224,6 +238,64 @@ fun CardScreen(json: String) {
         Quotes("The catches (what listings leave out)", c.optJSONArray("catches"), Warn) { uri.openUri(it) }
         Quotes("What reviewers say", c.optJSONArray("reviews"), CardText) { uri.openUri(it) }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+private val mailHttp = OkHttpClient.Builder().callTimeout(40, TimeUnit.SECONDS).build()
+
+/** One email from Buddy's server (POST /api/mail/read): the email, or {"detail": why it couldn't be opened}. */
+private suspend fun readEmail(link: ServerLink?, url: String): JSONObject = withContext(Dispatchers.IO) {
+    if (link == null) return@withContext JSONObject().put("detail", "Buddy isn't linked to its server on this phone.")
+    runCatching {
+        val body = JSONObject().put("url", url).toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url(link.baseUrl + "/api/mail/read")
+            .header("Authorization", "Bearer ${link.token}").post(body).build()
+        mailHttp.newCall(request).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            val got = runCatching { JSONObject(text) }.getOrNull()
+            when {
+                // A server from before this screen existed has no such address: it says only "Not Found".
+                r.code == 404 && (got == null || got.optString("detail") == "Not Found") -> JSONObject().put("detail",
+                    "Buddy's server needs an update to show emails here (sudo bash /opt/buddy/deploy/update.sh).")
+                got != null && (r.isSuccessful || got.has("detail")) -> got
+                else -> JSONObject().put("detail", "Buddy's server answered ${r.code}.")
+            }
+        }
+    }.getOrElse { JSONObject().put("detail", "I couldn't reach Buddy's server. Check the connection and try again.") }
+}
+
+/**
+ * The email itself, read by Buddy's server (read-only; it stays unread in Gmail) and shown as text. Gmail's Android
+ * app has no link that opens one email, so "Open Gmail" above only gets as far as the inbox. Nothing in the
+ * email is fetched (no pictures, no trackers).
+ */
+@Composable
+private fun EmailBody(url: String) {
+    val context = LocalContext.current
+    var mail by remember(url) { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(url) { mail = readEmail(BuddyPrefs(context).link, url) }
+    val m = mail
+    if (m == null) {
+        Text("Opening the email…", color = CardDim)
+        return
+    }
+    if (m.str("detail").isNotEmpty() && !m.has("text")) {
+        Text(m.str("detail"), color = Warn)
+        return
+    }
+    listOf("From" to m.str("from"), "To" to m.str("to"), "Cc" to m.str("cc"), "Date" to m.str("date"))
+        .filter { it.second.isNotEmpty() }
+        .forEach { (label, value) -> Text("$label: $value", color = CardDim, fontSize = 13.sp) }
+    Text(m.str("text").ifEmpty { "This email has no text to show. Open it in Gmail to see it." }, color = CardText,
+        fontSize = 15.sp, lineHeight = 22.sp)
+    if (m.optBoolean("cut")) Text("This is the start of a long email. Open it in Gmail for the rest.", color = CardDim,
+        fontSize = 13.sp)
+    m.optJSONArray("attachments")?.let { files ->
+        if (files.length() > 0) {
+            Section("Attachments")
+            (0 until files.length()).forEach { i -> Text("📎 ${files.optString(i)}", color = CardDim, fontSize = 13.sp) }
+            Text("Attachments open in Gmail.", color = CardDim, fontSize = 12.sp)
+        }
     }
 }
 

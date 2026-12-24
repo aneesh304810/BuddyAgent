@@ -114,7 +114,8 @@ def watch_card(w: dict) -> dict:
 
 
 def email_card(m: dict) -> dict:
-    """An email the user can open in Gmail with one tap."""
+    """An email the user can open with one tap: in the Buddy app the email itself is shown (read by the server,
+    /api/mail/read: Gmail's Android app opens a link on the inbox, not on the email); in a browser, Gmail opens."""
     name, address = parseaddr(str(m.get("from", "")))
     try:
         when = parsedate_to_datetime(str(m.get("date", "")))
@@ -228,7 +229,7 @@ def tag(items: list[dict], build, strip: tuple[str, ...] = ()) -> list[dict]:
 SHOW_TOOL = {
     "name": "show_cards",
     "description": "Show results as rich cards in the user's chat (photo, rating, map, price, reviews, links they "
-    "can tap): places, stays, flights, deals, news, money, an email to open in Gmail. Use the 'card' ids tools "
+    "can tap): places, stays, flights, deals, news, money, an email to open. Use the 'card' ids tools "
     "gave you, or the URL of a page "
     "your web search found this turn (an Airbnb listing, a flight, an article). Pick the best few, best first, "
     "with a short note on why each. Call it in the same response as your spoken answer; don't read links aloud.",

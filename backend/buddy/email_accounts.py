@@ -63,12 +63,32 @@ def email_accounts(env: Mapping[str, str] | None = None) -> list[EmailAccount]:
 
 def open_in_gmail(address: str, message_id: str) -> str:
     """A link that opens one email in Gmail, signed in as `address`. `message_id` is the email's own Message-ID
-    header: Gmail finds the email by it wherever it is filed. "" when either is missing."""
+    header: Gmail finds the email by it wherever it is filed. "" when either is missing. It works in a computer
+    browser. Gmail's Android app opens it on the inbox, so the Buddy app shows the email itself (gmail_link_parts,
+    /api/mail/read) and keeps this link for its Open Gmail button."""
     message_id = (message_id or "").strip().strip("<>")
     if not address or not message_id:
         return ""
     return (f"https://mail.google.com/mail/u/?authuser={quote(address, safe='@')}"
             f"#search/rfc822msgid%3A{quote(message_id, safe='')}")
+
+
+def gmail_link_parts(link: str) -> tuple[str, str]:
+    """(the account's address, the email's Message-ID) from a link made by open_in_gmail; ('', '') for any other
+    address. Buddy reads the email by these when the app shows it itself: Gmail's Android app opens such a link
+    on the inbox, not on the email."""
+    from urllib.parse import parse_qs, unquote, urlsplit  # noqa: PLC0415
+    try:
+        parts = urlsplit((link or "").strip())
+    except ValueError:
+        return "", ""
+    if parts.scheme != "https" or parts.netloc != "mail.google.com" or not parts.path.startswith("/mail/"):
+        return "", ""
+    address = (parse_qs(parts.query).get("authuser") or [""])[0].strip()
+    found = unquote(parts.fragment)
+    if not address or not found.startswith("search/rfc822msgid:"):
+        return "", ""
+    return address, found.split(":", 1)[1].strip().strip("<>")
 
 
 def pick_account(accounts: list[EmailAccount], which: str = "") -> EmailAccount:
