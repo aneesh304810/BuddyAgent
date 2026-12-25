@@ -157,6 +157,9 @@ page ([MONEY.md](MONEY.md), "Card catalog"). It needs no key and no account. Two
 - `BUDDY_CARDBOOK_PER_DAY`: how many cards' pages are read a day (default 10; `0` stops the reading).
 - `BUDDY_CARDBOOK_CLAUDE=off`: never let Claude read a card's page (free models only; pages they can't read stay
   unread).
+- `BUDDY_CARDBOOK_REFUSED=skip`: when an issuer's site refuses Buddy's reader, set the card aside (by default it
+  is read through Claude's web search on that issuer's site).
+- `BUDDY_CARDBOOK_MAX_USD`: the most Claude's card-page reads may cost in a month (default 75; `0` for no limit).
 
 CardAPI (cardapi.dev), which Buddy used before, is **off** and isn't called. Its key can stay where it is or be
 removed. To use it again: `sudo bash /opt/buddy/deploy/set.sh BUDDY_CARDAPI` → `on` (with `BUDDY_CARDAPI_KEY` set);

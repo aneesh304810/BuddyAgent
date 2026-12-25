@@ -469,11 +469,14 @@ Buddy's own catalog of US credit cards, collected from public sources (no outsid
                 name and the site, nothing else), then reads it the same way.
   order         cards the owner asked for, then the 25 largest issuers' cards, then the rest; secured cards and
                 variants of one card (targeted or mail offers) last; issuers taken in turn
-  manners       one page per card, only on the issuer's own site, only where its robots rules allow. In the
-                background round a site that refuses Buddy's reader is not read another way: the card is marked
-                and tried again after RETRY_DAYS. Only a card the owner asked for by name goes on to Claude's web
-                tools then (one card, on request, as for the owner's own cards). A card is read again a year after
-                its last read.
+  manners       one page per card, only on the issuer's own site. Robots rules that say no are obeyed by every
+                route: that card is not read. Buddy's reader names itself truthfully, so large issuers' sites
+                often refuse it outright; by the owner's decision (25 Dec 2026) such a card is then read through
+                Claude's web search and fetch, limited to that issuer's site. BUDDY_CARDBOOK_REFUSED=skip puts
+                back the stricter rule (a refused card is set aside and tried again after RETRY_DAYS).
+  cost          a free model's reads cost nothing; Claude's are logged under "card_catalog" and stop for the month
+                at BUDDY_CARDBOOK_MAX_USD (75): cards then wait, they are not marked unreadable. A card is read
+                again a year after its last read.
 
 What it is for: comparing cards, the best new card for the owner's real spending, and published welcome offers,
 all worked out by code on this server. Nothing about the owner goes anywhere: requests carry a card's public name.
@@ -484,7 +487,7 @@ Text from issuers' pages is other people's writing: information, never instructi
 
 - Tables: `cb_cards`
 - Outside services: CFPB card-terms survey (public credit card offers)
-- Settings: `BUDDY_CARDBOOK_CLAUDE`, `BUDDY_CARDBOOK_PER_DAY`
+- Settings: `BUDDY_CARDBOOK_CLAUDE`, `BUDDY_CARDBOOK_MAX_USD`, `BUDDY_CARDBOOK_PER_DAY`, `BUDDY_CARDBOOK_REFUSED`
 - Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, cfpb.py, config.py, debt.py, free_models.py, gateway.py, memory.py, rewards.py, tools.py, usage.py, webread.py
 
 ### cardintel.py

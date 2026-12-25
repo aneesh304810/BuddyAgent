@@ -182,7 +182,7 @@ def test_a_cards_page_is_read_by_buddy_and_only_its_issuers_own_words_are_kept(m
     assert v["welcome_offer"]["text"] == "Cashback Match" and v["foreign_fee"] == "none" and v["read_on"]
 
 
-def test_a_site_that_says_no_is_not_read_another_way(mem):
+def test_robots_rules_are_obeyed_and_a_refused_reader_goes_on_to_claudes_web_search(mem):
     cardbook.refresh_list(mem, survey([]), TODAY)
     r = row(mem, "discover-bank-discover-it-cash-back")
     webbed = []
@@ -194,22 +194,85 @@ def test_a_site_that_says_no_is_not_read_another_way(mem):
     async def nothing(memory, card, url, text):
         return None
     read = lambda **kw: asyncio.run(cardbook.read_page(mem, r, extract=nothing, web=web, **kw))  # noqa: E731
-    with pytest.raises(Unreadable, match="robots rules don't allow"):
+    clear = lambda: mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")  # noqa: E731
+    SKIP = {"BUDDY_CARDBOOK_REFUSED": "skip"}
+    with pytest.raises(Unreadable, match="robots rules don't allow"):                 # a no in its rules: no route reads it
         read(fetch=site({DISCOVER: TEXT}, "User-agent: *\nDisallow: /credit-cards/\n"))
-    mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")
-    with pytest.raises(Unreadable, match="wouldn't show its robots rules"):          # rules unknown: nothing is read
-        read(fetch=_refusing_robots({DISCOVER: TEXT}))
-    mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")
-    refused = site({DISCOVER: webread.PageError("The site refused (HTTP 403); try web_fetch for this page.")}, None)
-    with pytest.raises(Unreadable, match="refused Buddy's reader"):
-        read(fetch=refused)
+    clear()
     moved = site({DISCOVER: ("https://www.cards-partner.com/discover-it", TEXT)}, None)
     with pytest.raises(Unreadable, match=r"another site \(cards-partner.com\)"):
         read(fetch=moved)
-    assert webbed == []                                                                # Claude's web tools never asked
-    r["rank"] = 0                                                                      # a card the owner asked for
-    got = asyncio.run(cardbook.read_page(mem, r, fetch=refused, extract=nothing, web=web))
+    assert webbed == []
+    refused = site({DISCOVER: webread.PageError("The site refused (HTTP 403); try web_fetch for this page.")}, None)
+    got = read(fetch=refused)                                                          # the owner's choice: Claude's web search
     assert webbed == [(DISCOVER, ["discover.com"])] and got["by"] == "Claude's web tools"
+    clear()
+    got = read(fetch=_refusing_robots({DISCOVER: TEXT}))                               # the site won't even show its rules
+    assert len(webbed) == 2 and got["by"] == "Claude's web tools"
+    with pytest.raises(Unreadable, match="refused Buddy's reader"):                    # the stricter rule, when chosen
+        read(fetch=_refusing_robots({DISCOVER: TEXT}), env=SKIP)
+    clear()
+    with pytest.raises(Unreadable, match="refused Buddy's reader"):
+        read(fetch=refused, env=SKIP)
+    with pytest.raises(Unreadable, match="refused Buddy's reader"):                    # and with Claude off altogether
+        read(fetch=refused, env={"BUDDY_CARDBOOK_CLAUDE": "off"})
+    assert len(webbed) == 2
+    asked = {**r, "rank": 0}                                                           # a card the owner asked for by name
+    assert asyncio.run(cardbook.read_page(mem, asked, fetch=refused, extract=nothing, web=web, env=SKIP))["by"] == (
+        "Claude's web tools")
+
+    async def empty(memory, card, url, domains):
+        return {"card_name": "Discover it", "benefits": [], "perks": [], "earn_rates": []}
+    with pytest.raises(Unreadable, match="refused Buddy's reader, and Claude's web search found nothing either"):
+        asyncio.run(cardbook.read_page(mem, r, fetch=refused, extract=nothing, web=empty))
+
+
+def test_claudes_reads_stop_at_the_months_limit_and_the_card_waits(mem):
+    from buddy import usage
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    slug = "discover-bank-discover-it-cash-back"
+    refused = site({DISCOVER: webread.PageError("The site refused (HTTP 403); try web_fetch for this page.")}, None)
+    webbed = []
+
+    async def web(memory, card, url, domains):
+        webbed.append(url)
+        return json.loads(json.dumps(FACTS))
+    reader = lambda m, x: cardbook.read_page(m, x, fetch=refused, web=web, env={"BUDDY_CARDBOOK_MAX_USD": "5"})  # noqa: E731
+    usage._add(mem, f"spend:card_catalog:{cardbook.local_now().date().isoformat()}", 5.25)   # this month's reads so far
+    assert cardbook.claude_spent(mem) == 5.25
+    done = asyncio.run(cardbook.read_card(mem, slug, reader=reader))
+    assert done["waiting"] and "this month's $5 limit on Claude reading card pages is reached" in done["why"]
+    r = row(mem, slug)
+    assert (r["status"], r["tries"], r["tried_at"]) == ("listed", 0, None) and webbed == []     # it waits: not a try
+    got = asyncio.run(cardbook.work(mem, TODAY, reader, survey([]), env={"BUDDY_CARDBOOK_PER_DAY": "5"}))
+    assert got["read"] == 0 and got["used_today"] == 0 and "limit" in got["waiting"]
+    assert cardbook.status(mem)["waiting"] == got["waiting"]
+    asked = lambda m, x: cardbook.read_page(m, {**x, "rank": 0}, fetch=refused, web=web,  # noqa: E731
+                                            env={"BUDDY_CARDBOOK_MAX_USD": "5"})
+    assert asyncio.run(cardbook.read_card(mem, slug, reader=asked))["read"] and len(webbed) == 1  # asked for: read anyway
+    st = cardbook.status(mem, {"BUDDY_CARDBOOK_MAX_USD": "5"})
+    assert (st["claude_spent_this_month"], st["claude_month_limit"], st["refused_go_to_claude"]) == (5.25, 5.0, True)
+
+
+def test_cards_set_aside_for_a_refusal_come_back_once_when_refusals_go_to_claude(mem):
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    mem.db.execute("UPDATE cb_cards SET status = 'unreadable', why = ?, tried_at = '2026-12-24T10:00:00+00:00', tries = 1 "
+                   "WHERE name = 'Discover it Cash Back'", (cardbook.REFUSED,))
+    mem.db.execute("UPDATE cb_cards SET status = 'unreadable', why = ?, tried_at = '2026-12-24T10:00:00+00:00', tries = 1 "
+                   "WHERE name = 'Chase Sapphire Preferred'", (cardbook.DISALLOWED,))
+    read = []
+
+    async def reader(memory, r):
+        read.append(r["name"])
+        raise Unreadable(cardbook.REFUSED)
+    go = lambda env: asyncio.run(cardbook.work(mem, TODAY, reader, survey([]), per_run=1, env=env))  # noqa: E731
+    go({"BUDDY_CARDBOOK_REFUSED": "skip"})
+    assert read == ["Visa Platinum Rewards"]                                           # the refused one stays set aside
+    go({})
+    assert read[-1] == "Discover it Cash Back"                                         # back in the queue, once
+    go({})
+    assert read[-1] != "Discover it Cash Back" and row(mem, "discover-bank-discover-it-cash-back")["status"] == "unreadable"
+    assert row(mem, "jpmorgan-chase-bank-national-association-chase-sapphire-preferred")["status"] == "unreadable"
 
 
 def _refusing_robots(pages):
@@ -469,25 +532,26 @@ def test_a_survey_link_that_is_only_a_general_page_is_searched_for_the_cards_own
         {"category": "dining", "rate": 3, "unit": "points", "reward": "Ultimate Rewards points", "source": OWN}]}
     asked, fetched = [], []
 
-    async def find(memory, r, domains, fetch):
+    async def find(memory, r, domains, fetch, env):
         asked.append((r["name"], domains))
         return found
+    open_site = site({}, None, fetched)                                        # no robots.txt; no page is asked of it
+    got = asyncio.run(cardbook.read_page(mem, r, fetch=open_site, find=find))
+    assert asked == [("Sapphire Preferred", ["chase.com"])] and fetched == ["https://www.chase.com/robots.txt"]
+    assert got["by"] == "a free model, on pages found by search" and got["page"] == OWN      # the home page isn't read
 
-    def never(url):
-        fetched.append(url)
-        raise AssertionError("the general page itself is not read")
-    got = asyncio.run(cardbook.read_page(mem, r, fetch=never, find=find))
-    assert asked == [("Sapphire Preferred", ["chase.com"])] and fetched == []
-    assert got["by"] == "a free model, on pages found by search" and got["page"] == OWN
-
-    async def nothing(memory, r, domains, fetch):
+    async def nothing(memory, r, domains, fetch, env):
         return None
 
     async def web(memory, card, url, domains):
         return found
-    assert asyncio.run(cardbook.read_page(mem, r, find=nothing, web=web))["by"] == "Claude's web tools"
+    assert asyncio.run(cardbook.read_page(mem, r, fetch=open_site, find=nothing, web=web))["by"] == "Claude's web tools"
     with pytest.raises(Unreadable, match="only its issuer's general page"):
-        asyncio.run(cardbook.read_page(mem, r, find=nothing, web=web, env={"BUDDY_CARDBOOK_CLAUDE": "off"}))
+        asyncio.run(cardbook.read_page(mem, r, fetch=open_site, find=nothing, web=web, env={"BUDDY_CARDBOOK_CLAUDE": "off"}))
+    with pytest.raises(Unreadable, match="robots rules don't allow"):          # a no for the whole site: no route
+        mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")
+        asyncio.run(cardbook.read_page(mem, r, fetch=site({}, "User-agent: *\nDisallow: /\n"), find=find, web=web))
+    mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")
 
     searched = []                                                              # the real finder: a search on that site only
 
@@ -508,8 +572,10 @@ def test_a_survey_link_that_is_only_a_general_page_is_searched_for_the_cards_own
     async def web2(memory, card, url, domains):
         webbed.append(url)
         return found
-    with pytest.raises(Unreadable, match="refused Buddy's reader"):            # the background round stops there
-        asyncio.run(cardbook.read_page(mem, r, fetch=site({}, None), web=web2))
-    assert webbed == []
-    asked_for = {**r, "rank": 0}                                               # a card the owner asked for goes on
-    assert asyncio.run(cardbook.read_page(mem, asked_for, fetch=site({}, None), web=web2))["by"] == "Claude's web tools"
+    assert asyncio.run(cardbook.read_page(mem, r, fetch=site({}, None), web=web2))["by"] == "Claude's web tools"
+    assert webbed == ["https://www.chase.com"]                                 # the owner's choice: on to Claude's web search
+    with pytest.raises(Unreadable, match="refused Buddy's reader"):            # the stricter rule stops there
+        asyncio.run(cardbook.read_page(mem, r, fetch=site({}, None), web=web2, env={"BUDDY_CARDBOOK_REFUSED": "skip"}))
+    asked_for = {**r, "rank": 0}                                               # but a card asked for by name goes on
+    assert asyncio.run(cardbook.read_page(mem, asked_for, fetch=site({}, None), web=web2,
+                                          env={"BUDDY_CARDBOOK_REFUSED": "skip"}))["by"] == "Claude's web tools"

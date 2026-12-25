@@ -130,11 +130,16 @@ service is used.
   one card (targeted or mail offers) last; issuers taken in turn so no site is read twice in a row. At 10 a day
   the whole list takes about 66 days.
 - **Manners:** Buddy's reader says what it is (the software library and "Buddy", never a browser's name). One page
-  per card, only on the issuer's own site, only where its robots rules allow (rules the site refuses to show count
-  as a no; a site that is down is tried again another day). In the background round a site that refuses Buddy's reader is **not** read another
-  way: the card is marked "couldn't be read" with the reason and tried again after 90 days. Only a card you ask for
-  by name goes on to Claude's web tools then, as for your own cards. Large issuers often refuse automated readers,
-  so expect some of their cards to stay at the survey's facts until you ask for them.
+  per card, only on the issuer's own site. Robots rules that say no are obeyed by every route: that card isn't
+  read. A site that is down is tried again another day.
+- **When a site refuses Buddy's reader** (large issuers often do, to any program): by your decision that card is
+  read through **Claude's web search and fetch**, limited to that issuer's site. `BUDDY_CARDBOOK_REFUSED=skip` puts
+  the stricter rule back (the card is marked "couldn't be read" and tried again after 90 days; a card you ask for
+  by name is still read). If Claude's search finds nothing either, the card says so and is tried again in 90 days.
+- **Cost:** a free model's reads cost nothing. Claude's reads are logged under `card_catalog` on the usage page,
+  and stop for the month at `BUDDY_CARDBOOK_MAX_USD` (75 by default; `0` for no limit): the remaining cards wait
+  for the next month, they aren't marked unreadable. A card you ask for by name is read regardless. The Card
+  catalog status shows what has been spent this month.
 - **What it gives you:** "what are the Venture X's benefits", "compare the Venture X and the Sapphire Preferred",
   "add the Bilt card to my catalog" (it goes to the front of the queue), "read it now". **Best new card for your
   spending:** cards read so far, ranked by what they'd add a year on your last 12 months of spending by kind over
