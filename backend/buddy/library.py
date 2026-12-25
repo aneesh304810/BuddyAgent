@@ -492,7 +492,9 @@ def report(item: dict) -> str:
     tables = json.loads(item.get("tables") or "[]")
     shape = (" " + "; ".join(f"{t['sheet']}: {t['rows']} rows" for t in tables[:3]) + ".") if tables else ""
     vault = " It looks sensitive, so it's in the vault: I'll ask before reading it again." if item["vault"] else ""
-    return f"Saved {name}. {mask(item['summary'])}{shape}{vault}".strip()
+    catalog = (' This is a Buddy card catalog file: say "import this card catalog" and I\'ll add its cards to your '
+               "card catalog.") if str(item["name"]).lower().startswith("buddy-card-catalog") else ""
+    return f"Saved {name}. {mask(item['summary'])}{shape}{vault}{catalog}".strip()
 
 
 LIBRARY_TOOL = {

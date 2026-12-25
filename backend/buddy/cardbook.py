@@ -25,6 +25,12 @@
                 at BUDDY_CARDBOOK_MAX_USD (75): cards then wait, they are not marked unreadable. A card is read
                 again a year after its last read.
 
+  first pass    the whole list can be read once, in one go, outside the server (a Claude Code session: one web
+                search a card, limited to its issuer's own site) and handed over as a file; the owner shares it
+                to Buddy and says "import this card catalog" (import_seed). Each fact is checked here again
+                (its source must be on the card's issuer's site) before it is kept. After that the server only
+                reads new cards and the yearly refresh, as above.
+
 What it is for: comparing cards, the best new card for the owner's real spending, and published welcome offers,
 all worked out by code on this server. Nothing about the owner goes anywhere: requests carry a card's public name.
 What it isn't: a copy of the issuers' terms. It keeps short facts in Buddy's own words, each with a link to the
@@ -764,19 +770,105 @@ async def read_now(memory: Memory, said: str, reader=None) -> dict:
     return _view(_row(memory, got["slug"]))
 
 
+# --- a first pass handed over as a file -----------------------------------------------------------------
+SEED_KIND = "buddy-card-catalog"
+
+
+def import_seed(memory: Memory, seed: dict) -> dict:
+    """A first-pass catalog file into the catalog. Every card's facts are cleaned again here: a fact whose source
+    isn't an https page on that card's issuer's site is dropped, and a card left with nothing isn't imported. A
+    card already read on the same day or later keeps what it has."""
+    from .benefits import clean_catalog  # noqa: PLC0415
+    _ready(memory)
+    if not isinstance(seed, dict) or seed.get("kind") != SEED_KIND or not isinstance(seed.get("cards"), list):
+        raise ToolError("That isn't a Buddy card catalog file.")
+    made = str(seed.get("made") or "")[:10]
+    done = {"cards_in_file": len(seed["cards"]), "imported": 0, "kept_newer": 0, "nothing_usable": 0, "added_to_list": 0}
+    for c in seed["cards"][:5000]:
+        if not isinstance(c, dict) or not c.get("slug") or not isinstance(c.get("details"), dict):
+            done["nothing_usable"] += 1
+            continue
+        slug = re.sub(r"[^a-z0-9-]", "", str(c["slug"]).lower())[:110]
+        row = _row(memory, slug)
+        page = str(c.get("page") or "")
+        domain = (row or {}).get("domain") or site_of(page) or str(c.get("domain") or "").lower()[:80]
+        details = clean_catalog(c["details"], [domain]) if domain else {}
+        if not _usable(details):
+            done["nothing_usable"] += 1
+            continue
+        read_on = (str(c.get("read_on") or made) or local_now().date().isoformat())[:10]
+        if row is None:  # the survey's list isn't loaded here yet: the card is listed from the file
+            done["added_to_list"] += 1
+            memory.db.execute("INSERT INTO cb_cards (slug, issuer, name, url, domain, source, status, rank, listed_at) "
+                              "VALUES (?, ?, ?, ?, ?, 'cfpb', 'listed', 2, ?)",
+                              (slug, str(c.get("issuer") or "")[:80], str(c.get("name") or slug)[:100], page[:300],
+                               domain, _now()))
+        elif row["details"] and (row["read_at"] or "")[:10] >= read_on:
+            done["kept_newer"] += 1
+            continue
+        sources = sorted({x["source"] for k in ("benefits", "perks", "earn_rates") for x in details[k]})
+        details["by"] = "Claude Code's first pass (a web search on the issuer's site)"
+        memory.db.execute("UPDATE cb_cards SET details = ?, status = 'read', why = '', read_at = ?, url = ?, domain = ? "
+                          "WHERE slug = ?", (json.dumps(details), f"{read_on}T12:00:00+00:00",
+                                             (sources[0] if sources else page)[:300] or (row or {}).get("url", ""),
+                                             domain, slug))
+        done["imported"] += 1
+    memory.db.commit()
+    return {**done, "catalog": {k: v for k, v in status(memory).items() if k in ("cards", "read", "not_read_yet",
+                                                                                   "could_not_be_read")}}
+
+
+def import_file(memory: Memory, what: str = "") -> dict:
+    """Import a catalog file the owner shared to Buddy (their library): the one named, else the latest one whose
+    name starts with "buddy-card-catalog"."""
+    from . import library  # noqa: PLC0415
+    what = str(what or "").strip()
+    try:
+        rows = [dict(r) for r in memory.db.execute(
+            "SELECT id, name FROM library_items WHERE ext = 'json' ORDER BY added_at DESC LIMIT 200")]
+    except Exception:  # noqa: BLE001 - no library yet
+        rows = []
+    pick = next((r for r in rows if what and (r["id"] == what or what.lower() in r["name"].lower())), None) or \
+        next((r for r in rows if r["name"].lower().startswith(SEED_KIND)), None)
+    if pick is None:
+        raise ToolError("I can't find a card catalog file. Share the file whose name starts with "
+                        f"\"{SEED_KIND}\" to Buddy first, then ask again.")
+    data, _ = library.original(memory, pick["id"])
+    try:
+        seed = json.loads(data.decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise ToolError(f"{pick['name']} isn't a readable catalog file.") from e
+    return {"file": pick["name"], **import_seed(memory, seed)}
+
+
 # --- the best new card for the owner's real spending --------------------------------------------------
+# Points nobody has valued count at the flat figure (BUDDY_POINT_CENTS, 1 cent). That flatters two kinds of card, so
+# a new card is never ranked up on them: hotel points, which are worth less than a cent, count at these cautious
+# figures; and a program Buddy doesn't know that hands out more than 5 points a dollar can't be worth a cent a
+# point, so that rate is left out of the comparison.
+CAUTIOUS_CENTS = {"hilton": 0.5, "ihg": 0.5, "marriott": 0.7}
+UNKNOWN_MAX_RATE = 5.0
+POINTS_NOTE = (" Points and miles count at 1 cent each (Hilton and IHG points at half a cent, Marriott at 0.7) unless "
+               "you've told me what yours are worth.")
+
+
 def _with_values(memory: Memory, details: dict) -> dict:
-    """A card's earn rates with each point valued at the owner's own figure for that program, when they gave one."""
+    """A card's earn rates with each point valued at the owner's own figure for that program when they gave one,
+    else cautiously (see CAUTIOUS_CENTS)."""
     from .rewards import Rewards, program_of  # noqa: PLC0415
     r, rates = Rewards(memory), []
     for e in details.get("earn_rates", []):
         e = dict(e)
-        if str(e.get("unit") or "") != "percent" and e.get("reward"):
-            key = program_of(str(e["reward"]))[0]
-            if key:
-                cents, where = r.cents(key, str(e["reward"]))
-                if where == "your own figure":
-                    e["cents"] = cents
+        reward = str(e.get("reward") or "")
+        if str(e.get("unit") or "") != "percent" and "cash" not in reward.lower():
+            key, _, kind = program_of(reward) if reward.strip() else ("", "", "other")
+            cents, where = r.cents(key, reward) if key else (None, "")
+            if where == "your own figure":
+                e["cents"] = cents
+            elif key in CAUTIOUS_CENTS:
+                e["cents"] = CAUTIOUS_CENTS[key]
+            elif kind == "other" and float(e.get("rate") or 0) > UNKNOWN_MAX_RATE:
+                continue
         rates.append(e)
     return {**details, "earn_rates": rates}
 
@@ -850,12 +942,15 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: flo
                     "earns_a_year": round(earns, 2), "annual_fee": fee, "first_year_fee_waived": False,
                     "where_it_wins": sorted(wins, key=lambda kd: -spend["by_kind"][kd])[:3],
                     "welcome_offer": _offer_text(d.get("welcome_offer")), "page": row["url"],
-                    "verified": (row["read_at"] or "")[:10], "catalog": "Buddy's own card catalog"})
+                    "verified": (row["read_at"] or "")[:10], "catalog": "Buddy's own card catalog",
+                    "_points": any(str(e.get("unit") or "") != "percent" for e in d["earn_rates"])})
     out.sort(key=lambda x: -x["extra_a_year"])
     st = status(memory)
     note = NOT_ADVICE + (" Compared with the best of your own cards for each kind of spending." if own else
                          " Your own cards' earn rates aren't known yet, so this is what each card would earn, not "
                          "what it adds.")
+    if any([x.pop("_points") for x in out][:k]):
+        note += POINTS_NOTE
     note += (f" Of {st['cards']} cards listed, {st['read']} have been read so far." if st["read"] < st["cards"] else "")
     try:
         from .debt import carried  # noqa: PLC0415
@@ -878,10 +973,11 @@ TOOL = {
     "read (what: name): read that card's page now and show it. best_new: catalog cards ranked by what they'd add "
     "a year on the owner's real spending over their own cards, minus the annual fee (say it compares published "
     "terms, approval is the issuer's, and interest on a carried balance comes first). refresh: fetch the survey's "
-    "list now. Say which facts are from the survey and which from the issuer's page, with the date. A card not "
+    "list now. import (what: the file's name, optional): take in a catalog file the owner shared to Buddy (its "
+    "name starts with buddy-card-catalog), when they say to import it. Say which facts are from the survey and which from the issuer's page, with the date. A card not "
     "read yet has only the survey's facts. Buddy never applies for a card.",
     "input_schema": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["status", "search", "card", "add", "read", "best_new", "refresh"]},
+        "action": {"type": "string", "enum": ["status", "search", "card", "add", "read", "best_new", "refresh", "import"]},
         "what": {"type": "string"}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -912,4 +1008,6 @@ async def run_tool(memory: Memory, args: dict) -> str:
         return dump(await asyncio.to_thread(best_new, memory))
     if a == "refresh":
         return dump(await asyncio.to_thread(refresh_list, memory, None, None, True))
+    if a == "import":
+        return dump(await asyncio.to_thread(import_file, memory, what))
     raise ToolError("Unknown action.")

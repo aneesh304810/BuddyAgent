@@ -288,7 +288,9 @@ card's page now) when they want its perks, earn rates or welcome offer. best_new
 on {user}'s real spending, minus the fee: say it compares published terms, approval is the issuer's, and \
 interest on a carried balance comes first. Say which facts are the survey's and which the issuer's page, with \
 the date read; a card's published rate is the card's, never {user}'s own APR. If a page couldn't be read, say so \
-and why; never fill the gap from memory. You never apply for a card.""",
+and why; never fill the gap from memory. You never apply for a card. When {user} has shared a file whose name \
+starts with buddy-card-catalog and says to import it ("import this card catalog") -> card_catalog import, then \
+say how many cards came in.""",
     "card_intelligence": """\
 Anything about {user}'s own cards that only needs looking up -> card_intelligence, one read-only service that \
 answers from what is already on the server (no outside call, nothing changed). It is built on the cards {user} \

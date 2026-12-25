@@ -126,9 +126,10 @@ def day(text) -> str:
 
 def website(text) -> str:
     """The survey's website cell as an https link, or '' when it isn't one ("N/A", a phone number). Issuers type
-    these by hand: "https: www.bank.org", "http:www.bank.org" and "www.bank.org" all mean the same."""
+    these by hand: "https: www.bank.org", "http:www.bank.org", "www.bank.org", and the mistyped "htpps://bank.org" and
+    "www://bank.org", all mean the same."""
     text = "".join(str(text or "").split())
-    text = re.sub(r"(?i)^https?:/*", "", text)
+    text = re.sub(r"(?i)^(?:https?:/*|[a-z]{3,6}:/+)", "", text)
     if not text:
         return ""
     host = urllib.parse.urlsplit("https://" + text).hostname or ""

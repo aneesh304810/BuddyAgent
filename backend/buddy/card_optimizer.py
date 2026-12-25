@@ -58,9 +58,12 @@ SPEND = [("groceries", "Groceries", r"grocer|supermarket"),
          ("streaming", "Streaming", r"streaming"),
          ("drugstores", "Drugstores", r"drugstore|pharmac"),
          ("other", "Everything else", r"all other|everything else|other purchases|all purchases|every purchase|"
-                                      r"other eligible|base")]
+                                      r"other eligible|base|^other$|^everything$|^all$|^purchases$|^general|"
+                                      r"all spending|all eligible purchases|everywhere else")]
+# a rate that isn't the plain rate on that kind of spending: shown as an offer, never counted as the card's rate
 RESTRICTED = re.compile(r"(?i)\bvia\b|through|booked|portal|chase travel|amex travel|capital one travel|directly|"
-                        r"prepaid|amazon|whole foods|selected|rotating|quarterly|up to|first \$|caps?\b|limit")
+                        r"prepaid|amazon|whole foods|selected|rotating|quarterly|up to|first \$|caps?\b|limit|"
+                        r"\bonly\b")
 STREAMING_MERCHANTS = re.compile(r"(?i)netflix|spotify|hulu|disney|youtube|max\b|hbo|peacock|paramount|apple tv|audible")
 
 

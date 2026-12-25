@@ -140,18 +140,27 @@ service is used.
   and stop for the month at `BUDDY_CARDBOOK_MAX_USD` (75 by default; `0` for no limit): the remaining cards wait
   for the next month, they aren't marked unreadable. A card you ask for by name is read regardless. The Card
   catalog status shows what has been spent this month.
+- **A first pass, handed over as a file:** the whole list can be read once, in one go, outside your server: a
+  Claude Code session does one web search a card, limited to that card's issuer's own site, and writes the facts
+  to one file (`buddy-card-catalog-<date>.json`). It is not kept in the code repository, which is public. Share
+  the file to Buddy from your phone and say **"import this card catalog"**. Buddy checks every fact again as it
+  comes in (its source must be a page on that card's issuer's site, or it is dropped), keeps anything it has
+  already read on the same day or later, and says how many cards came in. After that your server only reads new
+  cards and the yearly refresh.
 - **What it gives you:** "what are the Venture X's benefits", "compare the Venture X and the Sapphire Preferred",
   "add the Bilt card to my catalog" (it goes to the front of the queue), "read it now". **Best new card for your
   spending:** cards read so far, ranked by what they'd add a year on your last 12 months of spending by kind over
   the best of your own cards, minus the annual fee. Never a card you have, never a secured card; rates limited to
-  a portal, one merchant, a cap or rotating categories aren't counted. The welcome offer is shown apart. While a
-  card carries interest, that comes first.
+  a portal, one merchant, a cap or rotating categories aren't counted. Points and miles count at 1 cent each
+  unless you've given your own value, with two cautions so points can't rank a card up: Hilton and IHG points
+  count at half a cent and Marriott at 0.7, and a program Buddy doesn't know that hands out more than 5 points a
+  dollar isn't counted. The welcome offer is shown apart. While a card carries interest, that comes first.
 - **What it is not:** a copy of the issuers' terms, or advice. It keeps short facts in Buddy's own words with a link
   to the page; the issuer's page always wins, and approval is the issuer's decision. It is for your own use:
   offering this data to other people would need each issuer's permission.
 - On the Money page: the **Card catalog** card is a summary (how many cards are listed and read, and the best new
   cards for your spending). There is no form: to look at a card or add one, ask Buddy. API: `GET /api/cardbook?view=status|best|card|search&what=`,
-  `POST /api/cardbook` (add, read, refresh).
+  `POST /api/cardbook` (add, read, refresh, import).
 
 ### CardAPI (off)
 

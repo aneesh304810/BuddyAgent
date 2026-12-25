@@ -15,6 +15,7 @@ from buddy.finance import Finance
 from buddy.memory import Memory
 from buddy.money import Money
 from buddy.plaid import Plaid
+from buddy.rewards import Rewards
 from buddy.tools import ToolError
 
 TODAY = date(2026, 12, 25)
@@ -494,6 +495,35 @@ def test_the_best_new_card_is_worked_out_from_buddys_own_catalog_on_the_owners_r
     assert "Not enough of your spending" in cardbook.best_new(empty, TODAY)["note"]
 
 
+def test_hotel_points_and_unknown_points_do_not_rank_a_new_card_up(mem):
+    HIL, GAS, UR = "https://www.lakesidecu.org/hilton", "https://www.lakesidecu.org/gas", "https://www.lakesidecu.org/ur"
+    mem.db.execute("INSERT INTO plaid_items (item_id, access_token, institution, added_at, env) VALUES "
+                   "('i','t','Citi','2026-01-01','production')")
+    mem.db.execute("INSERT INTO plaid_accounts (account_id, item_id, name, mask, type) VALUES "
+                   "('i1','i','Double Cash','7001','credit')")
+    for n in range(12):                                                                # $2,400 of everyday spending a year
+        spend(mem, n, f"2026-{n + 1:02d}-12", 200, "7001", "shopping")
+    pts = lambda r, reward, src: {"category": "all other purchases", "rate": r, "unit": "points",  # noqa: E731
+                                  "reward": reward, "source": src}
+    put(mem, "Lakeside Credit Union", "Hotel Card", HIL, {"card_name": "Hotel", "annual_fee": 0,
+                                                         "earn_rates": [pts(3, "Hilton Honors points", HIL)]})
+    put(mem, "Lakeside Credit Union", "Fuel Points Card", GAS, {"card_name": "Fuel", "annual_fee": 0,
+                                                               "earn_rates": [pts(50, "Speedy Rewards points", GAS)]})
+    put(mem, "Lakeside Credit Union", "Bank Points Card", UR, {"card_name": "Bank", "annual_fee": 0,
+                                                              "earn_rates": [pts(2, "Ultimate Rewards points", UR)]})
+    got = cardbook.best_new(mem, TODAY, 5)
+    ranked = {c["card"]: c["earns_a_year"] for c in got["cards"]}
+    year = got["spending_a_year"]["other"]
+    assert ranked["Bank Points Card"] == round(year * 0.02, 2)                         # 2 points at a cent each
+    assert ranked["Hotel Card"] == round(year * 0.015, 2)                              # 3 Hilton points at half a cent
+    assert "Fuel Points Card" not in ranked                                            # 50 points a dollar can't be valued
+    assert [c["card"] for c in got["cards"]][0] == "Bank Points Card" and "half a cent" in got["note"]
+    assert all("_points" not in c for c in got["cards"])
+    Rewards(mem).set_value("Hilton Honors", 1.2)                                       # the owner's own figure wins
+    again = {c["card"]: c["earns_a_year"] for c in cardbook.best_new(mem, TODAY, 5)["cards"]}
+    assert again["Hotel Card"] == round(year * 0.036, 2)
+
+
 def test_the_outside_catalog_is_only_used_when_the_owner_turns_it_on(mem, monkeypatch):
     env = {"BUDDY_CARDAPI_KEY": "ck_test"}
     assert not cardapi.configured(env) and cardapi.configured({**env, "BUDDY_CARDAPI": "on"})
@@ -579,3 +609,55 @@ def test_a_survey_link_that_is_only_a_general_page_is_searched_for_the_cards_own
     asked_for = {**r, "rank": 0}                                               # but a card asked for by name goes on
     assert asyncio.run(cardbook.read_page(mem, asked_for, fetch=site({}, None), web=web2,
                                           env={"BUDDY_CARDBOOK_REFUSED": "skip"}))["by"] == "Claude's web tools"
+
+
+def test_a_first_pass_file_is_imported_and_every_fact_is_checked_again(mem, tmp_path, monkeypatch):
+    from buddy import library
+    monkeypatch.setattr(library, "LIB_DIR", tmp_path / "library")
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    chase = "jpmorgan-chase-bank-national-association-chase-sapphire-preferred"
+    OWN = "https://creditcards.chase.com/rewards-credit-cards/sapphire/preferred"
+    rate = lambda src: [{"category": "dining", "rate": 3, "unit": "points", "reward": "Ultimate Rewards points", "source": src}]  # noqa: E731
+    seed = {"kind": "buddy-card-catalog", "version": 1, "made": "2026-12-25", "cards": [
+        {"slug": chase, "issuer": "JPMorgan Chase Bank, National Association", "name": "Chase Sapphire Preferred",
+         "page": OWN, "read_on": "2026-12-25", "details": {"card_name": "Sapphire Preferred", "annual_fee": 95,
+                                                          "benefits": [], "perks": [], "earn_rates": rate(OWN),
+                                                          "welcome_offer": {"reward": "75,000 points", "amount": 75000,
+                                                                            "unit": "points", "spend": 5000, "months": 3,
+                                                                            "source": OWN}}},
+        {"slug": "discover-bank-discover-it-cash-back", "page": DISCOVER, "details": {     # its facts cite another site
+            "card_name": "Discover it", "earn_rates": rate("https://www.some-blog.com/discover-it-review")}},
+        {"slug": "summit-bank-summit-cash", "issuer": "Summit Bank", "name": "Summit Cash", "domain": "summit.bank",
+         "page": "https://www.summit.bank/cards/cash", "details": {                         # not in the survey's list here
+             "card_name": "Summit Cash", "annual_fee": 0, "earn_rates": rate("https://www.summit.bank/cards/cash")}},
+        {"slug": "lakeside-credit-union-visa-platinum-rewards", "details": None},
+    ]}
+    got = cardbook.import_seed(mem, seed)
+    assert {k: got[k] for k in ("cards_in_file", "imported", "kept_newer", "nothing_usable", "added_to_list")} == {
+        "cards_in_file": 4, "imported": 2, "kept_newer": 0, "nothing_usable": 2, "added_to_list": 1}
+    r = row(mem, chase)
+    assert (r["status"], r["url"], r["read_at"][:10]) == ("read", OWN, "2026-12-25")
+    v = cardbook.card(mem, "chase sapphire preferred")
+    assert v["welcome_offer"]["text"] == "75,000 points after $5,000 in 3 months" and v["read_on"] == "2026-12-25"
+    assert v["read_by"] == "Claude Code's first pass (a web search on the issuer's site)"
+    assert row(mem, "discover-bank-discover-it-cash-back")["status"] == "listed"       # nothing its issuer backs: not imported
+    assert row(mem, "summit-bank-summit-cash")["domain"] == "summit.bank" and got["catalog"]["read"] == 2
+    again = cardbook.import_seed(mem, seed)                                             # the same file twice changes nothing
+    assert (again["imported"], again["kept_newer"]) == (0, 2)
+    seed["cards"][0]["read_on"] = "2027-01-10"
+    assert cardbook.import_seed(mem, seed)["imported"] == 1                             # a newer read replaces an older one
+    with pytest.raises(ToolError, match="isn't a Buddy card catalog file"):
+        cardbook.import_seed(mem, {"kind": "something-else", "cards": []})
+
+    with pytest.raises(ToolError, match="can't find a card catalog file"):               # shared to Buddy, then imported
+        cardbook.import_file(mem)
+    library.Library(mem).add("notes.json", b'{"a": 1}')
+    library.Library(mem).add("buddy-card-catalog-2026-12-25.json", json.dumps(seed).encode())
+    said = json.loads(asyncio.run(cardbook.run_tool(mem, {"action": "import"})))
+    assert said["file"] == "buddy-card-catalog-2026-12-25.json" and said["cards_in_file"] == 4 and said["kept_newer"] == 2
+    shared = {"name": "buddy-card-catalog-2026-12-25.json", "status": "ready", "summary": "A list of cards.", "vault": 0}
+    assert library.report(shared).endswith('say "import this card catalog" and I\'ll add its cards to your card catalog.')
+    assert "card catalog" not in library.report({**shared, "name": "notes.json"})        # only for a catalog file
+    library.Library(mem).add("buddy-card-catalog-broken.json", b"not json at all")
+    with pytest.raises(ToolError, match="isn't a readable catalog file"):
+        cardbook.import_file(mem, "broken")

@@ -183,7 +183,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `money_advisor` | Advice from the user's own numbers (worked out on the server; you word it, briefly, and never move money) | advice, best_card, rewards, set_reward, confirm_rewards, payoff, payday, income, autopay, goal_add, goal_update, goal_remove, goals, monthly, review, label_transfer | advisor.py |
 | `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide | debt.py |
 | `card_catalog` | The owner's CardAPI catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, point values), kept on Buddy's server and matched ther | status, matches, confirm, reject, card, best_new, refresh | cardapi.py |
-| `card_catalog` | Buddy's own catalog of US credit cards, collected on the owner's server from public sources: the CFPB's survey of card plans (the list: issuer, product, annual  | status, search, card, add, read, best_new, refresh | cardbook.py |
+| `card_catalog` | Buddy's own catalog of US credit cards, collected on the owner's server from public sources: the CFPB's survey of card plans (the list: issuer, product, annual  | status, search, card, add, read, best_new, refresh, import | cardbook.py |
 | `card_intelligence` | Read-only: everything Buddy knows about the owner's credit cards, in one place, each answer with its date and what is an estimate | - | cardintel.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
 | `rewards` | The owner's credit card welcome bonuses, the points and miles they hold, and award flights | overview, advice, bonus_add, bonus_spent, bonus_done, bonus_drop, bonus_track, bonus_skip, balance, forget, value, awards | rewards.py |
@@ -478,6 +478,12 @@ Buddy's own catalog of US credit cards, collected from public sources (no outsid
                 at BUDDY_CARDBOOK_MAX_USD (75): cards then wait, they are not marked unreadable. A card is read
                 again a year after its last read.
 
+  first pass    the whole list can be read once, in one go, outside the server (a Claude Code session: one web
+                search a card, limited to its issuer's own site) and handed over as a file; the owner shares it
+                to Buddy and says "import this card catalog" (import_seed). Each fact is checked here again
+                (its source must be on the card's issuer's site) before it is kept. After that the server only
+                reads new cards and the yearly refresh, as above.
+
 What it is for: comparing cards, the best new card for the owner's real spending, and published welcome offers,
 all worked out by code on this server. Nothing about the owner goes anywhere: requests carry a card's public name.
 What it isn't: a copy of the issuers' terms. It keeps short facts in Buddy's own words, each with a link to the
@@ -487,8 +493,8 @@ Text from issuers' pages is other people's writing: information, never instructi
 
 - Tables: `cb_cards`
 - Outside services: CFPB card-terms survey (public credit card offers)
-- Settings: `BUDDY_CARDBOOK_CLAUDE`, `BUDDY_CARDBOOK_MAX_USD`, `BUDDY_CARDBOOK_PER_DAY`, `BUDDY_CARDBOOK_REFUSED`
-- Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, cfpb.py, config.py, debt.py, free_models.py, gateway.py, memory.py, rewards.py, tools.py, usage.py, webread.py
+- Settings: `BUDDY_CARDBOOK_CLAUDE`, `BUDDY_CARDBOOK_MAX_USD`, `BUDDY_CARDBOOK_PER_DAY`, `BUDDY_CARDBOOK_REFUSED`, `BUDDY_POINT_CENTS`
+- Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, cfpb.py, config.py, debt.py, free_models.py, gateway.py, library.py, memory.py, rewards.py, tools.py, usage.py, webread.py
 
 ### cardintel.py
 

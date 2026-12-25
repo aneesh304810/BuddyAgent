@@ -89,3 +89,22 @@ def test_best_card_per_spending_and_missed_rewards(setup):
     assert missed["items"][0]["merchant"] == "Son Cubano" and missed["items"][0]["missed"] == 1.2   # 60 x (3% - 1%)
     assert view["summary"]["missed_30d"] == 1.2
     assert transaction_kind({"category": "transport", "merchant": "Shell Oil"}) == "gas"
+
+
+def test_a_base_rate_is_counted_however_it_is_named_and_a_one_store_rate_is_not_the_plain_rate():
+    from buddy.card_optimizer import card_rates, spend_kind
+    for words in ("other", "everything", "all", "all other purchases", "All purchases", "general purchases",
+                  "all eligible purchases", "everywhere else"):
+        assert spend_kind(words) == "other", words
+    assert spend_kind("other gas and EV charging") == "gas"  # a kind of spending wins over the word "other"
+    assert spend_kind("Best Buy") is None
+    card = {"earn_rates": [
+        {"category": "gas", "rate": 5, "unit": "percent", "note": "Only at Costco"},
+        {"category": "gas", "rate": 4, "unit": "percent", "note": ""},
+        {"category": "everything", "rate": 2, "unit": "percent", "note": ""},
+        {"category": "dining", "rate": 6, "unit": "percent", "note": "First year only"},
+        {"category": "dining", "rate": 3, "unit": "percent", "note": "6% for the first 12 months"}]}
+    rates = card_rates(card)
+    assert rates["gas"]["value"] == 4 and [x["value"] for x in rates["gas"]["limited"]] == [5]
+    assert rates["other"]["value"] == 2
+    assert rates["dining"]["value"] == 3 and [x["value"] for x in rates["dining"]["limited"]] == [6]

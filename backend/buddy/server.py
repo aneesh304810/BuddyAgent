@@ -1661,7 +1661,7 @@ async def api_cardbook(view: str = "status", what: str = "") -> dict:
 @app.post("/api/cardbook", dependencies=[Depends(require_admin)])
 async def api_cardbook_act(body: dict) -> dict:
     """add (what: a card's name, to the front of the queue), read (what: read that card's page now), refresh (the
-    survey's list now)."""
+    survey's list now), import (what: a shared catalog file's name; the latest one when left out)."""
     from . import cardbook  # noqa: PLC0415
     action, what = str(body.get("action") or ""), str(body.get("what") or "")[:120]
     try:
@@ -1673,6 +1673,8 @@ async def api_cardbook_act(body: dict) -> dict:
         if action == "refresh":
             await asyncio.to_thread(cardbook.refresh_list, memory, None, None, True)
             return await asyncio.to_thread(cardbook.status, memory)
+        if action == "import":
+            return await asyncio.to_thread(cardbook.import_file, memory, what)
     except ToolError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     raise HTTPException(status_code=400, detail="unknown action")

@@ -145,3 +145,11 @@ def test_an_unknown_layout_or_a_broken_file_is_said_not_guessed():
     assert cfpb.plans(b"Institution Name,Product Name\n")[1] == "the survey file had no card plans in it"
     old = plan(**{"Institution Name": "Old Town Bank", "Product Name": "Classic", "Report Date": "2025-06-30"})
     assert [p["name"] for p in cfpb.plans(workbook(ROWS[:2] + [old]))[0]] == ["Sapphire Preferred", "Wells Fargo Reflect Card"]
+
+
+def test_a_mistyped_start_of_a_website_is_still_a_website():
+    assert cfpb.website("htpps://statewidefcu.org") == "https://statewidefcu.org"
+    assert cfpb.website("www://achievefinancialcu.com") == "https://achievefinancialcu.com"
+    assert cfpb.website("https: www.bank.org/cards") == "https://www.bank.org/cards"
+    assert cfpb.website("www.bank.org") == "https://www.bank.org"
+    assert cfpb.website("N/A") == "" and cfpb.website("800-555-0100") == ""
