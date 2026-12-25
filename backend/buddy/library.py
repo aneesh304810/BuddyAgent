@@ -292,6 +292,8 @@ class Library:
     async def ingest(self, item_id: str, data: bytes) -> dict:
         """Read, summarise, index. Returns the row plus 'important': facts to confirm with the user."""
         row = dict(_row(self.memory, item_id))
+        if row["ext"] == "json" and str(row["name"]).lower().startswith("buddy-card-catalog"):
+            return self._catalog_file(item_id, data)
         ext, kind, text, sheets, image, pdf = row["ext"], row["kind"], "", [], None, None
         try:
             if ext == "pdf":
@@ -372,6 +374,22 @@ class Library:
                                          (item_id, n, chunk))
             self.memory.db.execute("INSERT INTO library_fts (rowid, text) VALUES (?, ?)", (cur.lastrowid, chunk))
         self.memory.db.commit()
+
+    def _catalog_file(self, item_id: str, data: bytes) -> dict:
+        """A Buddy card catalog file is data for the card catalog, not a document about the owner: it is kept as it
+        is, never sent to a model, not made searchable, and nothing in it is remembered."""
+        try:
+            seed = json.loads(data.decode("utf-8-sig"))
+            cards = len(seed.get("cards") or []) if isinstance(seed, dict) else 0
+            made = str(seed.get("made") or "")[:10] if isinstance(seed, dict) else ""
+        except (ValueError, UnicodeDecodeError):
+            cards, made = 0, ""
+        if cards:
+            self._set(item_id, title="Buddy card catalog", doc_type="card catalog", status="ready",
+                      summary=f"A card catalog file with {cards} cards" + (f", made {made}." if made else "."))
+        else:
+            self._set(item_id, status="unreadable", summary="It doesn't read as a card catalog file.")
+        return {**dict(_row(self.memory, item_id)), "important": []}
 
     def _set(self, item_id: str, **fields) -> None:
         sets = ", ".join(f"{k} = ?" for k in fields)

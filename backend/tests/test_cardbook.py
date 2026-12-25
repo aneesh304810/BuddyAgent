@@ -702,6 +702,16 @@ def test_a_first_pass_file_is_imported_and_every_fact_is_checked_again(mem, tmp_
     library.Library(mem).add("buddy-card-catalog-2026-12-25.json", json.dumps(seed).encode())
     said = json.loads(asyncio.run(cardbook.run_tool(mem, {"action": "import"})))
     assert said["file"] == "buddy-card-catalog-2026-12-25.json" and said["cards_in_file"] == 4 and said["kept_newer"] == 2
+    def never(*a, **k):                                                                # the file is data: no model reads it
+        raise AssertionError("a card catalog file must not be sent to a model")
+    lib2 = library.Library(Memory(":memory:"), understand=never)
+    kept = lib2.add("buddy-card-catalog-2026-12-25.json", json.dumps(seed).encode())
+    read = asyncio.run(lib2.ingest(kept["id"], json.dumps(seed).encode()))
+    assert (read["status"], read["summary"], read["important"]) == ("ready", "A card catalog file with 4 cards, made 2026-12-25.", [])
+    count = lambda table: lib2.memory.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: E731
+    assert count("facts") == 0 and count("library_chunks") == 0                        # nothing remembered or indexed
+    assert library.report(read).startswith("Saved Buddy card catalog. A card catalog file with 4 cards") and \
+        library.report(read).endswith("card catalog.")
     shared = {"name": "buddy-card-catalog-2026-12-25.json", "status": "ready", "summary": "A list of cards.", "vault": 0}
     assert library.report(shared).endswith('say "import this card catalog" and I\'ll add its cards to your card catalog.')
     assert "card catalog" not in library.report({**shared, "name": "notes.json"})        # only for a catalog file

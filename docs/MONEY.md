@@ -143,7 +143,8 @@ service is used.
 - **A first pass, handed over as a file:** the whole list can be read once, in one go, outside your server: a
   Claude Code session does one web search a card, limited to that card's issuer's own site, and writes the facts
   to one file (`buddy-card-catalog-<date>.json`). It is not kept in the code repository, which is public. Share
-  the file to Buddy from your phone and say **"import this card catalog"**. Buddy checks every fact again as it
+  the file to Buddy from your phone and say **"import this card catalog"**. The shared file is treated as data:
+  no model reads it, it isn't made searchable and nothing in it is remembered. Buddy checks every fact again as it
   comes in (its source must be a page on that card's issuer's site, or it is dropped), keeps anything it has
   already read on the same day or later, and says how many cards came in. After that your server only reads new
   cards and the yearly refresh.
