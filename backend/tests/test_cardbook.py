@@ -524,6 +524,53 @@ def test_hotel_points_and_unknown_points_do_not_rank_a_new_card_up(mem):
     assert again["Hotel Card"] == round(year * 0.036, 2)
 
 
+def test_new_cards_are_ranked_on_what_their_rewards_are_really_worth(mem):
+    U = "https://www.lakesidecu.org/"
+    mem.db.execute("INSERT INTO plaid_items (item_id, access_token, institution, added_at, env) VALUES "
+                   "('i','t','Citi','2026-01-01','production')")
+    mem.db.execute("INSERT INTO plaid_accounts (account_id, item_id, name, mask, type) VALUES "
+                   "('i1','i','Double Cash','7001','credit')")
+    for n in range(12):                                                    # a year: $12,000 groceries, $6,000 travel
+        spend(mem, n, f"2026-{n + 1:02d}-10", 1000, "7001", "groceries")
+        spend(mem, 100 + n, f"2026-{n + 1:02d}-12", 500, "7001", "travel")
+    r = lambda cat, rate, unit, reward, note="": {"category": cat, "rate": rate, "unit": unit, "reward": reward,  # noqa: E731
+                                                  "note": note, "source": U}
+    put(mem, "Lakeside Credit Union", "Store Card", U + "store", {"card_name": "Store", "annual_fee": 0, "earn_rates": [
+        r("Gadget Barn", 5, "percent", "Barn Bucks", "Only at Gadget Barn"), r("groceries", 4, "percent", "Barn Bucks")]})
+    put(mem, "Lakeside Credit Union", "Boutique Card", U + "boutique", {"card_name": "Boutique", "annual_fee": 0, "earn_rates": [
+        r("groceries", 4, "points", "Boutique Club points")]})
+    put(mem, "Lakeside Credit Union", "Capped Card", U + "capped", {"card_name": "Capped", "annual_fee": 0, "earn_rates": [
+        r("groceries", 6, "percent", "cash back", "U.S. supermarkets, up to $6,000 a year, then 1%"),
+        r("all other purchases", 1, "percent", "cash back")]})
+    put(mem, "Lakeside Credit Union", "Shared Cap Card", U + "shared", {"card_name": "Shared", "annual_fee": 0, "earn_rates": [
+        r("groceries", 9, "percent", "cash back", "up to $6,000 a year combined with gas")]})
+    put(mem, "Lakeside Credit Union", "Credits Card", U + "credits", {"card_name": "Credits", "annual_fee": 100, "earn_rates": [
+        r("groceries", 2, "percent", "cash back")], "benefits": [
+            {"name": "Travel credit", "amount": 300, "period": "annual", "kind": "travel", "merchant": "travel", "source": U},
+            {"name": "Resort credit", "amount": 200, "period": "semiannual", "kind": "hotel", "merchant": "hilton resort",
+             "source": U},
+            {"name": "Flight credit", "amount": 200, "period": "annual", "kind": "travel", "merchant": "",
+             "note": "Only after $10,000 in purchases", "source": U}]})
+    for name in ("Flat Card", "Flat Card for Students", "Flat Card (targeted offering)"):   # one card, three versions
+        put(mem, "Lakeside Credit Union", name, U + name.replace(" ", "-").lower(), {
+            "card_name": name, "annual_fee": 0, "earn_rates": [r("all other purchases", 1.5, "percent", "cash back")]})
+    got = cardbook.best_new(mem, TODAY, 10)
+    ranked = {c["card"]: c for c in got["cards"]}
+    assert "Store Card" not in ranked                                      # rewards only good at one store: not counted
+    year = got["spending_a_year"]
+    assert ranked["Boutique Card"]["earns_a_year"] == round(year["groceries"] * 0.02, 2)   # a named program: half a cent
+    capped = ranked["Capped Card"]                                         # 6% up to $6,000, 1% after, 1% on travel
+    assert capped["earns_a_year"] == round(6000 * 0.06 + (year["groceries"] - 6000) * 0.01 + year["travel"] * 0.01, 2)
+    assert "Shared Cap Card" not in ranked                                 # a limit shared between kinds can't be split
+    credits = ranked["Credits Card"]                                       # only the credit good anywhere counts
+    assert (credits["credits_you_would_use"], credits["credits_counted"], credits["other_credits_a_year"]) == (
+        300.0, ["Travel credit"], 600.0)
+    assert [c for c in ranked if c.startswith("Flat Card")] == ["Flat Card"] and "one store or brand" in got["note"]
+    from buddy.card_optimizer import spending_cap
+    assert spending_cap("on the first $2,000 a quarter")[0] == 8000 and spending_cap("up to $500 per month")[0] == 6000
+    assert spending_cap("booked through the portal") is None
+
+
 def test_the_outside_catalog_is_only_used_when_the_owner_turns_it_on(mem, monkeypatch):
     env = {"BUDDY_CARDAPI_KEY": "ck_test"}
     assert not cardapi.configured(env) and cardapi.configured({**env, "BUDDY_CARDAPI": "on"})

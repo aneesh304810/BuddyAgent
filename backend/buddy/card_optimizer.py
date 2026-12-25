@@ -101,8 +101,26 @@ def spend_kind(category: str) -> str | None:
     return None
 
 
+# "up to $6,000 a year, then 1%", "on the first $2,000 a quarter": a rate with a spending limit. Its own limit only:
+# one shared with other kinds of spending ("combined") can't be split between them, so it stays a limited offer.
+CAP = re.compile(r"(?i)(?:up to|(?:on )?(?:the )?first) \$\s?([\d,]+)(?:\.\d+)?(?: (?:in|of) [a-z ]{3,40}?)?,? ?"
+                 r"(?:a|per|each|every)(?: calendar)? (year|quarter|month)(?:ly)?(?:,? then [\d.]+ ?(?:%|x|percent|points?))?")
+CAP_TIMES_A_YEAR = {"year": 1, "quarter": 4, "month": 12}
+
+
+def spending_cap(text: str) -> tuple[float, str] | None:
+    """(the limit as dollars a year, the text without the limit's words) when a rate carries its own spending limit."""
+    m = CAP.search(text or "")
+    if not m or re.search(r"(?i)combined|shared?s?\b|together", text):
+        return None
+    yearly = float(m.group(1).replace(",", "")) * CAP_TIMES_A_YEAR[m.group(2).lower()]
+    return (yearly, text[:m.start()] + " " + text[m.end():]) if yearly > 0 else None
+
+
 def card_rates(saved: dict) -> dict:
-    """{spend kind: (best plain value, label, [limited offers])} for one card's published earn rates."""
+    """{spend kind: {value: the best plain rate, label, limited: [offers that aren't the plain rate], capped: the
+    best rate with its own spending limit ({value, cap: dollars a year, label}), when there is one}} for one card's
+    published earn rates."""
     out: dict[str, dict] = {}
     for r in saved.get("earn_rates", []):
         kind = spend_kind(str(r.get("category") or ""))
@@ -111,11 +129,27 @@ def card_rates(saved: dict) -> dict:
         value = rate_value(r)
         label = _rate_label(r)
         slot = out.setdefault(kind, {"value": 0.0, "label": "", "limited": []})
-        if RESTRICTED.search(str(r.get("category") or "") + " " + str(r.get("note") or "")):
+        text = str(r.get("category") or "") + " " + str(r.get("note") or "")
+        if RESTRICTED.search(text):
             slot["limited"].append({"value": value, "label": label, "category": str(r.get("category"))[:60]})
+            cap = spending_cap(text)
+            if cap and not RESTRICTED.search(cap[1]) and value > (slot.get("capped") or {}).get("value", 0.0):
+                slot["capped"] = {"value": value, "cap": cap[0], "label": label}
         elif value > slot["value"]:
             slot["value"], slot["label"] = value, label
     return out
+
+
+def earns_on(rates: dict, kind: str, amount: float) -> float:
+    """Dollars a card earns on a year's spending of one kind: its plain rate for that kind (else its base rate),
+    and a rate with a spending limit up to that limit, the plain rate after it."""
+    slot = rates.get(kind) or {}
+    plain = slot.get("value") or (rates.get("other") or {}).get("value", 0.0)
+    capped = slot.get("capped")
+    if capped and capped["value"] > plain:
+        part = min(amount, capped["cap"])
+        return part * capped["value"] / 100 + (amount - part) * plain / 100
+    return amount * plain / 100
 
 
 def _rate_label(r: dict) -> str:

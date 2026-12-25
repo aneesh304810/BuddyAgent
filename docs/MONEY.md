@@ -151,10 +151,16 @@ service is used.
   "add the Bilt card to my catalog" (it goes to the front of the queue), "read it now". **Best new card for your
   spending:** cards read so far, ranked by what they'd add a year on your last 12 months of spending by kind over
   the best of your own cards, minus the annual fee. Never a card you have, never a secured card; rates limited to
-  a portal, one merchant, a cap or rotating categories aren't counted. Points and miles count at 1 cent each
-  unless you've given your own value, with two cautions so points can't rank a card up: Hilton and IHG points
-  count at half a cent and Marriott at 0.7, and a program Buddy doesn't know that hands out more than 5 points a
-  dollar isn't counted. The welcome offer is shown apart. While a card carries interest, that comes first.
+  a portal, one merchant or rotating categories aren't counted; a rate with its own spending limit ("6% up to
+  $6,000 a year, then 1%") counts up to that limit and the plain rate after it. So that rewards can't rank a card
+  up on paper: cash back counts in full; points and miles count at 1 cent each unless you've given your own value,
+  Hilton and IHG points at half a cent, Marriott at 0.7, and a named program Buddy doesn't know at half a cent;
+  rewards that can only be spent with one store or brand (GM points, Verizon Dollars) and programs handing out
+  more than 5 points a dollar aren't counted. A statement credit counts only when it is good anywhere of its kind
+  (a general travel or dining credit) and you already spend on that; credits tied to one place, program or booking
+  site, or that need a spending target, are added up apart as "other credits". A card the survey lists in several
+  versions ("for Students", "targeted offering") is shown once. The welcome offer is shown apart. While a card
+  carries interest, that comes first.
 - **What it is not:** a copy of the issuers' terms, or advice. It keeps short facts in Buddy's own words with a link
   to the page; the issuer's page always wins, and approval is the issuer's decision. It is for your own use:
   offering this data to other people would need each issuer's permission.

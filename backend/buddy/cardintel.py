@@ -414,11 +414,15 @@ def _new_cards(memory: Memory, today: date, dash: dict | None = None, **_) -> tu
             why += ", with no annual fee."
         else:
             why += f". No annual fee: about {_usd(c['extra_a_year'])} a year better."
+        if c.get("other_credits_a_year"):
+            why += (f" It also has up to {_usd(c['other_credits_a_year'])} a year of credits at particular places or "
+                    "with conditions, not counted.")
         if c["perk_count"]:
             why += (f" Also {c['perk_count']} perk{'s' if c['perk_count'] != 1 else ''} with no dollar amount, not "
                     f"counted: {', '.join(c['perks'][:4])}{'…' if c['perk_count'] > 4 else ''}.")
         cards.append({"kind": "rewards", "card": c["card"], "issuer": c["issuer"], "extra_a_year": c["extra_a_year"],
                       "more_rewards_a_year": c["more_rewards_a_year"], "credits_you_would_use": c["credits_you_would_use"],
+                      "other_credits_a_year": c.get("other_credits_a_year") or 0,
                       "perks": c["perks"], "perk_count": c["perk_count"], "annual_fee": c["annual_fee"],
                       "welcome_offer": c["welcome_offer"], "page": c["page"], "read_on": c["verified"], "why": why})
     st = cardbook.status(memory)

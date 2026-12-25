@@ -91,6 +91,7 @@ LARGE = re.compile(r"(?i)\b(jpmorgan|chase|capital one|citibank|american express
                    r"td bank|pnc|comenity|bread financial|credit one|truist|fifth third|keybank|citizens bank|"
                    r"regions|huntington|first national bank of omaha|apple|bilt)\b")
 VARIANT = re.compile(r"(?i)\(|targeted|direct mail|primary access|rate advantage|employee|by invitation")
+SEGMENT = re.compile(r"(?i)student|good credit|fair credit|rebuild|existing")   # one card, offered to one group
 SHARED_BY = 3                # a link this many plans share is a general page, not one card's
 NAME_NOISE = {"card", "cards", "credit", "the", "from", "my", "a", "an", "of", "and", "for", "with", "by"}
 NOT_ADVICE = ("From Buddy's own catalog: the CFPB's public survey and each issuer's own page, read on the date "
@@ -842,33 +843,52 @@ def import_file(memory: Memory, what: str = "") -> dict:
 
 
 # --- the best new card for the owner's real spending --------------------------------------------------
-# Points nobody has valued count at the flat figure (BUDDY_POINT_CENTS, 1 cent). That flatters two kinds of card, so
-# a new card is never ranked up on them: hotel points, which are worth less than a cent, count at these cautious
-# figures; and a program Buddy doesn't know that hands out more than 5 points a dollar can't be worth a cent a
-# point, so that rate is left out of the comparison.
+# What a new card's rewards are worth, so a card is never ranked up on rewards that may be worth little:
+# - cash back counts in full;
+# - points and miles nobody has valued count at the flat figure (BUDDY_POINT_CENTS, 1 cent), except hotel points,
+#   which are worth less than a cent and count at these cautious figures;
+# - rewards that can only be spent with one store or brand (GM points, Verizon Dollars, a furniture store's reward
+#   certificates) aren't counted at all: a card is one of these when it has a rate "Only at <brand>" and its rewards
+#   are neither cash nor a bank, airline or hotel program Buddy knows;
+# - a named program Buddy doesn't know ("Victoria's Secret rewards points", a credit union's own scheme) counts at
+#   half a cent; one that hands out more than 5 points a dollar can't be valued at all and is left out. Plain
+#   "points" or "rewards points" with no program name are a bank's own and count at the flat figure.
 CAUTIOUS_CENTS = {"hilton": 0.5, "ihg": 0.5, "marriott": 0.7}
+UNKNOWN_CENTS = 0.5
 UNKNOWN_MAX_RATE = 5.0
-POINTS_NOTE = (" Points and miles count at 1 cent each (Hilton and IHG points at half a cent, Marriott at 0.7) unless "
-               "you've told me what yours are worth.")
+PLAIN_WORDS = {"points", "point", "reward", "rewards", "miles", "mile", "bonus", "cash", "back", "dollars", "dollar",
+               "credits", "credit", "travel", "program", "the", "of", "and", "base", "in", "as", "a"}
+CASH = re.compile(r"(?i)^\s*$|^(unlimited )?cash ?back( rewards?)?$|^cash( rewards?)?$|^daily cash$|^statement credits?$|"
+                  r"^cash ?back (as a )?statement credits?$")
+POINTS_NOTE = (" Points and miles count at 1 cent each (Hilton and IHG points at half a cent, Marriott at 0.7, a "
+               "rewards program I don't know at half a cent) unless you've told me what yours are worth; rewards "
+               "that can only be spent with one store or brand aren't counted.")
 
 
-def _with_values(memory: Memory, details: dict) -> dict:
-    """A card's earn rates with each point valued at the owner's own figure for that program when they gave one,
-    else cautiously (see CAUTIOUS_CENTS)."""
-    from .rewards import Rewards, program_of  # noqa: PLC0415
+def _with_values(memory: Memory, details: dict, mine: bool = False) -> dict:
+    """A card's earn rates as they count in a comparison (see above). `mine`: one of the owner's own cards, whose
+    rewards all count (they chose it), with their own value for a point when they gave one."""
+    from .rewards import BY_KEY, Rewards, program_of  # noqa: PLC0415
     r, rates = Rewards(memory), []
-    for e in details.get("earn_rates", []):
+    listed = details.get("earn_rates", [])
+    brand = any(str(e.get("note") or "").strip().lower().startswith("only at") for e in listed)
+    for e in listed:
         e = dict(e)
         reward = str(e.get("reward") or "")
-        if str(e.get("unit") or "") != "percent" and "cash" not in reward.lower():
-            key, _, kind = program_of(reward) if reward.strip() else ("", "", "other")
+        percent = str(e.get("unit") or "") == "percent"
+        if not (percent and CASH.search(reward)):
+            key = program_of(reward)[0] if reward.strip() else ""
             cents, where = r.cents(key, reward) if key else (None, "")
             if where == "your own figure":
-                e["cents"] = cents
-            elif key in CAUTIOUS_CENTS:
+                if not percent:
+                    e["cents"] = cents
+            elif key in CAUTIOUS_CENTS and not percent:
                 e["cents"] = CAUTIOUS_CENTS[key]
-            elif kind == "other" and float(e.get("rate") or 0) > UNKNOWN_MAX_RATE:
-                continue
+            elif key not in BY_KEY and not mine:
+                if brand or (not percent and float(e.get("rate") or 0) > UNKNOWN_MAX_RATE):
+                    continue
+                if set(re.findall(r"[a-z]{2,}", reward.lower().replace("'s", ""))) - PLAIN_WORDS:  # a named program
+                    e["unit"], e["cents"] = "points", UNKNOWN_CENTS
         rates.append(e)
     return {**details, "earn_rates": rates}
 
@@ -878,20 +898,31 @@ CREDIT_SPENDING = {"dining": "dining", "travel": "travel", "hotel": "travel", "r
 TIMES_A_YEAR = {"monthly": 12, "quarterly": 4, "semiannual": 2, "annual": 1}
 
 
-def _credits_they_would_use(details: dict, spend: dict) -> tuple[float, list[str]]:
-    """(dollars a year, the credits counted): each credit up to what the owner already spends on that kind of
-    thing in a year, and never the same dollar of spending twice. Store, membership and one-time credits aren't
-    counted: whether the owner would use them can't be known from their spending."""
-    left, total, names = dict(spend), 0.0, []
+# A credit good anywhere of its kind ("travel", "restaurants", "airlines") against one good at a single place or
+# program (Resy, Hilton resorts, the issuer's travel site, CLEAR), and one that needs a spending target first.
+ANYWHERE = re.compile(r"(?i)^(|any |all )?(travel|air travel|airlines?|airline incidentals?|flights?|hotels?|lodging|"
+                      r"restaurants?|dining|rideshare|rides|transit|streaming( services)?|(digital )?subscriptions)?$")
+NEEDS_SPENDING = re.compile(r"(?i)\bafter \$|requires? \$|\bonly after\b|once you spend|when you spend|after spending")
+
+
+def _credits_they_would_use(details: dict, spend: dict) -> tuple[float, list[str], float]:
+    """(dollars a year counted, the credits counted, dollars a year of the card's other credits): a credit counts
+    up to what the owner already spends on that kind of thing in a year, never the same dollar of spending twice,
+    and only when it is good anywhere of its kind. Credits tied to one store, program or booking site, ones that
+    need a spending target, memberships and one-time credits aren't counted: whether the owner would use them
+    can't be known from their spending. They are added up apart."""
+    left, total, names, other = dict(spend), 0.0, [], 0.0
     for b in details.get("benefits", []):
         kind = CREDIT_SPENDING.get(str(b.get("kind") or ""))
         yearly = float(b.get("amount") or 0) * TIMES_A_YEAR.get(str(b.get("period")), 0)
-        take = min(yearly, left.get(kind, 0.0)) if kind else 0.0
+        open_to_all = ANYWHERE.search(str(b.get("merchant") or "").strip()) and not NEEDS_SPENDING.search(str(b.get("note") or ""))
+        take = min(yearly, left.get(kind, 0.0)) if kind and open_to_all else 0.0
         if take > 0:
             left[kind] -= take
             total += take
             names.append(b["name"])
-    return round(total, 2), names
+        other += yearly - take
+    return round(total, 2), names, round(other, 2)
 
 
 def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: float | None = None) -> dict:
@@ -900,7 +931,7 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: flo
     a card they have, never a secured card; the issuer's own page. Perks with no dollar amount are listed, not
     counted. `max_fee`: only cards whose annual fee is at most this (0: no annual fee)."""
     from .benefits import Benefits  # noqa: PLC0415
-    from .card_optimizer import card_rates  # noqa: PLC0415
+    from .card_optimizer import card_rates, earns_on  # noqa: PLC0415
     from .cardapi import spending  # noqa: PLC0415  (their spending by kind: code only, no call)
     _ready(memory)
     today = today or local_now().date()
@@ -908,10 +939,11 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: flo
     if not spend["by_kind"]:
         return {"cards": [], "note": "Not enough of your spending is known yet (link a card or share statements)."}
     b = Benefits(memory)
-    own: dict[str, float] = {}
+    own: dict[str, float] = {}                                 # the most any of their own cards earns on each kind
     for r in memory.db.execute("SELECT data FROM fin_card_catalog").fetchall():
-        for kind, slot in card_rates(_with_values(memory, json.loads(r["data"]))).items():
-            own[kind] = max(own.get(kind, 0.0), slot["value"])
+        mine = card_rates(_with_values(memory, json.loads(r["data"]), mine=True))
+        for kind, amount in spend["by_kind"].items():
+            own[kind] = max(own.get(kind, 0.0), earns_on(mine, kind, amount))
     have = set()
     for name in b.known_cards():
         have |= {r["slug"] for _, r in _find(memory, name, k=2, floor=1.0)}
@@ -922,29 +954,37 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: flo
         if row["slug"] in have or listed.get("secured") or not d.get("earn_rates"):
             continue
         rates = card_rates(_with_values(memory, d))
-        base = (rates.get("other") or {}).get("value", 0.0)
         earns, extra, wins = 0.0, 0.0, []
         for kind, amount in spend["by_kind"].items():
-            pct = (rates.get(kind) or {}).get("value") or base
-            earns += amount * pct / 100
-            gain = pct - (own.get(kind) or own.get("other") or 0.0)
-            if gain > 0:
-                extra += amount * gain / 100
+            earn = earns_on(rates, kind, amount)
+            earns += earn
+            if earn - own.get(kind, 0.0) > 0.005:
+                extra += earn - own.get(kind, 0.0)
                 wins.append(kind)
         fee = d.get("annual_fee") if d.get("annual_fee") is not None else (listed.get("annual_fee") or 0)
-        usable, counted = _credits_they_would_use(d, spend["by_kind"])
+        usable, counted, other_credits = _credits_they_would_use(d, spend["by_kind"])
         net = round(extra + usable - float(fee or 0), 2)
         if net <= 0 or (max_fee is not None and float(fee or 0) > max_fee):
             continue
         out.append({"slug": row["slug"], "card": row["name"], "issuer": row["issuer"], "extra_a_year": net,
                     "more_rewards_a_year": round(extra, 2), "credits_you_would_use": usable, "credits_counted": counted,
+                    "other_credits_a_year": other_credits,
                     "perks": [p["name"] for p in d.get("perks", [])][:6], "perk_count": len(d.get("perks", [])),
                     "earns_a_year": round(earns, 2), "annual_fee": fee, "first_year_fee_waived": False,
                     "where_it_wins": sorted(wins, key=lambda kd: -spend["by_kind"][kd])[:3],
                     "welcome_offer": _offer_text(d.get("welcome_offer")), "page": row["url"],
                     "verified": (row["read_at"] or "")[:10], "catalog": "Buddy's own card catalog",
                     "_points": any(str(e.get("unit") or "") != "percent" for e in d["earn_rates"])})
-    out.sort(key=lambda x: -x["extra_a_year"])
+    # one issuer's cards that come out the same (the survey lists a card's versions apart: "for Students",
+    # "(targeted offering)") are shown once, under the plainest name
+    out.sort(key=lambda x: (-x["extra_a_year"], bool(VARIANT.search(x["card"]) or SEGMENT.search(x["card"])), len(x["card"])))
+    twins, kept = set(), []
+    for x in out:
+        key = (x["issuer"], x["extra_a_year"], x["annual_fee"])
+        if key not in twins:
+            twins.add(key)
+            kept.append(x)
+    out = kept
     st = status(memory)
     note = NOT_ADVICE + (" Compared with the best of your own cards for each kind of spending." if own else
                          " Your own cards' earn rates aren't known yet, so this is what each card would earn, not "
