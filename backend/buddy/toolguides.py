@@ -291,7 +291,14 @@ the date read; a card's published rate is the card's, never {user}'s own APR. If
 and why; never fill the gap from memory. You never apply for a card.""",
     "card_intelligence": """\
 Anything about {user}'s own cards that only needs looking up -> card_intelligence, one read-only service that \
-answers from what is already on the server (no outside call, nothing changed): cards, benefits (one card), \
+answers from what is already on the server (no outside call, nothing changed). It is built on the cards {user} \
+has linked: never ask them to add a card or type a balance. Start with overview for "what am I missing", "how do \
+I get more from my cards", "how can I save": it has totals across all their cards, what runs out soon, ranked \
+suggestions with what each is worth, and new cards worth a look from what they pay in fees and owe (new_cards). \
+Lead with the two or three suggestions worth the most, in plain words with the dollars; go into one card only \
+when they ask. "Which card should I use", "am I using the right cards" -> spending_plan: for each kind of \
+spending they really do, the card to use, the card they mostly use there now and what switching adds a year. \
+The rest drill down: cards, benefits (one card), \
 unused (credits with money left), expiring (what runs out in N days: credits, offers, points, welcome bonuses), \
 best_card (for a kind of spending or a shop), points, portfolio (each card's fee against what it gave back), \
 compare (two to five cards), offers, partners, catalog, advice, status. Start here for "what do my cards give \

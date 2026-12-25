@@ -152,6 +152,9 @@ couldn't be known.
 
 | Request | What it answers |
 |---|---|
+| `overview` | The first screen, across every linked card at once: totals, what runs out soon, ranked suggestions with what each is worth, which card to use, new cards worth a look |
+| `spending_plan` | Which of your cards to use for each kind of spending, from where your money actually goes and the card you use there now, with what switching adds a year |
+| `new_cards` | New cards worth a look, from what you pay in fees and owe today (below) |
 | `cards` | Your cards: fee, credits (and how many are tracked), perks, offers, whether the issuer's page and the card's app have been read |
 | `benefits` (card) | One card: credits with used, left and end date; perks; earn rates; offers; sources |
 | `unused` | Tracked credits with money left this period, soonest end first |
@@ -170,10 +173,49 @@ In chat it is the `card_intelligence` tool; to change something (track a credit,
 page) Buddy uses `card_benefits`, `rewards` or `card_catalog`. API: `GET /api/cardintel?request=...` with `card`,
 `cards` (names separated by `|`), `spending`, `days`, `program`, `query`.
 
+### Summary first, nothing typed in
+
+Everything starts from the cards you have **linked**. Buddy matches each one to its benefits (its issuer's page),
+its purchases (the bank feed) and what it owes, and shows one summary across all of them; one card's details open
+only when you tap in. There are no forms: no card to add, no balance to enter. If a number is off, tell Buddy.
+
+**What Buddy suggests** (the `overview`'s suggestions, on the Card benefits page's first screen and in chat). Each
+is worked out by code, with what it is worth; what is urgent comes first, then the largest:
+
+- credits with money left that end within a month, and their total;
+- credits that pay only after a one-time enrollment and haven't paid this year;
+- perks that have to be switched on once (enroll, activate, register);
+- how much of this year's credits went unused, and the largest;
+- where another of your cards would have earned more, per kind of spending, a year;
+- a welcome bonus that is behind its pace; points that lapse within 90 days;
+- a card whose annual fee is more than the credits you used and the rewards it earned;
+- interest being paid (that comes before any rewards advice);
+- the best new card, when one is worth it.
+
+**Which card to use** (`spending_plan`): for each kind of spending you really do (groceries, gas, eating out,
+travel, transit, streaming, drugstores, everything else), most money first: the best of your cards for it, the card
+you mostly use there now, and what using the best one would add a year, from up to 12 months of purchases on your
+linked cards. It also says which card is the best for nothing you spend on (keep it for credits and perks).
+
+**New cards worth a look** (`new_cards`), from what you pay and owe today:
+
+- When a card carries interest, the 0% transfer offers that save the most come first, with the savings over the
+  payoff and the transfer fee (from the debt engine's offers).
+- Otherwise, cards from Buddy's own catalog ranked by what they would add a year: more rewards on your real
+  spending than the best of your cards, **plus** the card's credits that match what you already spend on (a dining
+  credit counts up to what you spend on dining; store, membership and one-time credits aren't counted), **minus**
+  the annual fee. The best no-annual-fee card is shown too. Perks with no dollar amount are named, not counted.
+- A card that would add less than $20 a year isn't suggested: a new account and a hard inquiry aren't worth it.
+- It can only suggest cards whose pages Buddy's catalog has read so far, and says how many that is.
+- Approval, limits and rates are the issuer's decision. Buddy never applies.
+
 ## Rewards: welcome bonuses, points and miles, award flights (`rewards.py`, `awards.py`)
 
 On the Card benefits page, the **Points & bonuses** tab; in conversation, the `rewards` tool. Every number is worked
-out by code on your server. Buddy never transfers points, redeems or books.
+out by code on your server. Buddy never transfers points, redeems or books. The tab is a summary: totals across
+your cards (points held, rewards earned a year, cash back, welcome bonuses, missed rewards), what Buddy suggests
+for your rewards, one line a program (tap it to see how the number was reached) and each welcome bonus's progress.
+It has no form to add a balance or a bonus: Buddy works them out, and you tell it in chat when one is off.
 
 - **Nothing to type in.** Buddy already has your cards (connected banks), each card's published earn rates and
   every purchase, so it works these out for itself:

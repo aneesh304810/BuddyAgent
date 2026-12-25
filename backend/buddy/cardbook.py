@@ -735,9 +735,32 @@ def _with_values(memory: Memory, details: dict) -> dict:
     return {**details, "earn_rates": rates}
 
 
-def best_new(memory: Memory, today: date | None = None, k: int = 5) -> dict:
-    """Catalog cards ranked by what they'd add a year over the best of the owner's own cards, on their real
-    spending by kind, minus the annual fee. Never a card they have, never a secured card; the issuer's own page."""
+# A card's statement credits count only where the owner already spends: the credit's kind -> the kind of spending.
+CREDIT_SPENDING = {"dining": "dining", "travel": "travel", "hotel": "travel", "rides": "transit", "streaming": "streaming"}
+TIMES_A_YEAR = {"monthly": 12, "quarterly": 4, "semiannual": 2, "annual": 1}
+
+
+def _credits_they_would_use(details: dict, spend: dict) -> tuple[float, list[str]]:
+    """(dollars a year, the credits counted): each credit up to what the owner already spends on that kind of
+    thing in a year, and never the same dollar of spending twice. Store, membership and one-time credits aren't
+    counted: whether the owner would use them can't be known from their spending."""
+    left, total, names = dict(spend), 0.0, []
+    for b in details.get("benefits", []):
+        kind = CREDIT_SPENDING.get(str(b.get("kind") or ""))
+        yearly = float(b.get("amount") or 0) * TIMES_A_YEAR.get(str(b.get("period")), 0)
+        take = min(yearly, left.get(kind, 0.0)) if kind else 0.0
+        if take > 0:
+            left[kind] -= take
+            total += take
+            names.append(b["name"])
+    return round(total, 2), names
+
+
+def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: float | None = None) -> dict:
+    """Catalog cards ranked by what they'd add a year: what they'd earn on the owner's real spending over the best
+    of their own cards, plus the credits that match what the owner already spends on, minus the annual fee. Never
+    a card they have, never a secured card; the issuer's own page. Perks with no dollar amount are listed, not
+    counted. `max_fee`: only cards whose annual fee is at most this (0: no annual fee)."""
     from .benefits import Benefits  # noqa: PLC0415
     from .card_optimizer import card_rates  # noqa: PLC0415
     from .cardapi import spending  # noqa: PLC0415  (their spending by kind: code only, no call)
@@ -771,10 +794,13 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5) -> dict:
                 extra += amount * gain / 100
                 wins.append(kind)
         fee = d.get("annual_fee") if d.get("annual_fee") is not None else (listed.get("annual_fee") or 0)
-        net = round(extra - float(fee or 0), 2)
-        if net <= 0:
+        usable, counted = _credits_they_would_use(d, spend["by_kind"])
+        net = round(extra + usable - float(fee or 0), 2)
+        if net <= 0 or (max_fee is not None and float(fee or 0) > max_fee):
             continue
         out.append({"slug": row["slug"], "card": row["name"], "issuer": row["issuer"], "extra_a_year": net,
+                    "more_rewards_a_year": round(extra, 2), "credits_you_would_use": usable, "credits_counted": counted,
+                    "perks": [p["name"] for p in d.get("perks", [])][:6], "perk_count": len(d.get("perks", [])),
                     "earns_a_year": round(earns, 2), "annual_fee": fee, "first_year_fee_waived": False,
                     "where_it_wins": sorted(wins, key=lambda kd: -spend["by_kind"][kd])[:3],
                     "welcome_offer": _offer_text(d.get("welcome_offer")), "page": row["url"],

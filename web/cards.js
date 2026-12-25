@@ -1,5 +1,7 @@
-// Buddy card benefits: every card, its credits (used / left / days left), and each credit's details.
-// Every number comes from Buddy's server; bank and card text is always escaped.
+// Buddy card benefits. Summary first, across every linked card at once: what Buddy suggests (what is being missed and
+// what it is worth), what runs out soon, which card to use from where the money goes, and new cards worth a look.
+// Nothing is typed in: details open when a line is tapped. Every number comes from Buddy's server (worked out by
+// code there); bank and card text is always escaped.
 
 const params = new URLSearchParams(location.search);
 function storageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -16,6 +18,8 @@ const day = (iso) => { if (!iso) return ""; const d = new Date(iso + "T12:00:00"
 const card = (title, body, extra = "") => `<section class="card" ${extra}><h2>${title}</h2>${body}</section>`;
 const PERIOD = { monthly: "every month", quarterly: "every quarter", semiannual: "every 6 months", annual: "every year", once: "one time" };
 let data = null;
+let intel = null;            // card intelligence: the overview across all cards (suggestions, plan, new cards, totals)
+let showAllSuggest = false;
 
 async function api(path, body) {
   const res = await fetch(path, body ? { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -27,7 +31,55 @@ async function api(path, body) {
 
 async function load() {
   try { data = await api("/api/cards/dashboard"); render(); }
-  catch (e) { $("main").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  catch (e) { $("main").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  loadIntel();
+}
+
+async function loadIntel() {
+  try { intel = await api("/api/cardintel?request=overview"); } catch (e) { intel = { error: e.message }; }
+  render();
+}
+
+// What Buddy suggests: ranked on the server (what is urgent first, then by dollars). A tap goes to the detail.
+function suggestCard(filter, limit = 5, title = "What Buddy suggests") {
+  if (!intel) return card(title, '<p class="muted">Working out what your cards could be giving you…</p>');
+  if (intel.error) return "";
+  const all = filter ? intel.data.suggestions.filter(filter) : intel.data.suggestions;
+  if (!all.length) return filter ? "" : card(title, '<p class="muted">Nothing to change right now: you are using what your cards give.</p>');
+  const rows = showAllSuggest ? all : all.slice(0, limit);
+  return card(title, `<p class="muted" style="margin:-6px 0 6px">From the cards you have linked: what you are missing and what it is worth</p>` +
+    rows.map((x) => `<div class="sug${x.urgent ? " urgent" : ""}" data-see="${esc(x.see)}"><div class="what"><b>${esc(x.title)}</b><span>${esc(x.text)}</span></div>
+      <div class="rt">${x.worth ? `<b>${money(x.worth)}</b><br><span class="muted">${esc(x.per)}</span>` : ""}</div></div>`).join("") +
+    (all.length > rows.length ? `<p style="margin:8px 0 0"><button class="btn" id="sug-all">Show all ${all.length}</button></p>` : ""));
+}
+
+// Which card to use, from where the money goes: each kind of spending, the best of the owner's cards for it, the
+// card they mostly use there now, and what using the best one adds a year.
+function planCard() {
+  const p = intel && !intel.error ? intel.data.spending_plan : null;
+  if (!p || !p.kinds.length) return "";
+  return card("Which card to use", `<p class="muted" style="margin:-6px 0 6px">From where your money goes${p.extra_a_year >= 1 ?
+      `: using these would add about <b style="color:var(--good)">${money(p.extra_a_year)}</b> a year` : ": you are already using the best card each time"}</p>` +
+    p.kinds.map((k) => `<div class="guide" data-see="missed"><div class="what"><b>${esc(k.label)}: ${esc(k.use.card)}</b>
+        <span>${money(k.spend_a_year)} a year${k.use.rate ? ` · earns ${esc(k.use.rate)} there` : ""}${k.already_best ? " · you already use it" :
+          ` · now mostly on ${esc(k.using.card)} (${k.using.share}%)`}</span></div>
+      <div class="rt">${k.extra_a_year >= 1 ? `<b style="color:var(--good)">+${money(k.extra_a_year)}</b><br><span class="muted">a year</span>` : '<span class="chip2">✓</span>'}</div></div>`).join("") +
+    p.notes.map((n) => `<p class="muted" style="margin:8px 0 0;font-size:12px">${esc(n)}</p>`).join(""));
+}
+
+// New cards worth a look: from what the owner pays in fees and owes today, and Buddy's own catalog.
+function newCards() {
+  const n = intel && !intel.error ? intel.data.new_cards : null;
+  if (!n) return "";
+  const rows = n.cards.map((c) => `<div class="sug" style="cursor:default"><div class="what"><b>${esc(c.card)}</b>
+      ${c.issuer ? `<span>${esc(c.issuer)}</span>` : ""}<span>${esc(c.why)}</span>
+      ${c.welcome_offer ? `<span>Welcome offer for new cardholders: ${esc(c.welcome_offer)}</span>` : ""}
+      ${/^https:\/\//.test(c.page || "") ? `<span><a href="${esc(c.page)}" target="_blank" rel="noopener">${c.kind === "transfer" ? "The offer" : "Issuer's page"}</a>${c.read_on ? ` · read ${esc(day(c.read_on))}` : c.as_of ? ` · as of ${esc(day(c.as_of))}` : ""}</span>` : ""}</div>
+      <div class="rt"><b style="color:var(--good)">${c.kind === "transfer" ? money(c.saves) : "+" + money(c.extra_a_year)}</b><br><span class="muted">${c.kind === "transfer" ? "saved" : "a year"}</span></div></div>`).join("");
+  return card("New cards worth a look", `<p class="muted" style="margin:-6px 0 6px">From what you pay in fees and owe today, and how you spend</p>` +
+    n.because.map((b) => `<p style="margin:0 0 6px">${esc(b)}</p>`).join("") +
+    (rows || `<p class="muted">Nothing in the catalog beats what you hold yet.</p>`) +
+    n.notes.map((x) => `<p class="muted" style="margin:8px 0 0;font-size:12px">${esc(x)}</p>`).join(""), 'id="newcards"');
 }
 
 function progress(x) {
@@ -70,14 +122,14 @@ function tabs() {
 function comingUp(d, limit) {
   const rows = d.coming_up.slice(0, limit);
   if (!rows.length) return card("Coming up", `<p class="muted">Nothing tracked is running out. ${d.cards.some((c) => c.credits.some((x) => !x.tracked)) ?
-    "Track your credits (My cards → Track all) and Buddy shows each one here with its date." : ""}</p>`);
+    "Track your credits (My cards → Track all) and Buddy shows each one here with its date." : ""}</p>`, 'id="coming"');
   return card("Coming up", `<p class="muted" style="margin:-6px 0 6px">Credits with money left, by the date they reset or expire</p>` + rows.map((x) => {
     const dt = new Date((x.ends || "") + "T12:00:00");
     const ci = d.cards.findIndex((c) => c.card === x.card), xi = ci >= 0 ? d.cards[ci].credits.findIndex((y) => y.id === x.id) : -1;
     return `<div class="soon" data-open="${ci}:${xi}"><div class="date"><b>${dt.toLocaleDateString(undefined, { month: "short" })}</b><span>${dt.getDate()}</span></div>
       <div class="what"><b>${money(x.year_value)} ${esc(x.name)}</b><span>${money(x.left)} ${x.days_left <= 31 ? "expiring" : "left"} · ${esc(x.card)}</span>${evidence(x)}</div>
       ${x.days_left <= 14 ? `<span class="chip2 warn">${x.days_left}d</span>` : ""}</div>`;
-  }).join("") + (d.coming_up.length > limit ? `<p><button class="btn" data-tab="cards">Show all</button></p>` : ""));
+  }).join("") + (d.coming_up.length > limit ? `<p><button class="btn" data-tab="cards">Show all</button></p>` : ""), 'id="coming"');
 }
 
 function categoryTiles(d) {
@@ -137,6 +189,7 @@ function render() {
     const on = document.querySelector(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
     document.querySelectorAll("[data-tab]").forEach((el) => el.onclick = () => { tab = el.dataset.tab; storageSet(TAB_KEY, tab); render(); scrollTo(0, 0); });
     wireRewards();
+    wireSummary();
     return;
   }
   if (!d.cards.length) {
@@ -152,9 +205,9 @@ function render() {
     <div class="kpi"><span>Missed (30 days)</span><b style="color:${s.missed_30d ? "var(--warn)" : "var(--good)"}">${money(s.missed_30d || 0)}</b></div></div>`, tabs()];
   if (d.questions && d.questions.length) parts.push(card("Which card is this?", d.questions.map((q) => `<p class="muted">${esc(q)}</p>`).join("") +
     `<p class="muted">Tell Buddy, e.g. "0457 is my Sapphire Preferred".</p>`));
-  if (tab === "overview") parts.push(comingUp(d, 5), categoryTiles(d), bestCard(d));
+  if (tab === "overview") parts.push(suggestCard(null, 5), comingUp(d, 5), planCard() || bestCard(d), categoryTiles(d), newCards());
   else if (tab === "category") parts.push(byCategory(d));
-  else if (tab === "best") parts.push(bestCard(d));
+  else if (tab === "best") parts.push(planCard(), bestCard(d));
   else if (tab === "missed") parts.push(missed(d));
   else myCards(d, parts);
   parts.push(`<p class="muted">Used or not is read from your cards' own statements (Plaid): a statement credit that names the benefit counts.
@@ -185,6 +238,21 @@ function render() {
     const c = d.cards[Number(el.dataset.trackall)];
     track(c, c.credits.filter((x) => !x.tracked));
   });
+  wireSummary();
+}
+
+// A tap on a suggestion goes to where its detail is.
+const SEE = { coming_up: ["overview", "coming"], category: ["category"], missed: ["missed"], rewards: ["rewards"], cards: ["cards"],
+  new_cards: ["overview", "newcards"] };
+function wireSummary() {
+  document.querySelectorAll("[data-see]").forEach((el) => el.onclick = () => {
+    const [to, id] = SEE[el.dataset.see] || [];
+    if (!to) return;
+    tab = to; storageSet(TAB_KEY, tab); render();
+    const target = id && document.getElementById(id);
+    if (target) target.scrollIntoView({ block: "start" }); else scrollTo(0, 0);
+  });
+  if ($("sug-all")) $("sug-all").onclick = () => { showAllSuggest = true; render(); };
 }
 
 
@@ -342,50 +410,63 @@ function bonusCards(r) {
   const offers = (r.suggestions || []).map((s) => `<div class="bonus">
       <div class="head"><b>${esc(s.card)} <span class="muted">••${esc(s.last4)}</span></b><span>looks like a new card</span></div>
       <p style="margin:6px 0 0">${esc(s.text)}</p>
-      <p class="muted" style="margin:4px 0 0">From the card catalog${s.verified ? ", checked " + esc(day(s.verified)) : ""}. Buddy counts this card's purchases from ${esc(day(s.starts))}.</p>
+      <p class="muted" style="margin:4px 0 0">From its issuer's page${s.verified ? ", read " + esc(day(s.verified)) : ""}. Buddy counts this card's purchases from ${esc(day(s.starts))}.</p>
       <p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn solid" data-bonus="bonus_track:${esc(s.last4)}">Track it</button>
         <button class="btn" data-bonus="bonus_skip:${esc(s.last4)}">Not this card</button></p></div>`).join("");
-  const form = `<details class="add"><summary>Track one yourself</summary>
-      <div class="form">${field("b_card", "Card", 'placeholder="Sapphire Preferred"')}${field("b_target", "Spend ($)", 'inputmode="decimal" placeholder="4000"')}
-      ${field("b_months", "Months to do it", 'inputmode="numeric"', "3")}${field("b_starts", "Card opened", 'type="date"')}
-      ${field("b_reward", "The bonus", 'placeholder="80,000 points"')}</div>
-      <p style="margin:10px 0 0"><button class="btn solid" id="b_add">Track it</button></p></details>`;
-  return card("Welcome bonuses", (rows + offers || `<p class="muted">None in progress. Buddy watches your connected cards and offers to track
-    a welcome bonus when a new card shows up, using the card catalog's published offer. Nothing to enter.</p>`) + form);
+  return card("Welcome bonuses", rows + offers || `<p class="muted">None in progress. When a new card shows up among your linked cards, Buddy
+    finds its published welcome offer and asks once whether to track it.</p>`);
 }
 
+// Points and miles: one line a program, worked out on the server. A tap shows how the number was reached.
 function pointsCard(r) {
   const p = r.points || { programs: [], cash_back: { total: 0, cards: [] }, no_rates: [] };
-  const rows = p.programs.map((x) => {
-    const byCard = x.cards.length > 1 ? ` · ${x.cards.map((c) => `${esc(c.card)} ${num(c.points)}`).join(", ")}` : "";
-    const lines = x.known ? [
-      `${num(x.balance)} as of ${esc(day(x.as_of))} (${esc(x.source)})`,
-      x.earned_since ? `About ${num(x.earned_since)} earned from your spending since, so about <b>${num(x.estimate_now)}</b> now` : "",
-    ] : [
-      "Balance not known: your bank doesn't share points.",
-      x.earned_year ? `Your spending earned about <b>${num(x.earned_year)}</b> in the last year${byCard}` : "",
-    ];
-    return `<div class="bal"><div class="what"><b>${esc(x.name)}</b>${lines.filter(Boolean).map((l) => `<span>${l}</span>`).join("")}
-        <span>Valued at ${x.cents}¢ each: ${esc(x.basis)}</span>
+  const rows = p.programs.map((x, i) => `<div class="bal" data-prog="${i}" style="cursor:pointer"><div class="what"><b>${esc(x.name)}</b>
+        <span>${x.known ? `About <b>${num(x.estimate_now)}</b> now` : `About <b>${num(x.earned_year)}</b> earned in the last year`}</span>
         ${x.expires ? `<span class="ev warn">${num(x.expiring || x.balance)} lapse on ${esc(longDay(x.expires))}</span>` : ""}</div>
-      <div class="rt"><b>${money(x.value)}</b><br><span class="muted">${x.known ? "held (est.)" : "earned (est.)"}</span><br>
-        <button class="btn" data-setbal="${esc(x.name)}">${x.known ? "Update" : "I know my balance"}</button>
-        ${x.known ? `<button class="btn" data-forget="${esc(x.program)}">Forget</button>` : ""}</div></div>`;
-  }).join("");
-  const cash = p.cash_back.total ? `<p style="margin:10px 0 0">Cash back earned in the last year (estimate): <b>${money(p.cash_back.total)}</b>
-    <span class="muted">${p.cash_back.cards.map((c) => `${esc(c.card)} ${money(c.dollars)}`).join(" · ")}</span></p>` : "";
-  const missing = p.no_rates.length ? `<p class="muted" style="margin:10px 0 0">No earn rates known yet for ${p.no_rates.map(esc).join(", ")}.
-    Say "set up my card benefits" to Buddy, or confirm them under Card catalog.</p>` : "";
-  const empty = `<p class="muted">Nothing to show yet. Buddy works this out from your connected cards, each card's earn rates and your purchases:
-    connect a card, or say "set up my card benefits".</p>`;
-  const form = `<details class="add" id="p_form"><summary>Add or update a balance yourself</summary>
-      <div class="form">${field("p_program", "Program", 'placeholder="Amex points, Delta SkyMiles…"')}${field("p_balance", "Points or miles", 'inputmode="numeric" placeholder="182000"')}
-      ${field("p_expires", "Lapse on (if they do)", 'type="date"')}${field("p_cents", "Your own value, cents each (optional)", 'inputmode="decimal" placeholder="1.5"')}</div>
-      <p style="margin:10px 0 0"><button class="btn solid" id="p_add">Save</button></p></details>`;
-  return card("Points and miles", `<p class="muted" style="margin:-6px 0 6px">Worked out for you from your cards' earn rates and your purchases. You don't need to enter anything.</p>` +
-    (rows || cash ? rows + cash : empty) + missing + form +
+      <div class="rt"><b>${money(x.value)}</b><br><span class="muted">${x.known ? "held (est.)" : "earned (est.)"}</span></div></div>`).join("");
+  const cash = p.cash_back.total ? `<div class="bal" data-cash="1" style="cursor:pointer"><div class="what"><b>Cash back</b><span>Earned in the last year</span></div>
+      <div class="rt"><b>${money(p.cash_back.total)}</b><br><span class="muted">earned (est.)</span></div></div>` : "";
+  const missing = p.no_rates.length ? `<p class="muted" style="margin:10px 0 0">Not counted yet: ${p.no_rates.map(esc).join(", ")}.
+    Buddy reads each card's page on its issuer's site by itself; this fills in once it has.</p>` : "";
+  const empty = `<p class="muted">Nothing to show yet. Buddy works this out from your linked cards, each card's earn rates and your purchases.</p>`;
+  return card("Points and miles", `<p class="muted" style="margin:-6px 0 6px">Worked out from your linked cards' earn rates and your purchases. Tap a line to see how.</p>` +
+    (rows || cash ? rows + cash : empty) + missing +
     `<p class="muted" style="margin:10px 0 0;font-size:12px">${esc(p.note || "")} A dollar value is points × cents each, an estimate, not an offer.</p>`);
+}
+
+function openProgram(x) {
+  const lines = x.known ? [
+    `${num(x.balance)} as of ${esc(day(x.as_of))} (${esc(x.source)})`,
+    x.earned_since ? `About ${num(x.earned_since)} earned from your spending since, so about ${num(x.estimate_now)} now` : "",
+  ] : ["Your bank doesn't share points, so the balance isn't known.",
+    x.earned_year ? `Your spending earned about ${num(x.earned_year)} in the last year` : ""];
+  sheet(`<div class="crumbs">Points and miles</div><h2 style="margin:0 0 8px">${esc(x.name)}</h2>
+    <p class="big" style="margin:0">${money(x.value)} <span class="muted" style="font-weight:400">${x.known ? "held (estimate)" : "earned in a year (estimate)"}</span></p>
+    ${lines.filter(Boolean).map((l) => `<p style="margin:8px 0 0">${l}</p>`).join("")}
+    ${x.cards.map((c) => `<div class="sub" style="cursor:default"><div class="what"><b>${esc(c.card)}</b></div><div class="rt">${num(c.points)}</div></div>`).join("")}
+    <p class="muted" style="margin:10px 0 0">Valued at ${x.cents}¢ each: ${esc(x.basis)}.</p>
+    ${x.expires ? `<p class="ev warn">${num(x.expiring || x.balance)} lapse on ${esc(longDay(x.expires))}</p>` : ""}
+    <p class="muted" style="margin:10px 0 0">If this is off, tell Buddy (for example "my ${esc(x.name)} balance is 182,000") or share a screenshot of the balance. Nothing needs typing here.</p>`);
+}
+
+function openCash(p) {
+  sheet(`<div class="crumbs">Points and miles</div><h2 style="margin:0 0 8px">Cash back</h2>
+    <p class="big" style="margin:0">${money(p.cash_back.total)} <span class="muted" style="font-weight:400">earned in a year (estimate)</span></p>
+    ${p.cash_back.cards.map((c) => `<div class="sub" style="cursor:default"><div class="what"><b>${esc(c.card)}</b></div><div class="rt">${money(c.dollars)}</div></div>`).join("")}
+    <p class="muted" style="margin:10px 0 0">${esc(p.note || "")}</p>`);
+}
+
+// The totals across every card, in the same tiles as the first screen.
+function rewardTiles() {
+  if (!intel || intel.error) return "";
+  const t = intel.data.totals;
+  return `<div class="kpis" style="margin-bottom:10px">
+    <div class="kpi"><span>Points & miles held</span><b>${t.points_held_value ? money(t.points_held_value) : "–"}</b></div>
+    <div class="kpi"><span>Rewards earned a year</span><b style="color:var(--good)">${money(t.rewards_earned_a_year)}</b></div>
+    <div class="kpi"><span>Cash back a year</span><b>${money(t.cash_back_a_year)}</b></div>
+    <div class="kpi"><span>${t.bonuses_open ? `Welcome bonus${t.bonuses_open === 1 ? "" : "es"} (${t.bonuses_open}), to spend` : "Welcome bonuses"}</span><b>${t.bonuses_open ? money(t.bonus_left_to_spend) : "None open"}</b></div>
+    <div class="kpi"><span>Missed (30 days)</span><b style="color:${t.missed_30_days ? "var(--warn)" : "var(--good)"}">${money(t.missed_30_days || 0)}</b></div></div>`;
 }
 
 function awardCard(r) {
@@ -407,42 +488,28 @@ function awardCard(r) {
       <label class="fld"><span>Cabin</span><select id="a_cabin"><option value=""${pick("")}>My usual</option><option value="economy"${pick("economy")}>Economy</option><option value="premium"${pick("premium")}>Premium economy</option><option value="business"${pick("business")}>Business</option><option value="first"${pick("first")}>First</option></select></label></div>
       <p style="margin:10px 0 0"><button class="btn solid" id="a_go">Find award seats</button></p>`;
   const best = awardResult && awardResult.verdict && awardResult.verdict.text ? `<p class="pick">${esc(awardResult.verdict.text)}</p>` : "";
-  const body = a.ready ? form + (awardError ? `<p class="err" style="padding:8px 0 0">${esc(awardError)}</p>` : "") + best + rows + notes :
-    `<p class="muted">${esc(a.setup || "Award search isn't set up.")}</p>
-     <p class="muted">It is your own Seats.aero Pro subscription, for personal use. Buddy sends it only the two airports and the dates.</p>`;
-  return card("Award flights", `<p class="muted" style="margin:-6px 0 8px">Seats you could book with miles, beside the cash fare, so you see what a mile is worth on that trip. Buddy never transfers points or books.</p>` + body);
-}
-
-function adviceCard(r) {
-  if (!r.advice || !r.advice.length) return "";
-  return card("What Buddy would do", r.advice.map((a) => `<p style="margin:0 0 8px">${esc(a.text)}</p>`).join("") +
-    '<p class="muted" style="margin:0;font-size:12px">Worked out from your own spending and balances. Ask Buddy in chat for the research behind a choice.</p>');
+  if (!a.ready) return `<p class="muted" style="margin:0 2px 12px">Award flights (seats you could book with miles, beside the cash fare) need your own Seats.aero subscription. Ask Buddy "set up award flights" when you want them.</p>`;
+  const body = `<details class="add" style="border-top:0;margin-top:0;padding-top:0"${awardResult || awardError ? " open" : ""}><summary>Look for award seats</summary>` + form + `</details>` +
+    (awardError ? `<p class="err" style="padding:8px 0 0">${esc(awardError)}</p>` : "") + best + rows + notes;
+  return card("Award flights", `<p class="muted" style="margin:-6px 0 8px">Ask Buddy ("award seats JFK to Paris in March"), or look here. Seats you could book with miles, beside the cash fare, so you see what a mile is worth on that trip. Buddy never transfers points or books.</p>` + body);
 }
 
 function rewardsTab() {
   if (!rewards) { loadRewards(); return '<p class="muted">Loading…</p>'; }
   if (rewards.error) return `<p class="err">${esc(rewards.error)}</p>`;
-  return adviceCard(rewards) + bonusCards(rewards) + pointsCard(rewards) + awardCard(rewards);
+  return rewardTiles() + suggestCard((x) => x.see === "rewards" || x.see === "missed", 4, "What Buddy suggests for your rewards") +
+    pointsCard(rewards) + bonusCards(rewards) + awardCard(rewards);
 }
 
 function wireRewards() {
   const val = (id) => ($(id) ? $(id).value.trim() : "");
   const run = async (body, after) => {
-    try { const r = await api("/api/rewards/action", body); if (after) after(r); else { notice(r.text); rewards = null; await loadRewards(); } }
+    try { const r = await api("/api/rewards/action", body); if (after) after(r); else { notice(r.text); rewards = null; intel = null; loadIntel(); await loadRewards(); } }
     catch (e) { if (body.action === "awards") { awardError = e.message; awardResult = null; render(); } else notice(e.message); }
   };
   document.querySelectorAll("[data-bonus]").forEach((el) => el.onclick = () => { const [action, id] = el.dataset.bonus.split(":"); run({ action, which: id }); });
-  document.querySelectorAll("[data-forget]").forEach((el) => el.onclick = () => run({ action: "forget", program: el.dataset.forget }));
-  document.querySelectorAll("[data-setbal]").forEach((el) => el.onclick = () => {
-    $("p_form").open = true; $("p_program").value = el.dataset.setbal; $("p_balance").focus(); $("p_form").scrollIntoView({ block: "center" });
-  });
-  if ($("b_add")) $("b_add").onclick = () => run({ action: "bonus_add", card: val("b_card"), target: Number(val("b_target").replace(/[$,]/g, "")) || null,
-    months: Number(val("b_months")) || 3, starts: val("b_starts"), reward: val("b_reward") });
-  if ($("p_add")) $("p_add").onclick = async () => {
-    const program = val("p_program"), cents = val("p_cents");
-    if (cents) { try { await api("/api/rewards/action", { action: "value", program, cents: Number(cents) }); } catch (e) { notice(e.message); return; } }
-    run({ action: "balance", program, balance: Number(val("p_balance").replace(/,/g, "")) || null, expires: val("p_expires") });
-  };
+  document.querySelectorAll("[data-prog]").forEach((el) => el.onclick = () => openProgram(rewards.points.programs[Number(el.dataset.prog)]));
+  document.querySelectorAll("[data-cash]").forEach((el) => el.onclick = () => openCash(rewards.points));
   if ($("a_go")) $("a_go").onclick = () => {
     const body = { action: "awards", origin: val("a_from").toUpperCase(), destination: val("a_to").toUpperCase(), depart: val("a_day"), depart_to: val("a_day2"), cabin: val("a_cabin") };
     awardAsked = body; $("a_go").disabled = true; $("a_go").textContent = "Looking…";

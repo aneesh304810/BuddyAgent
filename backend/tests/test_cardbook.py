@@ -399,7 +399,27 @@ def test_the_best_new_card_is_worked_out_from_buddys_own_catalog_on_the_owners_r
     assert top["welcome_offer"] == "$200 cash bonus after $500 in 3 months" and top["page"] == SAV
     assert top["verified"] == "2026-12-20" and top["catalog"] == "Buddy's own card catalog"
     assert "Buddy never applies" in got["note"] and "Compared with the best of your own cards" in got["note"]
+    assert (top["more_rewards_a_year"], top["credits_you_would_use"], top["perk_count"]) == (62.57, 0, 0)
     assert cardapi.best_new(mem, TODAY)["cards"] == got["cards"]                       # CardAPI is off: Buddy's own catalog
+    GOLD = "https://www.lakesidecu.org/gold"
+    put(mem, "Lakeside Credit Union", "Dining Gold", GOLD, {                           # a fee card whose credits fit them
+        "card_name": "Gold", "annual_fee": 200, "earn_rates": [rate("dining", 4, GOLD)], "benefits": [
+            {"name": "Dining credit", "amount": 10, "period": "monthly", "kind": "dining", "source": GOLD},
+            {"name": "Resort credit", "amount": 100, "period": "annual", "kind": "hotel", "source": GOLD},   # they don't travel
+            {"name": "Store credit", "amount": 50, "period": "quarterly", "kind": "store", "source": GOLD},  # can't be known
+            {"name": "Rideshare credit", "amount": 200, "period": "once", "kind": "rides", "source": GOLD}],
+        "perks": [{"name": "Lounge access", "source": GOLD}, {"name": "Trip delay cover", "source": GOLD}]})
+    put(mem, "Lakeside Credit Union", "Dining Platinum", GOLD + "2", {                 # more credits than they spend there
+        "card_name": "Platinum", "annual_fee": 95, "earn_rates": [rate("all other purchases", 2.5, GOLD + "2")], "benefits": [
+            {"name": "Restaurant credit", "amount": 9000, "period": "annual", "kind": "dining", "source": GOLD + "2"}]})
+    ranked = {c["card"]: c for c in cardbook.best_new(mem, TODAY, 5)["cards"]}
+    gold = ranked["Dining Gold"]
+    assert (gold["more_rewards_a_year"], gold["credits_you_would_use"], gold["credits_counted"]) == (125.14, 120.0,
+                                                                                                  ["Dining credit"])
+    assert gold["extra_a_year"] == 45.14 and gold["perks"] == ["Lounge access", "Trip delay cover"]   # +125.14 +120 -200
+    plat = ranked["Dining Platinum"]                                                   # capped at a year's dining
+    assert plat["credits_you_would_use"] == 6257.14 and plat["extra_a_year"] == 6205.94   # +43.80 rewards, -95 fee
+    assert [c["card"] for c in cardbook.best_new(mem, TODAY, 5, max_fee=0)["cards"]] == ["Savor Rewards"]
     assert cardapi.matches(mem) == [] and cardapi.values(mem) == {} and cardapi.status(mem)["switched_on"] is False
     empty = Memory(":memory:")
     Money(empty)

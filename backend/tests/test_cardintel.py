@@ -92,7 +92,7 @@ def test_every_answer_has_one_shape_and_the_service_changes_nothing(mem):
         assert got["request"] == request and isinstance(got["notes"], list) and got["data"] not in (None, ""), request
         json.dumps(got)                                               # plain data: any agent or page can take it
     assert mem.db.total_changes == before                             # read-only
-    with pytest.raises(ToolError, match="Card intelligence answers: cards, benefits, unused"):
+    with pytest.raises(ToolError, match="Card intelligence answers: overview, cards, benefits, unused"):
         ask(mem, "apply_for_card", TODAY)
     said = json.loads(cardintel.run_tool(mem, {"request": "cards"}))
     assert said["request"] == "cards" and len(said["data"]) == 3
@@ -186,3 +186,134 @@ def test_offers_partners_and_cards_from_buddys_own_catalog(mem):
     st = ask(mem, "status", TODAY)["data"]
     assert (st["cards"], st["cards_with_benefits"], st["cards_app_seen"], st["bank_feed_through"]) == (3, 3, 1, "2026-12-07")
     assert st["catalog"]["cards"] == 1
+
+
+def test_the_overview_is_every_card_at_once_with_suggestions_ranked_by_what_they_are_worth(mem):
+    got = ask(mem, "overview", TODAY)
+    t = got["data"]["totals"]
+    assert (t["cards"], t["annual_fees"], t["credits_a_year"], t["credits_used_this_year"], t["credits_left_now"]) == (
+        3, 990, 350, 0, 25)
+    assert t["benefits"] == 5 and t["cash_back_a_year"] == 48.0 and t["rewards_earned_a_year"] == 84.0   # $36 points + $48
+    assert t["points_held_value"] == 520.0 and (t["bonuses_open"], t["bonus_left_to_spend"]) == (1, 4000.0)
+    assert t["missed_30_days"] == 6.0 and t["given_back_a_year"] == 84.0 and t["owed"] == 0 and t["interest_a_month"] == 0
+    assert [a["what"] for a in got["data"]["attention"]] == ["credit", "offer", "points", "welcome bonus"]
+    s = got["data"]["suggestions"]
+    kinds = [x["kind"] for x in s]
+    assert kinds[:2] == ["credits_ending", "bonus_short"]                             # what is urgent, first
+    assert s[0]["title"] == "Use $25 of credits before they reset" and s[0]["worth"] == 25 and s[0]["see"] == "coming_up"
+    assert "the first on Dec 31: Digital Entertainment Credit $25" in s[0]["text"]
+    rest = [x for x in s if not x["urgent"]]
+    assert [x["worth"] for x in rest if x["worth"]] == sorted((x["worth"] for x in rest if x["worth"]), reverse=True)
+    fee = next(x for x in s if x["kind"] == "fee" and x["card"] == "American Express Platinum Card")
+    assert fee["title"] == "American Express Platinum Card costs $859 more than it gave back" and fee["worth"] == 859.0
+    assert "Its $895 fee against $0 of credits used and about $36 of rewards." in fee["text"]
+    assert "ask the issuer about a lower-fee version" in fee["text"]
+    enroll = next(x for x in s if x["kind"] == "enroll")
+    assert enroll["title"] == "1 credit worth $300 a year needs enrolling first"
+    assert "Digital Entertainment Credit (American Express Platinum Card)" in enroll["text"]
+    switch = next(x for x in s if x["kind"] == "switch")
+    assert switch["title"] == "Use Chase Sapphire Preferred for eating out" and switch["worth"] == 73.0
+    assert "against 1% on American Express Platinum Card" in switch["text"] and switch["see"] == "missed"
+    unused = next(x for x in s if x["kind"] == "credits_unused")
+    assert unused["title"] == "$300 of this year's credits haven't been used"
+    lapse = next(x for x in s if x["kind"] == "points_lapsing")
+    assert lapse["title"] == "12,000 Delta SkyMiles lapse on Jan 10" and lapse["worth"] == 120.0
+    assert all(x["title"] and x["text"] and x["see"] for x in s) and "interest" not in kinds
+    p = got["data"]["points"]
+    assert [(x["name"], x["known"], x["points"], x["value"]) for x in p["programs"]] == [
+        ("Delta SkyMiles", True, 52000.0, 520.0), ("Amex Membership Rewards", False, 3600, 36.0)]
+    assert got["data"]["bonuses"][0]["card"].startswith("Chase Sapphire Preferred")
+    assert any("estimates" in n for n in got["notes"])
+
+
+def test_perks_that_must_be_switched_on_are_named_once(mem):
+    b = Benefits(mem)
+    row = mem.db.execute("SELECT card_key, data FROM fin_card_catalog WHERE card_key LIKE '%platinum%'").fetchone()
+    data = json.loads(row["data"])
+    data["perks"] += [{"name": "Priority Pass Select", "what": "Lounge visits after you enroll with the issuer.", "source": AMEX},
+                      {"name": "Hilton Honors Gold status", "what": "Enrollment required.", "source": AMEX}]
+    mem.db.execute("UPDATE fin_card_catalog SET data = ? WHERE card_key = ?", (json.dumps(data), row["card_key"]))
+    s = next(x for x in ask(mem, "overview", TODAY)["data"]["suggestions"] if x["kind"] == "perks_enroll")
+    assert s["title"] == "2 perks you have to switch on once" and s["worth"] is None
+    assert "Priority Pass Select (American Express Platinum Card); Hilton Honors Gold status" in s["text"]
+    assert b.dashboard(TODAY)["cards"]
+
+
+def test_new_cards_come_from_what_the_owner_pays_and_owes(mem):
+    SAV, FEE = "https://www.capitalone.com/savor/", "https://www.lakesidecu.org/elite"
+    rate = lambda cat, r, src: {"category": cat, "rate": r, "unit": "percent", "reward": "cash back", "source": src}  # noqa: E731
+    cardbook._ready(mem)
+    for issuer, name, url, fee, rates in (
+            ("Capital One, National Association", "Savor Rewards", SAV, 0, [rate("dining", 4, SAV)]),
+            ("Lakeside Credit Union", "Dining Elite", FEE, 20, [rate("dining", 6, FEE)])):
+        mem.db.execute(
+            "INSERT INTO cb_cards (slug, issuer, name, url, domain, listed, details, status, read_at, listed_at) VALUES "
+            "(?, ?, ?, ?, ?, '{}', ?, 'read', '2026-12-20T09:00:00+00:00', '2026-12-01')",
+            (cardbook._slug(issuer, name), issuer, name, url, cardbook.site_of(url),
+             json.dumps(bmod.clean_catalog({"card_name": name, "annual_fee": fee, "earn_rates": rates},
+                                           [cardbook.site_of(url)]))))
+    got = ask(mem, "new_cards", TODAY)
+    d = got["data"]
+    assert d["because"] == [
+        "You pay $990 a year in annual fees; your cards gave back about $84 in credits used and rewards earned.",
+        "No interest is being paid on your cards, so rewards and fees are what a new card can improve."]
+    assert [(c["card"], c["kind"]) for c in d["cards"]] == [("Dining Elite", "rewards"), ("Savor Rewards", "rewards")]
+    elite, savor = d["cards"]
+    assert elite["extra_a_year"] > savor["extra_a_year"] and elite["annual_fee"] == 20 and savor["annual_fee"] == 0
+    assert elite["why"].startswith("Earns about $") and "more than the best of your cards on eating out" in elite["why"]
+    assert ". After its $20 annual fee, about $" in elite["why"] and elite["why"].endswith("a year better.")
+    assert savor["why"].endswith("on eating out, with no annual fee.") and savor["page"] == SAV
+    assert savor["read_on"] == "2026-12-20"
+    mem.db.execute("UPDATE cb_cards SET details = ? WHERE name = 'Savor Rewards'", (json.dumps(bmod.clean_catalog(
+        {"card_name": "Savor", "annual_fee": 0, "earn_rates": [rate("dining", 3.2, SAV)]}, ["capitalone.com"])),))
+    few = ask(mem, "new_cards", TODAY)                                 # $7 a year isn't worth a new account
+    assert [c["card"] for c in few["data"]["cards"]] == ["Dining Elite"]
+    mem.db.execute("UPDATE cb_cards SET details = ? WHERE name = 'Savor Rewards'", (json.dumps(bmod.clean_catalog(
+        {"card_name": "Savor", "annual_fee": 0, "earn_rates": [rate("dining", 4, SAV)]}, ["capitalone.com"])),))
+    assert d["catalog"] == {"cards": 2, "read": 2} and any("Buddy never applies" in n for n in got["notes"])
+    top = next(x for x in ask(mem, "overview", TODAY)["data"]["suggestions"] if x["kind"] == "new_card")
+    assert top["title"].startswith("A new card could add about $") and top["text"].startswith("Dining Elite: ")
+
+    from buddy import debt                                              # a card that carries interest: that comes first
+    debt._ready(mem)
+    card_id = mem.db.execute(
+        "INSERT INTO fin_cards (key, name, issuer, last4, statement_date, statement_balance, minimum_due, credit_limit, "
+        "apr, updated_at) VALUES ('citi|7001', 'Double Cash', 'Citi', '7001', '2026-12-20', 4000, 120, 10000, 24.99, "
+        "'2026-12-20')").lastrowid
+    debt.record_interest(mem, f"card:{card_id}", "2026-11", 80, "statement")
+    debt.record_interest(mem, f"card:{card_id}", "2026-12", 82, "statement")
+    mem.db.execute("INSERT INTO fin_debt_offers (kind, issuer, product, intro_apr, intro_months, fee_pct, apr_low, apr_high, "
+                   "source, url, as_of, created_at) VALUES ('balance_transfer', 'Discover Bank', 'Discover it', 0, 18, 3, 18, "
+                   "27, 'cfpb', 'https://www.discover.com/x', '2026-06-30', '2026-12-01')")
+    got = ask(mem, "new_cards", TODAY)
+    assert any(line.startswith("You carry a balance on 1 card at about 24.99%: about $") for line in got["data"]["because"])
+    first = got["data"]["cards"][0]
+    assert first["kind"] == "transfer" and first["saves"] > 0 and "Moving Double Cash's $4,000 from 24.99% saves about" in first["why"]
+    over = ask(mem, "overview", TODAY)["data"]
+    assert over["suggestions"][0]["kind"] in ("credits_ending", "interest", "bonus_short")
+    interest = next(x for x in over["suggestions"] if x["kind"] == "interest")
+    assert interest["urgent"] and "Paying it down beats any card's rewards." in interest["text"] and interest["see"] == "new_cards"
+    assert not any(x["kind"] == "new_card" for x in over["suggestions"]) and over["totals"]["owed"] == 4000
+
+
+def test_which_card_to_use_comes_from_where_the_money_goes_and_the_card_used_there_now(mem):
+    spend(mem, 900, "2026-12-01", 120, "0457", "food", "Cafe")        # some dining already on the right card
+    spend(mem, 901, "2026-12-02", 500, "9001", "transfer", "PAYMENT THANK YOU")   # not a purchase
+    got = ask(mem, "spending_plan", TODAY)
+    kinds = {k["kind"]: k for k in got["data"]["kinds"]}
+    assert list(kinds) == ["dining", "other"]                          # most money first
+    dining = kinds["dining"]
+    assert dining["label"] == "Dining" and dining["spend_a_year"] == round(3720 * 365 / 354, 2)
+    assert dining["use"] == {"card": "Chase Sapphire Preferred", "last4": "0457", "worth_pct": 3.0, "rate": "3x"}
+    assert dining["using"] == {"card": "American Express Platinum Card", "last4": "9001", "worth_pct": 1.0, "share": 97}
+    assert not dining["already_best"] and dining["extra_a_year"] == round(3600 * 0.02 * 365 / 354, 2)
+    other = kinds["other"]
+    assert other["use"]["card"] == "Citi Double Cash" and other["use"]["rate"] == "2%" and other["already_best"]
+    assert other["extra_a_year"] == 0 and got["data"]["extra_a_year"] == dining["extra_a_year"] and got["data"]["days"] == 354
+    wallet = {w["card"]: w["use_for"] for w in got["data"]["wallet"]}
+    assert wallet == {"Chase Sapphire Preferred": ["eating out"], "Citi Double Cash": ["everyday purchases"],
+                      "American Express Platinum Card": []}
+    assert any(n.startswith("American Express Platinum Card: not your best card for any kind of spending") for n in got["notes"])
+    assert ask(mem, "overview", TODAY)["data"]["spending_plan"]["kinds"][0]["kind"] == "dining"
+    empty = Memory(":memory:")
+    assert ask(empty, "spending_plan", TODAY)["data"]["kinds"] == []

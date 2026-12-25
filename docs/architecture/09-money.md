@@ -97,8 +97,10 @@ flowchart LR
     cardintel_py --> awards_py
     cardintel_py --> benefits_py
     cardintel_py --> card_optimizer_py
+    cardintel_py --> cardapi_py
     cardintel_py --> cardapp_py
     cardintel_py --> cardbook_py
+    cardintel_py --> debt_py
     cardintel_py --> rewards_py
     credit_py --> benefits_py
     credit_py --> finance_py
@@ -462,11 +464,16 @@ It makes no outside call and changes nothing: every answer is put together from 
 keep on this server, by code, with where each part came from and how old it is.
 
   request      what it answers                                                        from
+  overview     the first screen: totals across every card, what needs attention,       all of the below
+               ranked suggestions and new cards worth a look
   cards        the owner's cards: fee, credits tracked, perks, when last read          benefits.py
   benefits     one card: credits (used, left, ends), perks, earn rates, offers         benefits.py, cardapp.py
   unused       tracked credits with money left this period, soonest end first         benefits.py
   expiring     what runs out within N days: credits, offers, points, welcome bonuses   + cardapp.py, rewards.py
   best_card    the best of the owner's cards for a kind of spending                    card_optimizer.py
+  spending_plan  which card to use for each kind of spending, from where the owner's   rewards.py, the bank feed
+               money actually goes and which card they use there now, with what
+               switching is worth a year
   points       points and cash back per program (estimates) and their value            rewards.py
   portfolio    each card's fee against the credits used and rewards earned this year   all of the above
   compare      two or more cards side by side, from Buddy's own catalog                cardbook.py, benefits.py
@@ -474,13 +481,20 @@ keep on this server, by code, with where each part came from and how old it is.
   partners     which card points move to which airline programs (no rates)             awards.py
   catalog      a card in Buddy's own catalog of US cards, or a search of it            cardbook.py
   advice       what Buddy would do next, worked out from the owner's own numbers       rewards.py
+  new_cards    new cards worth a look, from what the owner pays and owes today:         cardbook.py, debt.py
+               a 0% transfer when a card carries interest, else cards that earn
+               more on their real spending, after the fee
   status       how complete and how fresh all of this is                               all of the above
 
 Every answer is {"request", "as_of", "data", "notes"}: "notes" says what is an estimate and what couldn't be
 known. Nothing here is advice to buy or apply; Buddy never enrolls, transfers, redeems, books or buys.
+Summary first: `overview` is what a page or an agent shows before anything else, across all cards at once; the
+other requests are where it drills down. Nothing is entered by hand: every figure comes from the owner's
+connected cards, their issuers' pages, the bank feed and Buddy's own catalog. (Reading what is owed lets the debt
+engine bring its own interest tally up to date from the bank feed, as it does wherever it is read.)
 ```
 
-- Uses: awards.py, benefits.py, card_optimizer.py, cardapp.py, cardbook.py, memory.py, rewards.py, tools.py
+- Uses: awards.py, benefits.py, card_optimizer.py, cardapi.py, cardapp.py, cardbook.py, debt.py, memory.py, rewards.py, tools.py
 
 ### credit.py
 
