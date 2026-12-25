@@ -158,7 +158,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide | debt.py |
 | `card_catalog` | The owner's CardAPI catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, point values), kept on Buddy's server and matched ther | status, matches, confirm, reject, card, best_new, refresh | cardapi.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
-| `rewards` | The owner's credit card welcome bonuses, the points and miles they hold, and award flights | overview, advice, bonus_add, bonus_spent, bonus_done, bonus_drop, balance, forget, value, awards | rewards.py |
+| `rewards` | The owner's credit card welcome bonuses, the points and miles they hold, and award flights | overview, advice, bonus_add, bonus_spent, bonus_done, bonus_drop, bonus_track, bonus_skip, balance, forget, value, awards | rewards.py |
 | `cost_report` | What running Buddy costs this month, all in, service by service: Claude, the server (DigitalOcean), Zapier, Plaid (banks connected and calls), speech to text an | - | finops.py |
 | `card_benefits` | The user's credit card credits and perks that expire (store, travel, dining, streaming credits...) and their wish list | add, list, used, remove, wish_add, wishes, wish_remove, plan, lookup, lookup_all, setup, add_from_catalog, deals, cards, name_card | benefits.py |
 | `cancel_subscription` | The subscription cancel service | review, start, status, check | subcancel.py |
@@ -429,6 +429,13 @@ Rewards: welcome bonuses, and the points and miles the owner holds. Advice only;
                  7 and 3 days before the deadline, the first two only when the pace falls short, each said once; one
                  message when the target is reached and one if the deadline passes without it. The issuer decides
                  what counts, so Buddy says "should", never "has".
+  without asking Buddy already has the cards (connected banks), each card's published earn rates (benefits.py,
+                 the card catalog) and every purchase (bank feed), so it works out for itself: the points each
+                 purchase earned on the card it was put on (points), carried forward from the last known
+                 balance; where another of the owner's cards would have earned more (switches); and a welcome
+                 bonus to track when a card looks new and its catalog match publishes one (bonus_suggestions:
+                 proposed, tracked only after a yes). All estimates, and they say so: the bank feed carries no
+                 points balance, limited offers aren't counted, redemptions aren't seen.
   balances       Points and miles per program: what the owner tells Buddy ("I have 182,000 Amex points"), a
                  screenshot they share, and the programs' own emails, each read once by Claude (personal details
                  go to Claude only) and only when the email shows a number of points or miles. No program is

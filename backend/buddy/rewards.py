@@ -7,6 +7,13 @@
                  7 and 3 days before the deadline, the first two only when the pace falls short, each said once; one
                  message when the target is reached and one if the deadline passes without it. The issuer decides
                  what counts, so Buddy says "should", never "has".
+  without asking Buddy already has the cards (connected banks), each card's published earn rates (benefits.py,
+                 the card catalog) and every purchase (bank feed), so it works out for itself: the points each
+                 purchase earned on the card it was put on (points), carried forward from the last known
+                 balance; where another of the owner's cards would have earned more (switches); and a welcome
+                 bonus to track when a card looks new and its catalog match publishes one (bonus_suggestions:
+                 proposed, tracked only after a yes). All estimates, and they say so: the bank feed carries no
+                 points balance, limited offers aren't counted, redemptions aren't seen.
   balances       Points and miles per program: what the owner tells Buddy ("I have 182,000 Amex points"), a
                  screenshot they share, and the programs' own emails, each read once by Claude (personal details
                  go to Claude only) and only when the email shows a number of points or miles. No program is
@@ -109,6 +116,22 @@ POINTS_NUMBER = re.compile(r"(?i)(\d{1,3}(?:,\d{3})+|\d{4,8})\s*(?:points|miles|
 BALANCE_WORDS = re.compile(r"(?i)\b(balance|statement|summary|you have|your (points|miles|avios)|total (points|miles)|"
                            r"available (points|miles)|expir)")
 RECENT_DAYS = 120                  # older emails aren't read: a newer statement will come
+EARN_DAYS = 365                    # points earned from spending are estimated over this window
+SWITCH_DAYS = 90                   # card-switch advice looks at this many days of purchases
+SWITCH_WORTH = 25.0                # and speaks only of a switch worth at least this many dollars a year
+NEW_CARD_GAP = 45                  # a card is "new" when the feed began at least this many days before its first purchase
+NO_BONUS_KEY = "rewards:no_bonus"  # cards (last 4) the owner said not to propose a welcome bonus for
+# A card's points belong to a program: named by the reward itself, else by the co-brand in the card's name, else by
+# the bank that issues it.
+COBRANDS = [("delta", r"\bdelta\b|skymiles"), ("united", r"\bunited\b|mileageplus"),
+            ("american", r"aadvantage|american airlines"), ("southwest", r"southwest|rapid rewards"),
+            ("alaska", r"\balaska\b|atmos"), ("jetblue", r"jetblue"), ("marriott", r"marriott|bonvoy"),
+            ("hilton", r"hilton"), ("hyatt", r"hyatt"), ("ihg", r"\bihg\b"), ("aeroplan", r"aeroplan"),
+            ("british", r"british airways|avios"), ("flyingblue", r"flying blue|air france|klm"),
+            ("virginatlantic", r"virgin atlantic")]
+ISSUERS = [("amex_mr", r"american express|\bamex\b|membership rewards|\bmr\b"),
+           ("chase_ur", r"\bchase\b|sapphire|ultimate rewards|\bur\b"), ("capital_one", r"capital one|venture"),
+           ("citi_ty", r"\bciti\b|thank ?you|strata"), ("bilt", r"\bbilt\b"), ("wells_fargo", r"wells fargo|autograph")]
 USUAL_DAYS = 60                    # "your usual card spending" is the average of this many days
 NOT_PURCHASES = ("fees", "cash", "transfer", "transfers", "income", "loans")   # never count toward a bonus
 KEEP_CLOSED_DAYS = 365             # an earned or missed bonus is deleted this long after it closed
@@ -158,6 +181,19 @@ def program_of(text: str) -> tuple[str, str, str]:
             return key, name, kind
     key = re.sub(r"[^a-z0-9]+", "_", said.lower()).strip("_")[:40] or "other"
     return key, said[:60], "other"
+
+
+def card_program(card: str, reward: str) -> tuple[str, str, str]:
+    """(key, name, kind) of the program a card's points or miles belong to."""
+    for key, name, kind, words in PROGRAMS:
+        if re.search(words, reward, re.I):
+            return key, name, kind
+    for hints in (COBRANDS, ISSUERS):
+        for key, words in hints:
+            if re.search(words, f"{card} {reward}", re.I):
+                return key, *BY_KEY[key]
+    name = " ".join(f"{card} {reward}".split())[:60]
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "other", name, "other"
 
 
 def add_months(day: date, months: int) -> date:
@@ -546,6 +582,209 @@ class Rewards:
         self.memory.set("rewards:last_record", str(done_to))
         return saved
 
+    # --- from what Buddy already has: the cards, their published earn rates and the bank feed -------------
+    def _earning_cards(self) -> list[dict]:
+        """Each of the owner's cards with its plain earn rate per kind of spending (offers limited to a portal,
+        one merchant, a cap or rotating categories are left out, as in the card optimizer)."""
+        try:
+            from .benefits import Benefits  # noqa: PLC0415
+            from .card_optimizer import RESTRICTED, rate_value, spend_kind  # noqa: PLC0415
+            b = Benefits(self.memory)
+            cards = b.cards_overview()
+        except Exception:  # noqa: BLE001 - no cards known yet
+            return []
+        out = []
+        for c in cards:
+            saved = b.cached(c["card"], days=10 ** 5, any_version=True) or {}
+            plain: dict[str, dict] = {}
+            for r in saved.get("earn_rates", []):
+                kind = spend_kind(str(r.get("category") or ""))
+                if not kind or RESTRICTED.search(f"{r.get('category') or ''} {r.get('note') or ''}"):
+                    continue
+                if kind not in plain or rate_value(r) > rate_value(plain[kind]):
+                    plain[kind] = r
+            out.append({"card": c["card"], "last4": c.get("last4") or "", "rates": plain,
+                        "value": {k: self._percent(c["card"], r, rate_value(r)) for k, r in plain.items()}})
+        return out
+
+    def _percent(self, card: str, r: dict, published: float) -> float:
+        """What a rate is worth as a percent of the purchase: points at the owner's own value for that program
+        when they gave one, else as the card optimizer values them."""
+        unit = str(r.get("unit") or "").lower()
+        if "percent" in unit or unit.startswith("%") or "cash" in str(r.get("reward") or "").lower():
+            return published
+        mine = self._own_values().get(card_program(card, str(r.get("reward") or "points"))[0])
+        return float(r.get("rate") or 0) * float(mine) if mine else published
+
+    def _ledger(self, today: date, days: int = EARN_DAYS) -> dict:
+        """Every card purchase of the window with what it earned on the card it was put on: points per program,
+        or cash back. Returns come off. An estimate: the issuer's own count can differ."""
+        from .card_optimizer import transaction_kind  # noqa: PLC0415
+        cards = self._earning_cards()
+        by4 = {c["last4"]: c for c in cards if c["last4"]}
+        try:
+            rows = [dict(r) for r in self.memory.db.execute(
+                "SELECT day, amount, merchant, category, card, COALESCE(detail, '') AS detail FROM transactions "
+                "WHERE day > ? AND day <= ? AND currency = 'USD' AND card != '' ORDER BY day",
+                ((today - timedelta(days=days)).isoformat(), today.isoformat()))]
+        except Exception:  # noqa: BLE001
+            rows = []
+        entries = []
+        for t in rows:
+            c = by4.get(str(t["card"])[-4:])
+            if not c or t["category"] in NOT_PURCHASES:
+                continue
+            kind = transaction_kind(t)
+            r = c["rates"].get(kind) or c["rates"].get("other")
+            if not r:
+                continue
+            unit, rate = str(r.get("unit") or "").lower(), float(r.get("rate") or 0)
+            cash = "percent" in unit or unit.startswith("%") or "cash" in str(r.get("reward") or "").lower()
+            entries.append({"day": t["day"], "card": c["card"], "last4": c["last4"], "kind": kind, "amount": t["amount"],
+                            "program": None if cash else card_program(c["card"], str(r.get("reward") or "points")),
+                            "earned": t["amount"] * rate / 100 if cash else t["amount"] * rate})
+        return {"entries": entries, "cards": cards, "days": days,
+                "from": min((e["day"] for e in entries), default=""),
+                "no_rates": sorted({c["card"] for c in cards if c["last4"] and not c["rates"]})}
+
+    def points(self, today: date | None = None) -> dict:
+        """Points and miles per program without asking the owner for anything: the balance when one is known,
+        what their spending has earned since then (so the balance carries itself forward), and what it earned over
+        the last EARN_DAYS when no balance is known. The bank feed carries no points balance, so this is an
+        estimate and says so."""
+        today = today or local_now().date()
+        led = self._ledger(today)
+        known = {b["program"]: b for b in self.balances()}
+        rows: dict[str, dict] = {}
+        for e in led["entries"]:
+            if not e["program"]:
+                continue
+            key, name, kind = e["program"]
+            row = rows.setdefault(key, {"program": key, "name": name, "kind": kind, "earned": 0.0, "since": 0.0,
+                                        "cards": {}})
+            row["earned"] += e["earned"]
+            row["cards"][e["card"]] = row["cards"].get(e["card"], 0.0) + e["earned"]
+            if key in known and e["day"] > known[key]["as_of"]:
+                row["since"] += e["earned"]
+        for key, b in known.items():
+            rows.setdefault(key, {"program": key, "name": b["name"], "kind": b["kind"], "earned": 0.0, "since": 0.0,
+                                  "cards": {}})
+        out = []
+        for key, row in rows.items():
+            b = known.get(key)
+            cents, basis = self.cents(key, row["name"])
+            earned, since = max(0.0, round(row["earned"])), max(0.0, round(row["since"]))
+            now = (b["balance"] + since) if b else None
+            out.append({"program": key, "name": row["name"], "kind": row["kind"], "known": bool(b),
+                        "balance": b["balance"] if b else None, "as_of": b["as_of"] if b else "",
+                        "source": b["source"] if b else "", "expires": b["expires"] if b else "",
+                        "expiring": b["expiring"] if b else None, "earned_since": since if b else None,
+                        "estimate_now": now, "earned_year": earned, "cents": cents, "basis": basis,
+                        "value": round((now if b else earned) * cents / 100, 2),
+                        "cards": sorted(({"card": k, "points": round(v)} for k, v in row["cards"].items() if v > 0),
+                                        key=lambda x: -x["points"])})
+        out.sort(key=lambda r: -r["value"])
+        cash: dict[str, float] = {}
+        for e in led["entries"]:
+            if not e["program"]:
+                cash[e["card"]] = cash.get(e["card"], 0.0) + e["earned"]
+        return {"programs": out, "days": led["days"], "from": led["from"], "no_rates": led["no_rates"],
+                "cash_back": {"total": round(max(0.0, sum(cash.values())), 2),
+                              "cards": sorted(({"card": k, "dollars": round(v, 2)} for k, v in cash.items() if v > 0),
+                                              key=lambda x: -x["dollars"])},
+                "note": "Estimated from each card's published earn rates and your purchases in the bank feed. Offers "
+                        "limited to a portal, one merchant, a cap or rotating categories aren't counted, and points "
+                        "you redeemed, moved or got as a bonus aren't seen. The issuer's own count is the real one."}
+
+    def switches(self, today: date | None = None, days: int = SWITCH_DAYS) -> list[dict]:
+        """Where another of the owner's own cards would have earned more, by kind of spending, with what the
+        switch is worth a year (points at what they're valued at)."""
+        today = today or local_now().date()
+        led = self._ledger(today, days)
+        cards = [c for c in led["cards"] if c["value"]]
+        by_name = {c["card"]: c for c in cards}
+
+        def worth(c: dict, kind: str) -> float:
+            return c["value"].get(kind) or c["value"].get("other") or 0.0
+        groups: dict[tuple, dict] = {}
+        for e in led["entries"]:
+            used = by_name.get(e["card"])
+            if not used or len(cards) < 2:
+                continue
+            best = max(cards, key=lambda c: worth(c, e["kind"]))
+            gap = worth(best, e["kind"]) - worth(used, e["kind"])
+            if gap <= 0 or best["card"] == used["card"]:
+                continue
+            g = groups.setdefault((e["kind"], used["card"], best["card"]),
+                                  {"kind": e["kind"], "used": used["card"], "better": best["card"], "spend": 0.0,
+                                   "lost": 0.0, "used_pct": round(worth(used, e["kind"]), 2),
+                                   "better_pct": round(worth(best, e["kind"]), 2)})
+            g["spend"] += e["amount"]
+            g["lost"] += e["amount"] * gap / 100
+        out = []
+        for g in groups.values():
+            yearly = round(g["lost"] * 365 / days, 2)
+            if yearly >= SWITCH_WORTH:
+                out.append({**g, "spend": round(g["spend"], 2), "lost": round(g["lost"], 2), "yearly": yearly, "days": days})
+        return sorted(out, key=lambda g: -g["yearly"])[:3]
+
+    def bonus_suggestions(self, today: date | None = None) -> list[dict]:
+        """A card that looks new (its first purchase in the feed is recent, and the feed goes back further than
+        that) whose catalog match publishes a welcome offer: proposed for tracking, never tracked without a yes.
+        The owner's own offer can differ from the published one, and the proposal says so."""
+        today = today or local_now().date()
+        try:
+            from . import cardapi  # noqa: PLC0415
+            matched = [m for m in cardapi.matches(self.memory) if m["status"] == "confirmed" and m["last4"]]
+            firsts = {r["last4"]: r["first"] for r in self.memory.db.execute(
+                "SELECT substr(card, -4) AS last4, MIN(day) AS first FROM transactions WHERE card != '' GROUP BY 1")}
+            oldest = min(firsts.values(), default="")
+        except Exception:  # noqa: BLE001 - no catalog or no feed yet
+            return []
+        tracked = {r["last4"] for r in self.memory.db.execute("SELECT last4 FROM rw_bonuses")}
+        skip = set(self._kv_list(NO_BONUS_KEY))
+        out = []
+        for m in matched:
+            first = firsts.get(m["last4"])
+            if not first or m["last4"] in tracked or m["last4"] in skip:
+                continue
+            try:
+                info = cardapi.card_info(self.memory, m["slug"])
+            except ToolError:
+                continue
+            target, months = info.get("signup_min_spend"), info.get("signup_min_spend_months")
+            if not target or not months:
+                continue
+            opened = date.fromisoformat(first)
+            deadline = add_months(opened, int(months))
+            # new only if the feed was already running well before this card's first purchase
+            if deadline < today or not oldest or (opened - date.fromisoformat(oldest)).days < NEW_CARD_GAP:
+                continue
+            bonus = info.get("signup_bonus")
+            reward = (f"{float(bonus):,.0f} {info.get('reward_currency_name') or 'points'}"
+                      if isinstance(bonus, (int, float)) else str(bonus or ""))[:80]
+            out.append({"card": m["card"], "last4": m["last4"], "starts": first, "target": float(target),
+                        "months": int(months), "deadline": deadline.isoformat(), "reward": reward,
+                        "page": info.get("page") or "", "verified": str(info.get("last_verified") or "")[:10],
+                        "text": f"{m['card']} ending {m['last4']} looks new: its first purchase was {_nice(first)}. "
+                                f"The published welcome offer is {reward or 'a bonus'} after {_money(float(target))} in "
+                                f"{int(months)} months, so by {_nice(deadline)}. Your own offer may differ. Track it?"})
+        return out
+
+    def _kv_list(self, key: str) -> list:
+        try:
+            got = json.loads(self.memory.get(key) or "[]")
+            return got if isinstance(got, list) else []
+        except ValueError:
+            return []
+
+    def bonus_skip(self, last4: str) -> str:
+        last4 = re.sub(r"\D", "", str(last4 or ""))[-4:]
+        if len(last4) != 4:
+            raise ToolError("Which card? Give its last 4 digits.")
+        self.memory.set(NO_BONUS_KEY, json.dumps(sorted(set(self._kv_list(NO_BONUS_KEY)) | {last4})))
+        return f"OK, I won't suggest a welcome bonus for the card ending {last4} again."
+
     # --- what Buddy would do, worked out here ---------------------------------------------------------
     def usual_daily(self, today: date | None = None) -> float | None:
         """What the owner puts on all their cards on an average day (purchases less returns, the last USUAL_DAYS)."""
@@ -597,6 +836,23 @@ class Rewards:
                         "what you'd spend anyway on this card first.")
                 kind = "bonus_keep"
             out.append({"kind": kind, "card": b["card"], "text": text})
+        labels = {"groceries": "groceries", "gas": "gas", "dining": "eating out", "travel": "travel",
+                  "transit": "transit and rides", "streaming": "streaming", "drugstores": "drugstores",
+                  "other": "everyday purchases"}
+        for g in self.switches(today):
+            out.append({"kind": "switch", "card": g["better"],
+                        "text": f"Use {g['better']} for {labels.get(g['kind'], g['kind'])}: it earns about "
+                                f"{g['better_pct']:g}% there, against {g['used_pct']:g}% on {g['used']}, where "
+                                f"{_money(round(g['spend']))} of it went in the last {g['days']} days. Worth about "
+                                f"{_money(round(g['yearly']))} a year."})
+        for p in self.points(today)["programs"]:
+            if p["known"] or p["earned_year"] * p["cents"] / 100 < 100:
+                continue
+            out.append({"kind": "balance", "program": p["program"],
+                        "text": f"Your spending earned about {p['earned_year']:,.0f} {p['name']} in the last year "
+                                f"(about {_money(p['earned_year'] * p['cents'] / 100)}), but the bank feed doesn't "
+                                "show what you hold. Tell me the balance once, or share a screenshot, and I'll keep "
+                                "it running from there and look for good uses."})
         for b in self.balances():
             if not b["expires"] or b["balance"] <= 0:
                 continue
@@ -618,6 +874,7 @@ class Rewards:
                     "SELECT id, card, reward, target, deadline, status FROM rw_bonuses WHERE status != 'open' "
                     "ORDER BY id DESC LIMIT 10")],
                 "balances": held, "total_value": round(sum(b["value"] for b in held), 2), "advice": self.advice(today),
+                "points": self.points(today), "suggestions": self.bonus_suggestions(today),
                 "note": "Dollar values are points times cents a point; each line says where its figure comes from. "
                         "Buddy never transfers, redeems or books."}
 
@@ -626,12 +883,28 @@ class Rewards:
         lines = []
         for b in v["bonuses"]:
             lines.append(f"Welcome bonus, {b['card']}" + (f" ({b['reward']})" if b["reward"] else "") + f": {b['say']}")
-        if v["balances"]:
-            lines.append(f"Points and miles: about {_money(v['total_value'])} in all.")
-            for b in v["balances"]:
-                lines.append(f"- {b['balance']:,.0f} {b['name']}, about {_money(b['value'])} at "
-                             f"{said_cents(b['cents'])} each ({b['basis']}), as of {_nice(b['as_of'])}"
-                             + (f"; {(b['expiring'] or b['balance']):,.0f} lapse {_nice(b['expires'])}" if b["expires"] else ""))
+        for s in v["suggestions"]:
+            lines.append(f"A welcome bonus to track? {s['text']}")
+        pts = v["points"]
+        if pts["programs"]:
+            lines.append("Points and miles (estimates from your cards' earn rates and your purchases; the bank feed "
+                         "shows no balance, and redemptions aren't seen):")
+            for p in pts["programs"]:
+                if p["known"]:
+                    line = (f"- {p['name']}: {p['balance']:,.0f} as of {_nice(p['as_of'])} ({p['source']})"
+                            + (f", about {p['earned_since']:,.0f} earned since, so about {p['estimate_now']:,.0f} now"
+                               if p["earned_since"] else "")
+                            + f": about {_money(p['value'])} at {said_cents(p['cents'])} each ({p['basis']})"
+                            + (f"; {(p['expiring'] or p['balance']):,.0f} lapse {_nice(p['expires'])}" if p["expires"] else ""))
+                else:
+                    line = (f"- {p['name']}: balance not known. Spending earned about {p['earned_year']:,.0f} in the "
+                            f"last year, about {_money(p['value'])} at {said_cents(p['cents'])} each ({p['basis']})")
+                lines.append(line)
+        if pts["cash_back"]["total"]:
+            lines.append(f"Cash back earned in the last year (estimate): {_money(pts['cash_back']['total'])}.")
+        if pts["no_rates"]:
+            lines.append("No earn rates known yet for: " + ", ".join(pts["no_rates"]) + " (say \"set up my card "
+                         "benefits\" or confirm them in the card catalog).")
         if v["advice"]:
             lines += ["What I'd do (worked out from your own numbers):"] + [f"- {a['text']}" for a in v["advice"]]
         if not lines:
@@ -652,13 +925,16 @@ REWARDS_TOOL = {
                    "advice: what Buddy would do next, worked out from their own spending and balances. "
                    "bonus_add: a new card's bonus (card, target dollars, months or deadline, starts = the day the "
                    "card was opened, reward). bonus_spent: what they've spent when Buddy can't see the card (which, "
-                   "amount). bonus_done / bonus_drop: earned, or stop tracking (which). balance: points or miles "
+                   "amount). bonus_track: track the welcome bonus Buddy proposed for a new card (which: its last "
+                   "4), after the owner says yes; bonus_skip: never propose one for that card (which). "
+                   "bonus_done / bonus_drop: earned, or stop tracking (which). balance: points or miles "
                    "they hold (program, balance, as_of, expires, expiring). forget (program). value: their own "
                    "cents per point for a program (program, cents; cents 'default' clears it). awards: award seats "
                    "for a trip, in miles and taxes, beside the cash price (origin, destination: airport codes; "
                    "depart: first day; depart_to: last day; cabin: economy, premium, business or first).",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["overview", "advice", "bonus_add", "bonus_spent", "bonus_done", "bonus_drop",
+                                              "bonus_track", "bonus_skip",
                                               "balance", "forget", "value", "awards"]},
         "card": {"type": "string"}, "which": {"type": "string"}, "target": {"type": "number"},
         "months": {"type": "integer"}, "deadline": {"type": "string"}, "starts": {"type": "string"},
@@ -685,6 +961,15 @@ async def run_tool(memory: Memory, args: dict) -> str:
                            args.get("starts") or "", args.get("reward") or "")
     if a == "bonus_spent":
         return r.bonus_spent(args.get("which") or args.get("card") or "", args.get("amount"))
+    if a == "bonus_track":
+        which = re.sub(r"\D", "", str(args.get("which") or args.get("card") or ""))[-4:]
+        s = next((x for x in r.bonus_suggestions() if x["last4"] == which), None)
+        if not s:
+            raise ToolError("I have no welcome bonus proposed for that card. Tell me the target and the deadline "
+                            "and I'll track it.")
+        return r.bonus_add(f"{s['card']} {s['last4']}", s["target"], s["deadline"], None, s["starts"], s["reward"])
+    if a == "bonus_skip":
+        return r.bonus_skip(args.get("which") or args.get("card") or "")
     if a in ("bonus_done", "bonus_drop"):
         return r.bonus_close(args.get("which") or args.get("card") or "", "earned" if a == "bonus_done" else "dropped")
     if a == "balance":

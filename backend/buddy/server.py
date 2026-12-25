@@ -1840,7 +1840,8 @@ async def api_rewards_action(body: dict) -> dict:
                 str(body.get("origin") or ""), str(body.get("destination") or ""), str(body.get("depart") or ""),
                 str(body.get("depart_to") or ""), str(body.get("cabin") or ""))
             return {"ok": True, "text": awards.text_of(got), "result": json.loads(json.dumps(got, default=str))}
-        if action not in ("bonus_add", "bonus_spent", "bonus_done", "bonus_drop", "balance", "forget", "value"):
+        if action not in ("bonus_add", "bonus_spent", "bonus_done", "bonus_drop", "bonus_track", "bonus_skip",
+                          "balance", "forget", "value"):
             raise ToolError("Unknown action.")
         return {"ok": True, "text": await rewards.run_tool(memory, args)}
     except ToolError as e:

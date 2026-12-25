@@ -131,6 +131,21 @@ in the catalog are never kept or shown: the issuer's own page is.
 On the Card benefits page, the **Points & bonuses** tab; in conversation, the `rewards` tool. Every number is worked
 out by code on your server. Buddy never transfers points, redeems or books.
 
+- **Nothing to type in.** Buddy already has your cards (connected banks), each card's published earn rates and
+  every purchase, so it works these out for itself:
+  - *Points earned.* Each purchase x the plain earn rate of the card it was put on, per program (a card's points
+    are named by the reward itself, else the co-brand in the card's name, else its bank), over the last 365 days.
+    Once a balance is known (you said it once, a screenshot, a statement email), it is carried forward: balance
+    + what your spending earned since. Cash-back cards show dollars. These are **estimates**: the bank feed carries
+    no points balance; offers limited to a portal, one merchant, a cap or rotating categories aren't counted;
+    points you redeemed, moved or got as a bonus aren't seen. A card with no earn rates known is named, not guessed.
+  - *Which card to switch to.* By kind of spending over the last 90 days: where another of your own cards would
+    have earned more, and what the switch is worth a year (only switches worth $25 a year or more; points at your
+    own value for that program when you gave one).
+  - *A welcome bonus for a new card.* When a card's first purchase is recent, the feed was already running at
+    least 45 days before it, and its confirmed catalog match publishes a welcome offer, Buddy proposes tracking
+    it ("Track it?") with the published target and months. It is tracked only after your yes, since your own
+    offer can differ; "Not this card" stops the proposal.
 - **Welcome bonus tracker.** Say "my new Sapphire: $4,000 in three months for 80,000 points, opened December 1".
   Buddy matches the card to a connected one and counts that card's purchases in the bank feed from the day it was
   opened: returns come off, fees and interest never count, and card payments aren't in the feed. It shows what is

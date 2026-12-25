@@ -320,7 +320,8 @@ def test_the_overview_reads_plainly(mem):
     r.bonus_add("Sapphire", 4000, months=3, starts="2026-12-01", reward="80,000 points", today=TODAY)
     r.set_balance("United", 30000, today=TODAY)
     text = r.overview_text(TODAY)
-    assert "Welcome bonus, Sapphire Preferred (80,000 points)" in text and "30,000 United MileagePlus" in text
+    assert "Welcome bonus, Sapphire Preferred (80,000 points)" in text
+    assert "United MileagePlus: 30,000 as of Dec 24 (you told me): about $300 at 1 cent each" in text
     v = r.view(TODAY)
     assert v["total_value"] == 300.0 and len(v["bonuses"]) == 1 and "never transfers" in v["note"]
 

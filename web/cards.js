@@ -321,27 +321,53 @@ function bonusCards(r) {
       <p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn" data-bonus="bonus_done:${b.id}">I got it</button>
         <button class="btn" data-bonus="bonus_drop:${b.id}">Stop tracking</button></p></div>`).join("");
-  const form = `<details class="add"${r.bonuses.length ? "" : " open"}><summary>Track a welcome bonus</summary>
+  const offers = (r.suggestions || []).map((s) => `<div class="bonus">
+      <div class="head"><b>${esc(s.card)} <span class="muted">••${esc(s.last4)}</span></b><span>looks like a new card</span></div>
+      <p style="margin:6px 0 0">${esc(s.text)}</p>
+      <p class="muted" style="margin:4px 0 0">From the card catalog${s.verified ? ", checked " + esc(day(s.verified)) : ""}. Buddy counts this card's purchases from ${esc(day(s.starts))}.</p>
+      <p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn solid" data-bonus="bonus_track:${esc(s.last4)}">Track it</button>
+        <button class="btn" data-bonus="bonus_skip:${esc(s.last4)}">Not this card</button></p></div>`).join("");
+  const form = `<details class="add"><summary>Track one yourself</summary>
       <div class="form">${field("b_card", "Card", 'placeholder="Sapphire Preferred"')}${field("b_target", "Spend ($)", 'inputmode="decimal" placeholder="4000"')}
       ${field("b_months", "Months to do it", 'inputmode="numeric"', "3")}${field("b_starts", "Card opened", 'type="date"')}
       ${field("b_reward", "The bonus", 'placeholder="80,000 points"')}</div>
       <p style="margin:10px 0 0"><button class="btn solid" id="b_add">Track it</button></p></details>`;
-  return card("Welcome bonuses", (rows || '<p class="muted">Not tracking any. Add a new card\'s bonus and Buddy counts that card\'s spending toward it.</p>') + form);
+  return card("Welcome bonuses", (rows + offers || `<p class="muted">None in progress. Buddy watches your connected cards and offers to track
+    a welcome bonus when a new card shows up, using the card catalog's published offer. Nothing to enter.</p>`) + form);
 }
 
-function balanceCard(r) {
-  const rows = r.balances.map((b) => `<div class="bal">
-      <div class="what"><b>${esc(b.name)}</b><span>${num(b.balance)} · as of ${esc(day(b.as_of))} (${esc(b.source)})${b.change ? ` · ${b.change > 0 ? "+" : "−"}${num(Math.abs(b.change))} since ${esc(day(b.since))}` : ""}</span>
-        <span>Valued at ${b.cents}¢ each: ${esc(b.basis)}</span>
-        ${b.expires ? `<span class="ev warn">${num(b.expiring || b.balance)} lapse on ${esc(longDay(b.expires))}</span>` : ""}</div>
-      <div class="rt"><b>${money(b.value)}</b><br><button class="btn" data-forget="${esc(b.program)}">Forget</button></div></div>`).join("");
-  const form = `<details class="add"${r.balances.length ? "" : " open"}><summary>Add or update a balance</summary>
+function pointsCard(r) {
+  const p = r.points || { programs: [], cash_back: { total: 0, cards: [] }, no_rates: [] };
+  const rows = p.programs.map((x) => {
+    const byCard = x.cards.length > 1 ? ` · ${x.cards.map((c) => `${esc(c.card)} ${num(c.points)}`).join(", ")}` : "";
+    const lines = x.known ? [
+      `${num(x.balance)} as of ${esc(day(x.as_of))} (${esc(x.source)})`,
+      x.earned_since ? `About ${num(x.earned_since)} earned from your spending since, so about <b>${num(x.estimate_now)}</b> now` : "",
+    ] : [
+      "Balance not known: your bank doesn't share points.",
+      x.earned_year ? `Your spending earned about <b>${num(x.earned_year)}</b> in the last year${byCard}` : "",
+    ];
+    return `<div class="bal"><div class="what"><b>${esc(x.name)}</b>${lines.filter(Boolean).map((l) => `<span>${l}</span>`).join("")}
+        <span>Valued at ${x.cents}¢ each: ${esc(x.basis)}</span>
+        ${x.expires ? `<span class="ev warn">${num(x.expiring || x.balance)} lapse on ${esc(longDay(x.expires))}</span>` : ""}</div>
+      <div class="rt"><b>${money(x.value)}</b><br><span class="muted">${x.known ? "held (est.)" : "earned (est.)"}</span><br>
+        <button class="btn" data-setbal="${esc(x.name)}">${x.known ? "Update" : "I know my balance"}</button>
+        ${x.known ? `<button class="btn" data-forget="${esc(x.program)}">Forget</button>` : ""}</div></div>`;
+  }).join("");
+  const cash = p.cash_back.total ? `<p style="margin:10px 0 0">Cash back earned in the last year (estimate): <b>${money(p.cash_back.total)}</b>
+    <span class="muted">${p.cash_back.cards.map((c) => `${esc(c.card)} ${money(c.dollars)}`).join(" · ")}</span></p>` : "";
+  const missing = p.no_rates.length ? `<p class="muted" style="margin:10px 0 0">No earn rates known yet for ${p.no_rates.map(esc).join(", ")}.
+    Say "set up my card benefits" to Buddy, or confirm them under Card catalog.</p>` : "";
+  const empty = `<p class="muted">Nothing to show yet. Buddy works this out from your connected cards, each card's earn rates and your purchases:
+    connect a card, or say "set up my card benefits".</p>`;
+  const form = `<details class="add" id="p_form"><summary>Add or update a balance yourself</summary>
       <div class="form">${field("p_program", "Program", 'placeholder="Amex points, Delta SkyMiles…"')}${field("p_balance", "Points or miles", 'inputmode="numeric" placeholder="182000"')}
       ${field("p_expires", "Lapse on (if they do)", 'type="date"')}${field("p_cents", "Your own value, cents each (optional)", 'inputmode="decimal" placeholder="1.5"')}</div>
       <p style="margin:10px 0 0"><button class="btn solid" id="p_add">Save</button></p></details>`;
-  const head = r.balances.length ? `Points and miles · about ${money(r.total_value)}` : "Points and miles";
-  return card(head, (rows || '<p class="muted">None yet. Tell Buddy a balance, share a screenshot, or let it read the programs\' statement emails.</p>') + form +
-    '<p class="muted" style="margin:10px 0 0;font-size:12px">A dollar value is points × cents each. Each line says where its cents figure comes from; it is an estimate, not an offer.</p>');
+  return card("Points and miles", `<p class="muted" style="margin:-6px 0 6px">Worked out for you from your cards' earn rates and your purchases. You don't need to enter anything.</p>` +
+    (rows || cash ? rows + cash : empty) + missing + form +
+    `<p class="muted" style="margin:10px 0 0;font-size:12px">${esc(p.note || "")} A dollar value is points × cents each, an estimate, not an offer.</p>`);
 }
 
 function awardCard(r) {
@@ -378,7 +404,7 @@ function adviceCard(r) {
 function rewardsTab() {
   if (!rewards) { loadRewards(); return '<p class="muted">Loading…</p>'; }
   if (rewards.error) return `<p class="err">${esc(rewards.error)}</p>`;
-  return adviceCard(rewards) + bonusCards(rewards) + balanceCard(rewards) + awardCard(rewards);
+  return adviceCard(rewards) + bonusCards(rewards) + pointsCard(rewards) + awardCard(rewards);
 }
 
 function wireRewards() {
@@ -389,6 +415,9 @@ function wireRewards() {
   };
   document.querySelectorAll("[data-bonus]").forEach((el) => el.onclick = () => { const [action, id] = el.dataset.bonus.split(":"); run({ action, which: id }); });
   document.querySelectorAll("[data-forget]").forEach((el) => el.onclick = () => run({ action: "forget", program: el.dataset.forget }));
+  document.querySelectorAll("[data-setbal]").forEach((el) => el.onclick = () => {
+    $("p_form").open = true; $("p_program").value = el.dataset.setbal; $("p_balance").focus(); $("p_form").scrollIntoView({ block: "center" });
+  });
   if ($("b_add")) $("b_add").onclick = () => run({ action: "bonus_add", card: val("b_card"), target: Number(val("b_target").replace(/[$,]/g, "")) || null,
     months: Number(val("b_months")) || 3, starts: val("b_starts"), reward: val("b_reward") });
   if ($("p_add")) $("p_add").onclick = async () => {
