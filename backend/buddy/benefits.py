@@ -26,7 +26,12 @@ for every card in the background (setup: a Card benefits report in Reports and o
 fin_card_catalog and refreshed every REFRESH_DAYS (a year); a new card is looked up when it first appears.
 Nothing is tracked until the user confirms (add_from_catalog, or card "all"). At the yearly refresh,
 changes to tracked credits are reported.
-Personal offers (Amex Offers, Chase Offers) and points balances aren't public: email or screenshots.
+A card matched in the card catalog (cardapi.py) is still looked up on the issuer's site once: the catalog's
+free plan carries earn rates but leaves credits and perks out, so a match alone would show a card with no
+benefits (needs_lookup). Every perk the page lists is kept, with a one-line description.
+What only the issuer's app knows (how much of a credit this account has used, "Not unlocked", the offers added
+to the card) comes from screens the owner shares: cardapp.py (card_benefits import). A refresh of the public
+list keeps what the app showed (keep_app).
 """
 
 import json
@@ -63,13 +68,19 @@ CREATE TABLE IF NOT EXISTS fin_card_catalog (
 # card needs no new code: how each credit shows on the statement (statement_words), what kind of credit it is
 # (which decides deals, places or a how-to note), the perks of this exact card, and earn rates in fixed units.
 CATALOG_VERSION = 2
+MAX_PERKS = 60               # a premium card lists thirty or more perks: none is cut off
+RETRY_LOOKUP_DAYS = 30       # a card whose issuer page couldn't be read is tried again this often, not daily
+STALE_PER_RUN = 3            # saved cards never read on the issuer's site: this many are caught up a day
 CREDIT_KINDS = ("store", "dining", "hotel", "travel", "rides", "streaming", "membership", "other")
 RATE_UNITS = ("percent", "points", "miles")
 LOOKUP_PROMPT = """Today is {today}. Find the currently published benefits of this credit card: "{card}".
 Use only the card issuer's own website (search it, and open the card's benefits or rates-and-fees page).
 Report only facts stated there, in your own short words (no copied paragraphs). Leave out anything you can't
 find on the issuer's site. Statement credits that reset (monthly, quarterly, every six months, yearly) or
-one-time credits go in "benefits"; perks with no dollar amount (lounge access, status, insurance) go in "perks".
+one-time credits go in "benefits"; perks with no dollar amount go in "perks": list EVERY one the page names
+(lounge access, hotel and cruise programs, elite status, car rental privileges, dining and event access, travel
+and purchase protections, concierge, no foreign transaction fees...), each with "what": one short sentence in
+your own words saying what the cardholder gets.
 Only this exact card: leave out perks or credits the page says are for a different card (e.g. "Flex only").
 For each credit: "kind" is one of store (a shop), dining (restaurants), hotel, travel (airline fees, CLEAR,
 Global Entry), rides (Uber, Lyft), streaming (digital entertainment), membership (a subscription such as Walmart+
@@ -82,7 +93,7 @@ End your answer with one line of JSON, exactly this shape:
 {{"card_name": "...", "annual_fee": 0, "benefits": [{{"name": "Saks credit", "amount": 50, "period":
 "monthly|quarterly|semiannual|annual|once", "resets": "calendar|anniversary", "merchant": "saks", "kind": "store",
 "statement_words": ["saks"], "enrollment": true, "note": "short condition", "source": "https://..."}}],
-"perks": [{{"name": "...", "source": "https://..."}}], "earn_rates": [{{"category": "flights", "rate": 5,
+"perks": [{{"name": "...", "what": "one short sentence", "source": "https://..."}}], "earn_rates": [{{"category": "flights", "rate": 5,
 "unit": "points", "reward": "Membership Rewards points", "note": "booked directly", "source": "https://..."}}],
 "as_of_note": "what the page says about dates or changes"}}"""
 
@@ -328,8 +339,10 @@ def clean_catalog(raw: dict) -> dict:
                          "statement_words": _statement_words(b.get("statement_words")),
                          "source": b["source"]})
     card_name = str(raw.get("card_name") or "")[:80]
-    perks = [{"name": str(p.get("name"))[:100], "source": p["source"]} for p in raw.get("perks") or []
-             if p.get("name") and _official(p.get("source")) and _perk_applies(str(p["name"]), card_name)][:15]
+    perks = [{"name": str(p.get("name"))[:100], "source": p["source"],
+              **({"what": " ".join(str(p["what"]).split())[:240]} if p.get("what") else {})}
+             for p in raw.get("perks") or []
+             if p.get("name") and _official(p.get("source")) and _perk_applies(str(p["name"]), card_name)][:MAX_PERKS]
     rates = [{"category": str(r.get("category"))[:80], "rate": num(r.get("rate")), "unit": str(r.get("unit") or "")[:30],
               "reward": str(r.get("reward") or "")[:40], "note": str(r.get("note") or "")[:120], "source": r["source"]}
              for r in raw.get("earn_rates") or []
@@ -337,6 +350,45 @@ def clean_catalog(raw: dict) -> dict:
     fee = num(raw.get("annual_fee"))
     return {"version": CATALOG_VERSION, "card_name": card_name, "annual_fee": fee, "benefits": benefits,
             "perks": perks, "earn_rates": rates, "as_of_note": str(raw.get("as_of_note") or "")[:200]}
+
+
+def needs_lookup(data: dict | None) -> bool:
+    """A saved card the issuer's site was never read for under these rules: a catalog match alone (earn rates, no
+    credits or perks on the free plan), or a list saved when perks were cut short. Looked up once more."""
+    return not (data or {}).get("looked_up")
+
+
+def keep_app(old: dict | None, new: dict) -> dict:
+    """A refresh of the public list keeps what the owner's own card app showed (cardapp.py), and a catalog match's
+    earn rates and fee (they carry the point values)."""
+    if not old:
+        return new
+    for x in old.get("benefits", []):
+        if not x.get("app"):
+            continue
+        same = next((n for n in new["benefits"] if n["name"].lower() == x["name"].lower()), None)
+        if same:  # the account's own figures win over the public page's
+            same.update({"amount": x["amount"], "period": x["period"], "app": x["app"],
+                         "note": x.get("note") or same.get("note", "")})
+        else:
+            new["benefits"].append(x)
+    for p in old.get("perks", []):
+        same = next((n for n in new["perks"] if n["name"].lower() == p["name"].lower()), None)
+        if same:
+            if p.get("what") and not same.get("what"):
+                same["what"] = p["what"]
+            if p.get("app"):
+                same["app"] = p["app"]
+        elif p.get("app"):
+            new["perks"].append(p)
+    if old.get("app_seen"):
+        new["app_seen"] = old["app_seen"]
+    if old.get("from") == "cardapi":
+        new["from"] = "cardapi"
+        new["earn_rates"] = old.get("earn_rates") or new["earn_rates"]
+        if old.get("annual_fee") is not None:
+            new["annual_fee"] = old["annual_fee"]
+    return new
 
 
 def _statement_words(v) -> list[str]:
@@ -461,7 +513,7 @@ async def _search_issuer(memory: Memory, card: str) -> dict | None:
     for _ in range(4):  # the server-side search loop may pause and resume
         started = time.monotonic()
         response = await client.beta.messages.create(
-            model=model, max_tokens=4_000, messages=messages,
+            model=model, max_tokens=8_000, messages=messages,
             tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 4,
                     "allowed_domains": ISSUER_DOMAINS}, fetch],
             output_config={"effort": "low"}, cache_control={"type": "ephemeral"}, **fallback_kwargs(model))
@@ -694,8 +746,9 @@ class Benefits:
         card = self.resolve_card((card or "").strip())
         if not card:
             raise ToolError("Which card? For example: Amex Platinum, Chase Sapphire Reserve.")
-        if not fresh and (hit := self.cached(card)):
+        if not fresh and (hit := self.cached(card)) and not needs_lookup(hit):
             return {**hit, "from": "saved lookup"}
+        self.memory.set(f"benefits:lookup_tried:{_key(card)}", local_now().date().isoformat())
         raw = await self.search(self.memory, card)
         if not raw:
             raise ToolError(f"I couldn't find {card}'s benefits on the issuer's website. Check the card's name, or "
@@ -705,6 +758,8 @@ class Benefits:
             raise ToolError(f"The issuer's pages I found for {card} didn't list benefits I could confirm.")
         now = datetime.now(timezone.utc).isoformat()
         sources = sorted({x["source"] for k in ("benefits", "perks", "earn_rates") for x in data[k]})
+        data["looked_up"] = now[:10]
+        data = keep_app(self.cached(card, days=10 ** 5, any_version=True), data)
         self.memory.db.execute("INSERT OR REPLACE INTO fin_card_catalog (card_key, card_name, data, sources, "
                                "checked_at) VALUES (?, ?, ?, ?, ?)",
                                (_key(card), data["card_name"] or card, json.dumps(data), json.dumps(sources), now))
@@ -1038,11 +1093,19 @@ class Benefits:
 
     async def recheck(self, today: date | None = None) -> list[str]:
         """Quarterly: cards whose credits came from the catalog are looked up again; what changed is reported."""
-        notes = []
+        notes, caught_up = [], 0
+        today = today or local_now().date()
         for row in self.memory.db.execute("SELECT * FROM fin_card_catalog").fetchall():
             due = datetime.now(timezone.utc) - datetime.fromisoformat(row["checked_at"]) >= timedelta(days=RECHECK_DAYS)
             old_shape = json.loads(row["data"]).get("version", 1) < CATALOG_VERSION
-            if not (due or old_shape):
+            stale = needs_lookup(json.loads(row["data"]))
+            if stale and not (due or old_shape):   # e.g. matched in the catalog, never read on the issuer's site
+                tried = self.memory.get(f"benefits:lookup_tried:{row['card_key']}") or ""
+                recent = bool(tried) and (today - date.fromisoformat(tried)).days < RETRY_LOOKUP_DAYS
+                if recent or caught_up >= STALE_PER_RUN:
+                    continue
+                caught_up += 1
+            if not (due or old_shape or stale):
                 continue
             tracked = [b for b in self.all() if _key(b["card"]) == row["card_key"] and "Published by" in b["notes"]]
             try:  # every saved card is refreshed; only tracked credits get a message
@@ -1339,6 +1402,10 @@ class Benefits:
                           "credits": sorted(credits, key=lambda x: (not x["tracked"], x.get("days_left", 999),
                                                                     -x["year_value"])),
                           "perks": [p["name"] for p in saved.get("perks", []) if _perk_applies(p["name"], c["card"])],
+                          "perk_details": [{"name": p["name"], "what": p.get("what", ""), "app": bool(p.get("app"))}
+                                           for p in saved.get("perks", []) if _perk_applies(p["name"], c["card"])],
+                          "offers": self._offers(c["card"], today), "app_seen": saved.get("app_seen", ""),
+                          "looked_up": saved.get("looked_up", ""), "from_catalog": saved.get("from") == "cardapi",
                           "earn_rates": [_rate_text(r) for r in saved.get("earn_rates", [])],
                           "year_value": round(sum(x["year_value"] for x in credits), 2), "used_this_year": used_year,
                           "sources": sorted({x["source"] for x in credits if x.get("source")})[:3]})
@@ -1352,6 +1419,14 @@ class Benefits:
                            "left_this_period": round(sum(x.get("left", 0) for c in cards for x in c["credits"]
                                                          if x["tracked"]), 2)},
                 "ending_soon": soon[:8], "questions": self.unnamed_cards()}
+
+    def _offers(self, card: str, today: date) -> list[dict]:
+        try:
+            from . import cardapp  # noqa: PLC0415
+            return [{k: o[k] for k in ("id", "merchant", "text", "expires", "days_left", "added")}
+                    for o in cardapp.offers(self.memory, card, today)]
+        except Exception:  # noqa: BLE001 - the page never fails for want of offers
+            return []
 
     def credit_detail(self, benefit_id: int, today: date | None = None) -> dict:
         """One tracked credit: this period, what counted, purchases waiting for a credit, past periods, deals."""
@@ -1615,11 +1690,22 @@ BENEFITS_TOOL = {
     "Buddy also does this by itself about a month before a credit runs out, and puts the deals in that reminder). "
     "Then add_from_catalog (card \"all\" for every saved card, when they say \"track all\") (card, names; empty = all; anniversary MM-DD if any reset on "
     "the card anniversary). Say which need enrollment. Personal offers (Amex Offers, Chase Offers) and points "
-    "balances aren't public: they come from the issuer's emails or a screenshot the user shares.",
+    "balances aren't public: they come from the issuer's emails or a screenshot the user shares. "
+    "import: when the user shares screens of their card's own app (benefits, benefit activity, offers) or reads "
+    "them out, save everything on them in ONE call: card; as_of (the date on the screens, else today); credits "
+    "[{name, amount per period, period, merchant, enrollment, status e.g. 'Not unlocked', ends YYYY-MM-DD if the "
+    "benefit is being withdrawn, used = dollars used this period, used_year = dollars used this year, note}]; "
+    "perks [{name, what = one short sentence}]; offers [{merchant, text e.g. 'Spend $200 or more, earn $50 "
+    "back', spend, back, points, times, expires YYYY-MM-DD worked out from 'N days left', added = false if it "
+    "has no tick}]. Only what the screens show: never fill a gap from memory.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["add", "list", "used", "remove", "wish_add", "wishes", "wish_remove",
                                               "plan", "lookup", "lookup_all", "setup", "add_from_catalog", "deals",
-                                              "cards", "name_card"]},
+                                              "cards", "name_card", "import"]},
+        "as_of": {"type": "string", "description": "YYYY-MM-DD"},
+        "credits": {"type": "array", "items": {"type": "object"}},
+        "perks": {"type": "array", "items": {"type": "object"}},
+        "offers": {"type": "array", "items": {"type": "object"}},
         "last4": {"type": "string"},
         "names": {"type": "array", "items": {"type": "string"}}, "fresh": {"type": "boolean"},
         "what": {"type": "string"}, "card": {"type": "string"}, "name": {"type": "string"},
@@ -1640,6 +1726,10 @@ async def run_tool_async(b: Benefits, args: dict) -> str:
         return json.dumps(await b.lookup(str(args.get("card") or ""), bool(args.get("fresh"))), ensure_ascii=False)
     if a == "name_card":
         return b.name_card(str(args.get("last4") or ""), str(args.get("name") or ""))
+    if a == "import":
+        from . import cardapp  # noqa: PLC0415
+        return cardapp.import_app(b, str(args.get("card") or ""), args.get("credits"), args.get("perks"),
+                                  args.get("offers"), str(args.get("as_of") or ""))
     if a == "cards":
         found = b.cards_overview()
         return json.dumps(found, ensure_ascii=False) if found else ("No cards yet: connect a bank (\"connect my bank\"), "

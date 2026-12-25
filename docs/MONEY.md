@@ -237,6 +237,27 @@ plan charges per call before counting on a lower bill.
   cards and tells you in the app when it posts, or reminds you once if it hasn't by the day you said (two weeks unless
   you say). A merchant's "your refund has been processed" email adds one by itself. "It came" or ✕ stops watching.
 
+## Where a card's benefits come from
+
+Three sources, and each fills a different gap:
+
+1. **The issuer's own website** (`benefits.py`): the card's published credits, every perk with a one-line
+   description, the annual fee and earn rates. Read once per card and refreshed yearly. A card matched in the card
+   catalog is **still** read here: the catalog's free plan sends earn rates but leaves credits and perks out, so a
+   match alone used to leave a card showing no benefits at all. Cards saved before this are caught up in the
+   background (three a day; a page that can't be read is tried again after 30 days, not daily). On the Cards page a
+   card with nothing saved says why and has a **Look up its benefits now** button.
+2. **The card catalog** (`cardapi.py`): earn rates with point values on the free plan; credits and perks too on
+   its paid plans, which Buddy adds to what is saved when they are sent.
+3. **Your card's own app** (`cardapp.py`): what no public page or bank feed has. Share the app's benefit, benefit
+   activity and offer screens with Buddy (or read them out) and it saves, in one go: each credit with what the app
+   says you've used this period and this year, "Not unlocked" or "Enrollment required", and an end date; every perk
+   with its description; and the offers added to the card (where, spend, what comes back, the end date worked out
+   from "6 days left"). Credits from the app are tracked, so their reminders run. The app's count of use only tops
+   up what the statement already shows, never the same dollar twice. Offers get a reminder 3 days and 1 day before
+   they end, in the app, and are deleted 30 days after. Refreshing the public list keeps what the app showed.
+   Buddy never enrolls, adds an offer or buys.
+
 ## Card credits: reminders and deals
 
 - **You got it:** when a card credit you track ("track my Platinum's Resy and Uber credits") is credited on the

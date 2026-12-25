@@ -3275,6 +3275,11 @@ async def api_cards_action(body: dict) -> dict:
             amount = body.get("amount")
             text = b.mark_used(str(body.get("id") or ""), float(amount) if amount not in (None, "") else None,
                                "marked on the dashboard")
+        elif action == "lookup":  # one tap on a card that shows nothing: read its issuer's page now
+            got = await b.lookup(str(body.get("card") or ""), fresh=True)
+            text = (f"Found {len(got['benefits'])} credit{'s' if len(got['benefits']) != 1 else ''} and "
+                    f"{len(got['perks'])} perk{'s' if len(got['perks']) != 1 else ''} for "
+                    f"{got.get('card_name') or body.get('card')} on the issuer's site.")
         else:
             raise ToolError("Unknown action.")
     except ToolError as e:

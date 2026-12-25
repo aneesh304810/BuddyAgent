@@ -43,7 +43,8 @@ function creditRow(c, x, ci, xi) {
   const right = x.tracked
     ? `${progress(x)}<span class="rt">${money(x.left)} left<br>${x.days_left}d · ${esc(day(x.ends))}</span>`
     : `<span class="rt">${money(x.amount)}</span><button class="btn" data-track="${ci}:${xi}">+ Track</button>`;
-  return `<div class="credit" data-open="${ci}:${xi}"><div class="nm"><b>${esc(x.name)}${chips}</b><small>${money(x.amount)} ${esc(meta)}</small>${evidence(x)}</div>${right}</div>`;
+  const note = x.note ? `<span class="ev">${esc(x.note)}</span>` : "";
+  return `<div class="credit" data-open="${ci}:${xi}"><div class="nm"><b>${esc(x.name)}${chips}</b><small>${money(x.amount)} ${esc(meta)}</small>${note}${evidence(x)}</div>${right}</div>`;
 }
 
 const TAB_KEY = "cardsTab";
@@ -174,6 +175,12 @@ function render() {
     const [ci, xi] = el.dataset.track.split(":").map(Number);
     track(d.cards[ci], [d.cards[ci].credits[xi]]);
   });
+  document.querySelectorAll("[data-lookup]").forEach((el) => el.onclick = async () => {
+    const c = d.cards[Number(el.dataset.lookup)];
+    el.disabled = true; el.textContent = "Reading the issuer's page… about a minute";
+    try { const r = await api("/api/cards/action", { action: "lookup", card: c.card }); notice(r.text); await load(); }
+    catch (e) { notice(e.message); el.disabled = false; el.textContent = "Try again"; }
+  });
   document.querySelectorAll("[data-trackall]").forEach((el) => el.onclick = () => {
     const c = d.cards[Number(el.dataset.trackall)];
     track(c, c.credits.filter((x) => !x.tracked));
@@ -195,9 +202,20 @@ function myCards(d, parts) {
       (c.credits.length ? c.credits.map((x, xi) => creditRow(c, x, ci, xi)).join("") :
         `<p class="muted">${c.needs_name ? "Tell Buddy which card this is to see its benefits." : c.checked ?
           `No statement credits on this card${c.annual_fee ? "" : " and no annual fee"}: its value is what it earns and the protections below.` :
-          "Not looked up yet: say \"set up my card benefits\"."}</p>`) +
+          "Not looked up yet."}</p>`) +
+      (!c.needs_name && !c.credits.length && !(c.perk_details || []).length ? `<p class="muted" style="margin:6px 0 0">${c.from_catalog && !c.looked_up ?
+          "The card catalog knows this card's earn rates, but its free plan leaves credits and perks out, and the issuer's own page hasn't been read yet." :
+          "Buddy reads a card's credits and perks from its issuer's own website."}</p>
+        <p style="margin:8px 0 0"><button class="btn solid" data-lookup="${ci}">Look up its benefits now</button></p>` : "") +
+      ((c.offers || []).length ? `<p class="muted" style="margin:12px 0 2px">Offers on this card</p>` + c.offers.map((o) => `<div class="offer">
+          <span><b>${esc(o.merchant)}</b><small>${esc(o.text)}${o.added ? "" : " · not added yet"}</small></span>
+          <span class="rt${o.days_left != null && o.days_left <= 7 ? " soon" : ""}">${o.days_left == null ? "" : o.days_left === 0 ? "ends today" : o.days_left + "d left"}</span></div>`).join("") : "") +
       (untracked > 1 ? `<p style="margin:10px 0 0"><button class="btn solid" data-trackall="${ci}">Track all ${untracked}</button></p>` : "") +
-      (c.perks.length ? `<p class="muted" style="margin:12px 0 0">Perks</p><div class="perks">${c.perks.map((p) => `<span>${esc(p)}</span>`).join("")}</div>` : "") +
+      ((c.perk_details || []).some((p) => p.what) ? `<details class="perklist" open><summary>${c.perk_details.length} perks</summary>${c.perk_details.map((p) =>
+          `<div class="perk"><b>${esc(p.name)}</b>${p.what ? `<small>${esc(p.what)}</small>` : ""}</div>`).join("")}</details>` :
+        c.perks.length ? `<p class="muted" style="margin:12px 0 0">Perks</p><div class="perks">${c.perks.map((p) => `<span>${esc(p)}</span>`).join("")}</div>` : "") +
+      (c.app_seen ? `<p class="muted" style="margin:10px 0 0;font-size:12px">Includes what your card's own app showed on ${esc(day(c.app_seen))}. Share its benefit and offer screens with Buddy again to refresh usage and offers.</p>` :
+        !c.needs_name ? `<p class="muted" style="margin:10px 0 0;font-size:12px">How much you've used, "not unlocked" and offers added to the card are only in the issuer's app: share those screens with Buddy and it fills them in.</p>` : "") +
       (c.earn_rates.length ? `<p class="muted" style="margin:12px 0 2px">Earns</p><p style="margin:0;font-size:13px">${c.earn_rates.map(esc).join(" · ")}</p>` : "") +
       (c.checked ? `<p class="muted" style="margin:12px 0 0;font-size:12px">From the issuer's site, checked ${esc(c.checked)}${c.sources.length ?
         " · " + c.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(new URL(u).hostname.replace("www.", ""))}</a>`).join(" ") : ""}.

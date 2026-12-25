@@ -420,6 +420,22 @@ def earn_rates(c: dict, cents: float | None = None) -> list[dict]:
     return [r for r in out if r["rate"] > 0][:20]
 
 
+def _perks(old: list[dict], cat: dict) -> list[dict]:
+    """The card's perks: what is already saved (the issuer's site, the owner's card app), plus the catalog's own
+    when the plan carries them (card_perks and benefits are left out of the free plan's answers). None is cut."""
+    out, seen = list(old), {str(p.get("name") or "").lower() for p in old}
+    for p in (cat.get("card_perks") or []) + (cat.get("benefits") or []):
+        if not isinstance(p, dict):
+            continue
+        name = str(p.get("perk_name") or p.get("benefit_name") or p.get("name") or "")[:100]
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        what = " ".join(str(p.get("description") or p.get("perk_description") or p.get("notes") or "").split())[:240]
+        out.append({"name": name, "source": _page(cat) or "https://cardapi.dev", **({"what": what} if what else {})})
+    return out[:80]
+
+
 def apply_match(memory: Memory, card_id: int) -> bool:
     """A confirmed match fills the card optimizer's lookup (earn rates with point values, annual fee, credits) and
     the money advisor's reward rates (never over rates the owner set themselves)."""
@@ -453,10 +469,7 @@ def apply_match(memory: Memory, card_id: int) -> bool:
             "annual_fee": cat.get("annual_fee_year2") if cat.get("annual_fee_year2") is not None else cat.get("annual_fee"),
             "earn_rates": rates or old.get("earn_rates", []),
             "benefits": credits or old.get("benefits", []),
-            "perks": old.get("perks") or [{"name": str(p.get("perk_name") or p.get("name"))[:100],
-                                           "source": _page(cat) or "https://cardapi.dev"}
-                                          for p in (cat.get("card_perks") or cat.get("benefits") or [])
-                                          if p.get("perk_name") or p.get("name")][:15],
+            "perks": _perks(old.get("perks") or [], cat),
             "as_of_note": f"CardAPI catalog, verified {str(cat.get('last_verified') or '')[:10]}", "from": "cardapi"}
     memory.db.execute("INSERT OR REPLACE INTO fin_card_catalog (card_key, card_name, data, sources, checked_at) "
                       "VALUES (?, ?, ?, ?, ?)", (key, data["card_name"], json.dumps(data),

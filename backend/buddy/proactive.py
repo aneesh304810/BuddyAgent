@@ -429,6 +429,10 @@ async def _jobs(memory: Memory, deliver: Deliver, connected=None) -> None:
                     for alert in points.expiry_alerts():
                         if await deliver("money", alert["text"]):
                             points.told_expiry(alert)
+                    from . import cardapp  # noqa: PLC0415  offers added to a card that are about to end
+                    for alert in cardapp.offer_alerts(memory):
+                        if await deliver("money", alert["text"]):
+                            cardapp.told_offer(memory, alert)
             except Exception:
                 log.exception("rewards watch failed")
             try:  # today's best free OpenRouter models per task (free models come and go)

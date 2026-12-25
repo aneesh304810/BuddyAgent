@@ -32,6 +32,7 @@ flowchart LR
         credit_py["credit.py<br/>the score over time, and an alert for anything new on the report"]
         rewards_py["rewards.py<br/>welcome bonuses, and the points and miles the owner holds"]
         awards_py["awards.py<br/>seats bookable with miles, beside the cash fare, so the owner sees…"]
+        cardapp_py["cardapp.py<br/>What the owner's own card app shows, saved from screens they share:…"]
         card_optimizer_py["card_optimizer.py<br/>the user's card benefits organized like a benefits tracker, and which…"]
         finops_py["finops.py<br/>what running Buddy costs, all in, this month"]
         benefits_py["benefits.py<br/>credits and perks that quietly expire, tracked so none is wasted"]
@@ -92,7 +93,9 @@ flowchart LR
     rewards_py --> card_optimizer_py
     rewards_py --> cardapi_py
     awards_py --> rewards_py
+    cardapp_py --> benefits_py
     card_optimizer_py --> benefits_py
+    benefits_py --> cardapp_py
     benefits_py --> finance_py
     cancelling_py --> finance_py
     subcancel_py --> cancelling_py
@@ -116,6 +119,7 @@ flowchart LR
     credit_py --> db
     rewards_py --> db
     awards_py --> db
+    cardapp_py --> db
     benefits_py --> db
     cancelling_py --> db
     subcancel_py --> db
@@ -160,7 +164,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
 | `rewards` | The owner's credit card welcome bonuses, the points and miles they hold, and award flights | overview, advice, bonus_add, bonus_spent, bonus_done, bonus_drop, bonus_track, bonus_skip, balance, forget, value, awards | rewards.py |
 | `cost_report` | What running Buddy costs this month, all in, service by service: Claude, the server (DigitalOcean), Zapier, Plaid (banks connected and calls), speech to text an | - | finops.py |
-| `card_benefits` | The user's credit card credits and perks that expire (store, travel, dining, streaming credits...) and their wish list | add, list, used, remove, wish_add, wishes, wish_remove, plan, lookup, lookup_all, setup, add_from_catalog, deals, cards, name_card | benefits.py |
+| `card_benefits` | The user's credit card credits and perks that expire (store, travel, dining, streaming credits...) and their wish list | add, list, used, remove, wish_add, wishes, wish_remove, plan, lookup, lookup_all, setup, add_from_catalog, deals, cards, name_card, import | benefits.py |
 | `cancel_subscription` | The subscription cancel service | review, start, status, check | subcancel.py |
 | `merchants` | Clean shop names in Money and the dashboard: banks spell one place many ways ("SQ *SON CUBANO", "SON CUBANO RESTAURANT ON THE HUDSON"), and Buddy groups them | list, merge, rename | merchants.py |
 
@@ -490,6 +494,33 @@ Buddy never transfers points and never books: the owner does both, at the progra
 - Settings: `BUDDY_SEATSAERO_KEY`, `BUDDY_SEATSAERO_PER_DAY`
 - Uses: gateway.py, memory.py, rewards.py, tools.py, travel.py
 
+### cardapp.py
+
+```text
+What the owner's own card app shows, saved from screens they share: benefits, how much is used, offers.
+
+A card's public benefit list comes from the issuer's website (benefits.py) or the card catalog (cardapi.py). Three
+things are on neither: how much of each credit THIS account has used, whether a benefit is switched on ("Not
+unlocked", "Enrollment required"), and the offers added to the card (Amex Offers, Chase Offers). Only the issuer's
+app has those, and no bank feed carries them. So when the owner shares screenshots of that app (or reads them out),
+the chat model reads them and calls card_benefits import once with what is on them; nothing is guessed.
+
+  credits   each credit on the screens is put in that card's saved list (name, amount, period, where it works, a
+            note such as "Not unlocked" or "Ends Feb 1, 2027") and tracked, so its reminders run. Usage shown in
+            the app ("Earned this year $138", "$0 earned Dec") tops up what the statement already shows: Buddy
+            never counts the same dollar twice, it adds only the difference.
+  perks     every perk with its one-line description, without the issuer lookup's limits.
+  offers    offers added to the card: where, spend how much, what comes back, by when ("6 days left" becomes a
+            date from the day of the screenshot). A reminder 3 days and 1 day before an added offer ends, each once,
+            in the app. Kept until 30 days after they end.
+
+Buddy never enrolls, adds an offer or buys anything: the owner does, in the issuer's app.
+Kept: fin_card_offers; credits and perks go in benefits.py's own tables.
+```
+
+- Tables: `fin_card_offers`
+- Uses: benefits.py, memory.py, tools.py
+
 ### card_optimizer.py
 
 ```text
@@ -575,12 +606,17 @@ for every card in the background (setup: a Card benefits report in Reports and o
 fin_card_catalog and refreshed every REFRESH_DAYS (a year); a new card is looked up when it first appears.
 Nothing is tracked until the user confirms (add_from_catalog, or card "all"). At the yearly refresh,
 changes to tracked credits are reported.
-Personal offers (Amex Offers, Chase Offers) and points balances aren't public: email or screenshots.
+A card matched in the card catalog (cardapi.py) is still looked up on the issuer's site once: the catalog's
+free plan carries earn rates but leaves credits and perks out, so a match alone would show a card with no
+benefits (needs_lookup). Every perk the page lists is kept, with a one-line description.
+What only the issuer's app knows (how much of a credit this account has used, "Not unlocked", the offers added
+to the card) comes from screens the owner shares: cardapp.py (card_benefits import). A refresh of the public
+list keeps what the app showed (keep_app).
 ```
 
 - Tables: `fin_benefit_uses`, `fin_benefits`, `fin_card_catalog`, `fin_credit_deals`, `fin_wishes`
 - Settings: `BUDDY_CARD_REFRESH_DAYS`, `BUDDY_SERPER_KEY`
-- Uses: agent.py, config.py, finance.py, free_models.py, jobs.py, memory.py, social.py, taste.py, tools.py, usage.py, webread.py
+- Uses: agent.py, cardapp.py, config.py, finance.py, free_models.py, jobs.py, memory.py, social.py, taste.py, tools.py, usage.py, webread.py
 
 ### cancelling.py
 

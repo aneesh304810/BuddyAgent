@@ -260,6 +260,13 @@ pages itself and stops at any sign-in or code). Offers to stay are turned down u
 take. To only draft an email -> finance cancel_email. Charged after cancelling -> dispute_help. "Any free \
 trials?" -> trials.""",
     "card_benefits": """\
+Screens of their card's own app (the benefits list, benefit activity, offers such as Amex Offers), shared as \
+screenshots or read out -> card_benefits import, ONE call with everything on them: every credit (with what the \
+app says is used this period and this year, "Not unlocked", "Enrollment required", an end date), every perk \
+with a one-sentence description, every offer (where, spend, what comes back, the end date worked out from "N \
+days left" and the date on the screen). Only what the screens show; a figure you can't read is left out, never \
+guessed. Then say what was saved in a line or two, and what needs doing soon (a credit with money left, an \
+offer about to end, something to enroll in). You never enroll, add an offer or buy: {user} does.
 Card benefits: "my Platinum has a $50 Saks credit every six months", "how much is left on my card credits?", "I \
 want that jacket but it's expensive" -> card_benefits (add, list, wish_add, plan). Add only benefits {user} \
 tells you or confirms; never invent a card's perks; issuers change them. When a credit is running out, match it \
