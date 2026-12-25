@@ -199,21 +199,26 @@ def test_a_payoff_plan_with_a_budget_and_the_money_advisor_uses_the_same_engine(
 
 
 # --- offers -------------------------------------------------------------------------------------------------------
-CSV = ("Institution Name,Product Name,Secured Card,Median Length of Balance Transfer in Months,"
-       "Median Balance Transfer APR,Balance Transfer Fee (%),Minimum Balance Transfer Fee ($),"
-       "Median Length of Introductory APR in Months,Median Introductory APR,Purchase APR Minimum,"
-       "Purchase APR Maximum,Annual Fee,Availability,Product URL,Report Date\n"
-       "Citibank,Diamond Preferred,No,21,0,5,5,12,0,17.49,28.24,0,National,https://www.citi.com/x,2026-07-01\n"
-       "Chase,Slate Edge,No,18,0,3,5,,,,28.49,0,National,https://www.chase.com/y,2026-07-01\n"
-       "Some Bank,Secured Card,Yes,6,0,3,5,,,18,18,25,National,,2026-07-01\n"
-       "Store Bank,Store Card,No,,,,,6,0,29.99,29.99,0,National,,2026-07-01\n").encode()
+# The survey's real column names (cfpb.py); rates and percentage fees are fractions, as the CFPB publishes them.
+CSV = ("Institution Name,Product Name,Secured Card,Balance Transfer Offered?,Transfer APR median,"
+       "Median Length of Balance Transfer APR,Balance Transfer Fee (%),Minimum Balance Transfer Fee Amount,"
+       "Introductory APR Offered?,Intro APR median,Median Length of Introductory APR,Purchase APR min,Purchase APR max,"
+       "Annual Fee,Availability of Credit Card Plan,Website for Consumer,Report Date\n"
+       "Citibank,Diamond Preferred,No,Yes,0,21,0.05,5,Yes,0,12,0.1749,0.2824,0,National,https://www.citi.com/x,2026-07-01\n"
+       "Chase,Slate Edge,No,Yes,0,18,0.03,5,No,,,,0.2849,0,National,https://www.chase.com/y,2026-07-01\n"
+       "Some Bank,Secured Card,Yes,Yes,0,6,0.03,5,No,,,0.18,0.18,25,National,,2026-07-01\n"
+       "Store Bank,Store Card,No,No,,,,,Yes,0,6,0.2999,0.2999,0,National,,2026-07-01\n"
+       "Town Credit Union,Platinum,No,Yes,0.1495,12,,,No,,,0.11,0.18,0,National,,2026-07-01\n"     # a transfer rate, not 0%
+       "Blank Bank,No Rate Card,No,Yes,,12,0.03,5,No,,,0.2,0.2,0,National,,2026-07-01\n").encode()  # its rate isn't stated
 
 
 def test_the_cfpb_survey_is_read_by_column_names_and_an_unknown_layout_is_skipped(mem):
     rows, why = debt.parse_cfpb(CSV)
     assert not why
     bt = [r for r in rows if r["kind"] == "balance_transfer"]
-    assert {r["product"] for r in bt} == {"Diamond Preferred", "Slate Edge"}  # the secured card is left out
+    assert {r["product"] for r in bt} == {"Diamond Preferred", "Slate Edge", "Platinum"}  # the secured card is left out
+    assert next(r for r in bt if r["product"] == "Platinum")["intro_apr"] == 14.95    # never taken as 0%
+    assert not any(r["product"] == "No Rate Card" for r in rows)                      # a rate the file doesn't state
     citi = next(r for r in bt if r["issuer"] == "Citibank")
     assert citi["intro_months"] == 21 and citi["fee_pct"] == 5 and citi["fee_min"] == 5 and citi["apr_high"] == 28.24
     assert citi["url"] == "https://www.citi.com/x" and citi["as_of"] == "2026-07-01"
@@ -226,11 +231,14 @@ def test_the_cfpb_survey_is_read_by_column_names_and_an_unknown_layout_is_skippe
     def fetch(url, data=None, headers=None):
         calls.append(url)
         if url == debt.CFPB_PAGE:
-            return b'<a href="https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2026-07.csv">Data</a>'
+            return (b'<a href="https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.xlsx">Old</a>'
+                    b'<a href="https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2026-06-30.csv">Data</a>')
         return CSV
     got = debt.cfpb_refresh(mem, fetch, TODAY)
-    assert got["status"] == "loaded" and got["rows"] == 4 and len(calls) == 2  # Citi: a transfer and a purchase offer
-    assert {o["product"] for o in debt.offers(mem, "balance_transfer", today=TODAY)} == {"Diamond Preferred", "Slate Edge"}
+    assert got["status"] == "loaded" and got["rows"] == 5 and len(calls) == 2  # Citi: a transfer and a purchase offer
+    assert calls[1].endswith("cfpb_tccp-data_2026-06-30.csv")                  # the newest of the files the page lists
+    assert {o["product"] for o in debt.offers(mem, "balance_transfer", today=TODAY)} == {"Diamond Preferred", "Slate Edge",
+                                                                                         "Platinum"}
     assert debt.cfpb_refresh(mem, fetch, TODAY + timedelta(days=1)) and len(calls) == 2  # once a month
     down = Memory(":memory:")
     assert "couldn't reach" in debt.cfpb_refresh(down, lambda *a: (_ for _ in ()).throw(OSError("down")), TODAY)["status"]

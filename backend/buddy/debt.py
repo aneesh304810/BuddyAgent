@@ -39,8 +39,6 @@ Calculations (all here)
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import logging
 import math
@@ -887,69 +885,28 @@ def _offer(memory: Memory, offer_id) -> dict:
     return dict(row)
 
 
-# CFPB's public card-terms survey: the file's columns are found by their names (the layout has changed over the
-# years); when the ones needed can't be found, nothing is guessed: the survey is skipped and the status says so.
-CFPB_COLUMNS = {
-    "issuer": (r"institution|issuer|bank name",),
-    "product": (r"product|card name|plan name",),
-    "bt_months": (r"balance transfer", r"month|length|duration"),
-    "bt_apr": (r"balance transfer", r"apr|rate", r"^(?!.*(month|length|duration|fee|tier|vary)).*"),
-    "bt_fee_pct": (r"balance transfer", r"fee", r"%|percent|rate"),
-    "bt_fee_min": (r"balance transfer", r"fee", r"min|\$|dollar|amount"),
-    "intro_months": (r"introductory|intro ", r"month|length|duration", r"^(?!.*balance).*"),
-    "intro_apr": (r"introductory|intro ", r"apr|rate", r"^(?!.*(month|length|duration|balance|offer)).*"),
-    "purchase_min": (r"purchase|^apr|\bapr\b", r"min", r"^(?!.*(introductory|intro |balance|cash|penalty|fee|month)).*"),
-    "purchase_max": (r"purchase|^apr|\bapr\b", r"max", r"^(?!.*(introductory|intro |balance|cash|penalty|fee|month)).*"),
-    "purchase_median": (r"purchase|^apr|\bapr\b", r"median", r"^(?!.*(introductory|intro |balance|cash|penalty|fee|month)).*"),
-    "annual_fee": (r"annual fee",),
-    "secured": (r"secured",),
-    "availability": (r"availab|state",),
-    "url": (r"url|website|link",),
-    "period": (r"report|period|survey date|as of",),
-}
-
-
-def _cfpb_columns(headers: list[str]) -> dict[str, str]:
-    found = {}
-    for name, pats in CFPB_COLUMNS.items():
-        for h in headers:
-            low = h.lower().strip()
-            if h in found.values() and name not in ("bt_fee_min", "bt_fee_pct"):
-                continue
-            if all(re.search(p, low) for p in pats):
-                found[name] = h
-                break
-    if found.get("bt_fee_pct") and found.get("bt_fee_pct") == found.get("bt_fee_min"):
-        found.pop("bt_fee_min")
-    return found
-
-
+# The CFPB's public card-terms survey is found and read by cfpb.py (its columns by name; fractions made percent).
 def parse_cfpb(data: bytes) -> tuple[list[dict], str]:
-    """The survey's rows as offers (balance transfer and purchase promotions), or ([], why) when the layout isn't
-    recognised."""
-    text = data.decode("utf-8-sig", errors="replace")
-    reader = csv.DictReader(io.StringIO(text))
-    cols = _cfpb_columns(reader.fieldnames or [])
-    if not ({"issuer", "product"} <= set(cols) and ({"bt_months"} <= set(cols) or {"intro_months"} <= set(cols))):
-        return [], "the survey file's columns weren't recognised (need institution, product and promotion months)"
+    """The survey's promotional rates as offers (a balance transfer rate, an introductory purchase rate), or
+    ([], why) when the layout isn't recognised. Only a plan that reports a promotion, with its rate and length:
+    a rate the file doesn't state is never taken as 0%. Secured cards are left out."""
+    from . import cfpb  # noqa: PLC0415
+    plans, why = cfpb.plans(data)
+    if not plans:
+        return [], why
     out = []
-    for row in reader:
-        get = lambda k: (row.get(cols[k]) or "").strip() if k in cols else ""  # noqa: E731
-        if re.match(r"(?i)^(y|yes|true|1)$", get("secured")):
+    for p in plans:
+        if p["secured"]:
             continue
-        low, high = _num(get("purchase_min")), _num(get("purchase_max"))
-        median = _num(get("purchase_median"))
-        low, high = low or median, high or median
-        base = {"issuer": get("issuer")[:60], "product": get("product")[:80], "apr_low": low, "apr_high": high,
-                "annual_fee": _num(get("annual_fee")) or 0, "url": get("url") if get("url").startswith("https://") else "",
-                "as_of": get("period")[:10], "conditions": ("Available: " + get("availability")[:120]) if get("availability") else ""}
-        bt = _num(get("bt_months"))
-        if bt and bt > 0:
-            out.append({**base, "kind": "balance_transfer", "intro_months": int(bt), "intro_apr": _num(get("bt_apr")) or 0,
-                        "fee_pct": _num(get("bt_fee_pct")), "fee_min": _num(get("bt_fee_min"))})
-        intro = _num(get("intro_months"))
-        if intro and intro > 0:
-            out.append({**base, "kind": "purchase", "intro_months": int(intro), "intro_apr": _num(get("intro_apr")) or 0})
+        base = {"issuer": p["issuer"][:60], "product": p["name"][:80], "apr_low": p["apr_low"], "apr_high": p["apr_high"],
+                "annual_fee": p["annual_fee"] or 0, "url": p["url"], "as_of": p["period"],
+                "conditions": ("Available: " + p["offered"][:120]) if p["offered"] else ""}
+        if p["transfer"]:
+            out.append({**base, "kind": "balance_transfer", "intro_months": p["transfer"]["months"],
+                        "intro_apr": p["transfer"]["apr"], "fee_pct": p["transfer"]["fee_pct"],
+                        "fee_min": p["transfer"]["fee_min"]})
+        if p["intro"]:
+            out.append({**base, "kind": "purchase", "intro_months": p["intro"]["months"], "intro_apr": p["intro"]["apr"]})
     if not out:
         return [], "the survey file had no promotional offers in it"
     return out, ""
@@ -965,18 +922,18 @@ def cfpb_refresh(memory: Memory, fetch=None, today: date | None = None) -> dict:
         return state
     state["checked"] = today.isoformat()
     try:
-        page = gateway.call_url(memory, "cfpb", [CFPB_PAGE], raw=True, fetch=fetch, purpose="debt offers")
-        page = page.decode("utf-8", "replace") if isinstance(page, bytes) else str(page)
-        links = [u for u in re.findall(r'href="([^"]+\.csv)"', page) if re.search(r"(?i)tccp|credit-card-plans", u)]
-        if not links:
+        from . import cfpb  # noqa: PLC0415
+        page = gateway.call_url(memory, "cfpb", [CFPB_PAGE], headers=cfpb.HEADERS, raw=True, fetch=fetch,
+                                purpose="debt offers")
+        url = cfpb.link(page.decode("utf-8", "replace") if isinstance(page, bytes) else str(page))
+        if not url:
             state["status"] = "the survey page had no data file link"
         else:
-            url = links[0] if links[0].startswith("https://") else "https://www.consumerfinance.gov" + links[0]
             if url == state.get("url") and state.get("rows"):
                 state["status"] = "up to date"
             else:
-                rows, why = parse_cfpb(gateway.call_url(memory, "cfpb", [url], raw=True, fetch=fetch,
-                                                        purpose="debt offers"))
+                rows, why = parse_cfpb(gateway.call_url(memory, "cfpb", [url], headers=cfpb.HEADERS, raw=True,
+                                                        fetch=fetch, purpose="debt offers"))
                 if rows:
                     memory.db.execute("DELETE FROM fin_debt_offers WHERE source = 'cfpb'")
                     for o in rows:

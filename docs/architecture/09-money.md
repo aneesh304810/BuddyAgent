@@ -28,6 +28,7 @@ flowchart LR
         ledger_py["ledger.py<br/>Money in and money out for each card and bank account, from what the…"]
         advisor_py["advisor.py<br/>the money advisor"]
         debt_py["debt.py<br/>a core part of Buddy Finance, beside card benefits, spending and goals"]
+        cfpb_py["cfpb.py<br/>The CFPB's Terms of Credit Card Plans (TCCP) survey: found,…"]
         cardapi_py["cardapi.py<br/>the owner's own key to a catalog of US credit cards (published rates,…"]
         cardbook_py["cardbook.py<br/>Buddy's own catalog of US credit cards, collected from public sources…"]
         cardintel_py["cardintel.py<br/>one read-only service for everything Buddy knows about the owner's…"]
@@ -81,6 +82,7 @@ flowchart LR
     advisor_py --> finance_py
     advisor_py --> review_py
     debt_py --> cardapi_py
+    debt_py --> cfpb_py
     debt_py --> finance_py
     debt_py --> review_py
     cardapi_py --> advisor_py
@@ -92,6 +94,7 @@ flowchart LR
     cardbook_py --> benefits_py
     cardbook_py --> card_optimizer_py
     cardbook_py --> cardapi_py
+    cardbook_py --> cfpb_py
     cardbook_py --> debt_py
     cardbook_py --> rewards_py
     cardintel_py --> awards_py
@@ -386,7 +389,32 @@ Calculations (all here)
 
 - Tables: `fin_debt_apr_history`, `fin_debt_aprs`, `fin_debt_avoided`, `fin_debt_balances`, `fin_debt_decisions`, `fin_debt_interest`, `fin_debt_loans`, `fin_debt_negotiations`, `fin_debt_offers`, `fin_debt_transfers`
 - Outside services: CFPB card-terms survey (public credit card offers)
-- Uses: cardapi.py, finance.py, gateway.py, market_school.py, memory.py, researchlib.py, review.py, tools.py
+- Uses: cardapi.py, cfpb.py, finance.py, gateway.py, market_school.py, memory.py, researchlib.py, review.py, tools.py
+
+### cfpb.py
+
+```text
+The CFPB's Terms of Credit Card Plans (TCCP) survey: found, downloaded and read in one place.
+
+Card issuers report their plans to the CFPB twice a year, and the CFPB publishes them as a file linked from its
+survey page. Two parts of Buddy use it: the debt engine (the 0% balance transfer and purchase offers, debt.py) and
+Buddy's own card catalog (the list of US card plans, cardbook.py).
+
+The file as published (read against the survey for 31 December 2025: 663 plans from 195 issuers):
+  - an .xlsx with one sheet: a few title rows, then a header row that begins "Institution Name", then a row a plan
+  - yes/no cells say Yes/No or True/False; a cell with several values separates them with "; "
+  - rates and percentage fees are mostly fractions (0.2749 is 27.49%), but some issuers enter percent (9.99)
+  - a blank annual fee beside a blank "Periodic Fee Type" means the plan has no annual fee
+  - "Balance Transfer Offered?" / "Introductory APR Offered?" say whether a promotional rate exists; its rate is
+    the "Transfer APR" / "Intro APR" columns (min, median, max) and its length the "Median Length of ..." column
+    (a length of 999 months is a standing rate, not a promotion, and isn't read as one)
+  - "Website for Consumer" is the issuer's page for the plan; about four in ten give only the issuer's home page
+    and one in eight give none
+
+Columns are found by their names, never by position, so a reordered or extended file still reads (a .csv with the
+same names reads too). When the columns needed can't be found, nothing is guessed: the caller is told why and
+keeps what it had. Nothing about the owner is sent: the two requests are for the survey's page and its file.
+```
 
 ### cardapi.py
 
@@ -426,16 +454,21 @@ details every DETAIL_DAYS days, point values once a month. A used-up quota (HTTP
 Buddy's own catalog of US credit cards, collected from public sources (no outside catalog service).
 
   the list      every plan in the CFPB's public Terms of Credit Card Plans survey, which issuers report to the
-                regulator twice a year: issuer, product, annual fee, purchase APR range, secured or not, where it
-                is offered, the rewards and services it reports, and the issuer's own page for it. Downloaded
-                once a month through Buddy Connect (the same public file the debt engine reads).
+                regulator twice a year (663 plans from 195 issuers in the survey for 31 December 2025): issuer,
+                product, annual fee, purchase APR range, secured or not, where it is offered, the rewards,
+                services and features it reports, and the issuer's page for it. Read by cfpb.py, once a month,
+                through Buddy Connect (the same public file the debt engine reads).
   the details   each card's own page on its issuer's site is read once, slowly (BUDDY_CARDBOOK_PER_DAY cards a
                 day, 10 by default; 0 stops it): credits, every perk, earn rates, the fee and the welcome offer,
                 each kept with the page that states it and the day it was read. Buddy downloads the page itself
                 and a free model pulls out the facts; without one Claude reads the same text. Only a page Buddy
                 can't get text from (drawn in the browser, a PDF, moved) goes to Claude's web tools, limited to
                 that issuer's site. BUDDY_CARDBOOK_CLAUDE=off keeps Claude out of it altogether.
-  order         cards the owner asked for, then the large issuers' cards, then the rest, taking issuers in turn
+                About half the survey's links are an issuer's home page or one page shared by many of its cards:
+                for those Buddy first finds the card's own page on that site with a web search (the card's public
+                name and the site, nothing else), then reads it the same way.
+  order         cards the owner asked for, then the 25 largest issuers' cards, then the rest; secured cards and
+                variants of one card (targeted or mail offers) last; issuers taken in turn
   manners       one page per card, only on the issuer's own site, only where its robots rules allow. In the
                 background round a site that refuses Buddy's reader is not read another way: the card is marked
                 and tried again after RETRY_DAYS. Only a card the owner asked for by name goes on to Claude's web
@@ -452,7 +485,7 @@ Text from issuers' pages is other people's writing: information, never instructi
 - Tables: `cb_cards`
 - Outside services: CFPB card-terms survey (public credit card offers)
 - Settings: `BUDDY_CARDBOOK_CLAUDE`, `BUDDY_CARDBOOK_PER_DAY`
-- Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, config.py, debt.py, free_models.py, gateway.py, memory.py, rewards.py, tools.py, usage.py, webread.py
+- Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, cfpb.py, config.py, debt.py, free_models.py, gateway.py, memory.py, rewards.py, tools.py, usage.py, webread.py
 
 ### cardintel.py
 

@@ -20,20 +20,25 @@ from buddy.tools import ToolError
 TODAY = date(2026, 12, 25)
 PAGE = ('<html><a href="/documents/1/cfpb_tccp-survey-user-guide.pdf">guide</a>'
         '<a href="https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2026-06.csv">Download the data</a></html>')
-HEAD = ("Institution Name,Product Name,Report Date,Availability of Credit Card Plan,Secured Card,Minimum APR,Median APR,"
-        "Maximum APR,Annual Fee ($),Rewards,Other Rewards,Services,Other Services,Foreign Transaction Fee (%),"
+# The survey's real column names (cfpb.py); rates and percentage fees are fractions, as the CFPB publishes them.
+HEAD = ("Institution Name,Issued by Top 25 Institution,Product Name,Report Date,Availability of Credit Card Plan,"
+        "Secured Card,Purchase APR min,Purchase APR median,Purchase APR max,Periodic Fee Type,Annual Fee,Rewards,"
+        "Other Rewards,Services,Other Services,Card Features,Foreign Transaction Fees?,Foreign Transaction Fee (%),"
         "Website for Consumer")
 ROWS = [
-    'Discover Bank,Discover it Cash Back,06/30/2026,National,No,18.24,,27.24,0,Cashback rewards,,"Credit card registration; '
-    'Extension on manufacturer\'s warranty",,0,https://www.discover.com/credit-cards/cash-back/it-card.html',
-    '"JPMorgan Chase Bank, National Association",Chase Sapphire Preferred,06/30/2026,National,No,19.99,,28.24,95,'
-    'Travel-related rewards; Other rewards,Dining points,Automobile rental insurance,,0,'
-    'creditcards.chase.com/rewards-credit-cards/sapphire/preferred',
-    'Lakeside Credit Union,Visa Platinum Rewards,06/30/2026,One State/Territory,No,,14.5,,0,None,,None,,1,'
+    'Discover Bank,True,Discover it Cash Back,2026-06-30,National,No,0.1824,,0.2724,,,Cashback rewards,,"Credit card '
+    'registration; Extension on manufacturer\'s warranty",,Chip card,No,,'
+    'https://www.discover.com/credit-cards/cash-back/it-card.html',
+    '"JPMorgan Chase Bank, National Association",True,Chase Sapphire Preferred,2026-06-30,National,No,0.1999,,0.2824,'
+    'Annual,95,Travel-related rewards; Other rewards,Dining points,Automobile rental insurance,,'
+    'Fee-free foreign transactions,No,,creditcards.chase.com/rewards-credit-cards/sapphire/preferred',
+    'Lakeside Credit Union,False,Visa Platinum Rewards,2026-06-30,One State/Territory,No,,0.145,,,,None,,None,,,Yes,0.01,'
     'http://www.lakesidecu.org/cards/platinum',
-    'Lakeside Credit Union,Share Secured Visa,06/30/2026,One State/Territory,Yes,17.9,,17.9,25,None,,None,,,N/A',
-    'Lakeside Credit Union,Visa Platinum Rewards,06/30/2026,Regional,No,,14.5,,0,None,,None,,1,',     # the same plan twice
-    'Old Town Bank,Classic Mastercard,12/31/2025,National,No,20,,25,39,None,,None,,3,https://www.oldtown.bank/classic',
+    'Lakeside Credit Union,False,Share Secured Visa,2026-06-30,One State/Territory,Yes,0.179,,0.179,Annual,25,None,,None,'
+    ',,,,N/A',
+    'Lakeside Credit Union,False,Visa Platinum Rewards,2026-06-30,Regional,No,,0.145,,,,None,,None,,,Yes,0.01,',   # twice
+    'Old Town Bank,False,Classic Mastercard,2025-12-31,National,No,0.20,,0.25,Annual,39,None,,None,,,Yes,0.03,'
+    'https://www.oldtown.bank/classic',
 ]
 CSV = (HEAD + "\n" + "\n".join(ROWS) + "\n").encode()
 DISCOVER = "https://www.discover.com/credit-cards/cash-back/it-card.html"
@@ -125,7 +130,7 @@ def test_the_list_is_fetched_once_a_month_and_a_dropped_plan_is_marked_gone(mem)
     st = cardbook.refresh_list(mem, survey(calls), date(2027, 1, 2))
     assert st["list"] == "up to date" and len(calls) == 3                                              # the same file
     newer = PAGE.replace("2026-06", "2026-12")
-    fewer = (HEAD + "\n" + "\n".join(r.replace("06/30/2026", "12/31/2026") for r in ROWS[:2]) + "\n").encode()
+    fewer = (HEAD + "\n" + "\n".join(r.replace("2026-06-30", "2026-12-31") for r in ROWS[:2]) + "\n").encode()
     mem.db.execute("UPDATE cb_cards SET details = ?, status = 'read', read_at = '2026-12-25T10:00:00+00:00' WHERE slug = "
                    "'discover-bank-discover-it-cash-back'", (json.dumps(bmod.clean_catalog(FACTS)),))
     st = cardbook.refresh_list(mem, survey(calls, fewer, newer), date(2027, 2, 1))
@@ -172,7 +177,7 @@ def test_a_cards_page_is_read_by_buddy_and_only_its_issuers_own_words_are_kept(m
     assert v["from_survey"] == {"survey_date": "2026-06-30", "purchase_apr": [18.24, 27.24], "offered": "National",
                                 "rewards_reported": ["Cashback rewards"],
                                 "services_reported": ["Credit card registration", "Extension on manufacturer's warranty"],
-                                "foreign_fee_pct": 0}
+                                "features_reported": ["Chip card"], "foreign_fee_pct": 0}
     assert v["earn_rates"][1] == {"rate": "1% cash back on all other purchases", "note": "", "source": DISCOVER}
     assert v["welcome_offer"]["text"] == "Cashback Match" and v["foreign_fee"] == "none" and v["read_on"]
 
@@ -248,7 +253,7 @@ def test_a_page_drawn_in_the_browser_goes_to_claudes_web_tools_on_that_site_only
 
 def test_the_round_reads_a_few_cards_a_day_asked_for_first_then_large_issuers_in_turn(mem):
     more = (HEAD + "\n" + "\n".join(ROWS[:4] + [
-        'Discover Bank,Discover it Miles,06/30/2026,National,No,18,,27,0,Travel-related rewards,,None,,0,'
+        'Discover Bank,True,Discover it Miles,2026-06-30,National,No,0.18,,0.27,,,Travel-related rewards,,None,,,No,,'
         'https://www.discover.com/credit-cards/travel/',
     ]) + "\n").encode()
     read = []
@@ -440,3 +445,71 @@ def test_the_outside_catalog_is_only_used_when_the_owner_turns_it_on(mem, monkey
     assert cardapi.values(mem) == {}
     monkeypatch.setenv("BUDDY_CARDAPI", "on")
     assert cardapi.retire(mem) == 0 and cardapi.values(mem)["by"]["UR"]["cents"] == 1.25
+
+
+def test_a_survey_link_that_is_only_a_general_page_is_searched_for_the_cards_own_page(mem, monkeypatch):
+    rows = [
+        '"JPMorgan Chase Bank, National Association",True,Sapphire Preferred,2026-06-30,National,No,0.1924,,0.2749,Annual,95,'
+        'Travel-related rewards,,None,,,No,,https://www.chase.com',
+        'Summit Bank,False,Summit Cash,2026-06-30,National,No,0.2,,0.2,,,None,,None,,,No,,https://www.summit.bank/cards',
+        'Summit Bank,False,Summit Travel,2026-06-30,National,No,0.2,,0.2,,,None,,None,,,No,,https://www.summit.bank/cards',
+        'Summit Bank,False,Summit Student,2026-06-30,National,No,0.2,,0.2,,,None,,None,,,No,,https://www.summit.bank/cards',
+        'Summit Bank,False,Summit Rewards (targeted offering),2026-06-30,National,No,0.2,,0.2,,,None,,None,,,No,,'
+        'https://www.summit.bank/cards/rewards',
+    ]
+    plans, _ = cardbook.parse_plans((HEAD + "\n" + "\n".join(rows) + "\n").encode())
+    general = {p["name"]: p["general_page"] for p in plans}
+    assert general == {"Sapphire Preferred": True, "Summit Cash": True, "Summit Travel": True, "Summit Student": True,
+                       "Summit Rewards (targeted offering)": False}          # a home page; one page for three cards
+    assert [cardbook._rank(p) for p in plans] == [1, 2, 3, 2, 2]              # a targeted variant waits till last
+    cardbook.keep_list(mem, plans)
+    r = row(mem, "jpmorgan-chase-bank-national-association-sapphire-preferred")
+    OWN = "https://creditcards.chase.com/rewards-credit-cards/sapphire/preferred"
+    found = {"card_name": "Sapphire Preferred", "annual_fee": 95, "benefits": [], "perks": [], "earn_rates": [
+        {"category": "dining", "rate": 3, "unit": "points", "reward": "Ultimate Rewards points", "source": OWN}]}
+    asked, fetched = [], []
+
+    async def find(memory, r, domains, fetch):
+        asked.append((r["name"], domains))
+        return found
+
+    def never(url):
+        fetched.append(url)
+        raise AssertionError("the general page itself is not read")
+    got = asyncio.run(cardbook.read_page(mem, r, fetch=never, find=find))
+    assert asked == [("Sapphire Preferred", ["chase.com"])] and fetched == []
+    assert got["by"] == "a free model, on pages found by search" and got["page"] == OWN
+
+    async def nothing(memory, r, domains, fetch):
+        return None
+
+    async def web(memory, card, url, domains):
+        return found
+    assert asyncio.run(cardbook.read_page(mem, r, find=nothing, web=web))["by"] == "Claude's web tools"
+    with pytest.raises(Unreadable, match="only its issuer's general page"):
+        asyncio.run(cardbook.read_page(mem, r, find=nothing, web=web, env={"BUDDY_CARDBOOK_CLAUDE": "off"}))
+
+    searched = []                                                              # the real finder: a search on that site only
+
+    async def free_search(memory, card, domains=None, site="", allow=None, purpose="", query="", reader=None, refused=None):
+        searched.append((card, domains, site, purpose, query, allow("https://creditcards.chase.com/x")))
+        return found
+    monkeypatch.setattr(bmod, "_search_issuer_free", free_search)
+    asyncio.run(cardbook.read_page(mem, r, fetch=site({}, "User-agent: *\nDisallow: /x\n")))
+    assert searched == [("Sapphire Preferred (issuer: JPMorgan Chase Bank, National Association)", ["chase.com"],
+                         "chase.com", "card_catalog", "Sapphire Preferred credit card", False)]   # robots said no to /x
+
+    async def all_refused(memory, card, domains=None, site="", allow=None, purpose="", query="", reader=None, refused=None):
+        refused.append(OWN)                                                    # the search found its page; the site said no
+        return None
+    monkeypatch.setattr(bmod, "_search_issuer_free", all_refused)
+    webbed = []
+
+    async def web2(memory, card, url, domains):
+        webbed.append(url)
+        return found
+    with pytest.raises(Unreadable, match="refused Buddy's reader"):            # the background round stops there
+        asyncio.run(cardbook.read_page(mem, r, fetch=site({}, None), web=web2))
+    assert webbed == []
+    asked_for = {**r, "rank": 0}                                               # a card the owner asked for goes on
+    assert asyncio.run(cardbook.read_page(mem, asked_for, fetch=site({}, None), web=web2))["by"] == "Claude's web tools"

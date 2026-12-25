@@ -84,10 +84,11 @@ def _check_public(url: str) -> str:
     return urllib.parse.urlunsplit(parts)
 
 
-def fetch(url: str) -> tuple[str, str]:
-    """(final link, HTML or text). Redirects are followed by hand so each one is checked."""
+def fetch(url: str, agent: str = "") -> tuple[str, str]:
+    """(final link, HTML or text). Redirects are followed by hand so each one is checked. `agent`: the name the
+    reader gives itself, when it isn't the usual one."""
     with httpx.Client(timeout=TIMEOUT, follow_redirects=False,
-                      headers={"User-Agent": USER_AGENT, "Accept": "text/html,text/plain;q=0.9",
+                      headers={"User-Agent": agent or USER_AGENT, "Accept": "text/html,text/plain;q=0.9",
                                "Accept-Language": "en;q=0.9"}) as client:
         for _ in range(MAX_REDIRECTS + 1):
             url = _check_public(url)

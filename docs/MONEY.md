@@ -76,8 +76,11 @@ a bank: it calculates, recommends and asks; you act, and it then checks your ban
   allows it). No score change is promised.
 - **Offers:** 0% transfer and purchase offers from the CFPB's public Terms of Credit Card Plans survey (twice a
   year; checked monthly), the issuers' own pages (with their address and date) and offers you received (an email,
-  a screenshot, or say it). Buddy finds the survey file's columns by their names; if the layout isn't recognised,
-  nothing is guessed and that source is skipped until Buddy is updated. National average rates for cards and
+  a screenshot, or say it). The survey is read by `cfpb.py` (a spreadsheet, columns found by their names, rates
+  stored as fractions made percent): a plan becomes an offer only when it reports a promotional rate with its
+  rate and length, and a rate the file doesn't state is never taken as 0%. The survey for 31 December 2025 gives
+  331 offers, 144 of them 0% balance transfers (up to 24 months). If the layout isn't recognised, nothing is
+  guessed and that source is skipped until Buddy is updated. National average rates for cards and
   24-month personal loans come from FRED (the Federal Reserve) when its key is set.
 - **Asking for a lower rate:** which cards are worth asking about (a rate of 20% or more, or above the national
   average) and what 3, 5 or 10 points lower would save in a year; a call script with your own numbers. You call the
@@ -105,9 +108,13 @@ service is used.
 
 - **The list:** every plan in the CFPB's public **Terms of Credit Card Plans** survey, which card issuers report
   to the regulator twice a year: issuer, product, annual fee, purchase APR range, secured or not, where it is
-  offered, the rewards and services it reports, and the issuer's own page for it. Buddy fetches the survey's data
-  file once a month (the same file the debt engine reads for 0% offers). A plan the survey drops is marked gone.
-  The survey covers the plans issuers report: the largest issuers and a sample of others, not every card ever sold.
+  offered, the rewards, services and features it reports, and the issuer's page for it. Buddy fetches the survey's
+  data file once a month (the same file the debt engine reads for 0% offers). A plan the survey drops is marked
+  gone. The survey for 31 December 2025 has **663 plans from 195 issuers** (656 after the same plan listed twice is
+  merged), 410 of them from the 25 largest issuers: Chase, American Express, Capital One (with Discover), Citi,
+  Bank of America, Wells Fargo, Barclays and others. It covers the plans issuers report, not every card ever sold.
+  How the file is read is in `cfpb.py`: it is a spreadsheet with title rows above its header, rates as fractions,
+  and columns found by their names; when the layout isn't recognised nothing is guessed and the status says so.
 - **The details:** each card's own page on its issuer's site is read once, slowly: `BUDDY_CARDBOOK_PER_DAY` cards a
   day (10 by default, two each hour between 7am and 10pm; `0` stops it). Buddy downloads the page itself and a free
   model pulls out the facts: credits, every perk, earn rates, the annual fee, the welcome offer and the foreign
@@ -115,10 +122,16 @@ service is used.
   text from (drawn in the browser, a PDF, moved) goes to Claude's web tools, limited to that issuer's site.
   `BUDDY_CARDBOOK_CLAUDE=off` keeps Claude out of it. Each fact is kept with the page that states it and the day it
   was read; a fact whose source isn't on the issuer's own site is dropped. A card is read again a year later.
-- **Order:** cards you asked for, then the large issuers' cards, then the rest (secured cards last), taking issuers
-  in turn so no site is read twice in a row.
-- **Manners:** one page per card, only on the issuer's own site, only where its robots rules allow (rules that
-  can't be read count as a no). In the background round a site that refuses Buddy's reader is **not** read another
+- **Finding a card's own page:** in the survey, about a third of the links are the card's own page; over half are
+  the issuer's home page or one page shared by many of its cards, and one in eight plans has no link. For those
+  Buddy first looks for the card's own page on that issuer's site with a web search (the card's public name and
+  the site, through the search service Buddy already uses), then reads it the same way.
+- **Order:** cards you asked for, then the 25 largest issuers' cards, then the rest; secured cards and variants of
+  one card (targeted or mail offers) last; issuers taken in turn so no site is read twice in a row. At 10 a day
+  the whole list takes about 66 days.
+- **Manners:** Buddy's reader says what it is (the software library and "Buddy", never a browser's name). One page
+  per card, only on the issuer's own site, only where its robots rules allow (rules the site refuses to show count
+  as a no; a site that is down is tried again another day). In the background round a site that refuses Buddy's reader is **not** read another
   way: the card is marked "couldn't be read" with the reason and tried again after 90 days. Only a card you ask for
   by name goes on to Claude's web tools then, as for your own cards. Large issuers often refuse automated readers,
   so expect some of their cards to stay at the survey's facts until you ask for them.

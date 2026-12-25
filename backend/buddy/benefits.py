@@ -479,9 +479,14 @@ FREE_LOOKUP = LOOKUP_PROMPT.replace(
     "that states it.")
 
 
-async def _search_issuer_free(memory: Memory, card: str) -> dict | None:
+async def _search_issuer_free(memory: Memory, card: str, domains: list[str] | None = None, site: str = "",
+                              allow=None, purpose: str = "card_lookup", query: str = "", reader=None,
+                              refused: list | None = None) -> dict | None:
     """The card's published benefits without Claude: Google (Serper) finds the issuer's own pages, Buddy reads them,
-    and a free model pulls out the facts (a card's name is not personal data). None when it can't: then Claude."""
+    and a free model pulls out the facts (a card's name is not personal data). None when it can't: then Claude.
+    `domains`: the sites that count as the issuer's (the large issuers' by default); `site`: search only there;
+    `allow(link)`: a check each page must pass before it is read (a site's robots rules); `query`: the search words;
+    `reader`: the page reader to use; `refused`: a list that collects the links whose site refused the reader."""
     import asyncio
     import os
 
@@ -494,19 +499,22 @@ async def _search_issuer_free(memory: Memory, card: str) -> dict | None:
         from . import webread
         from .social import Social
         low = card.lower()
-        site = next((d for k, d in ISSUER_SITE.items() if k in low), "")
-        found = Social().google(f"{card} card benefits annual fee rewards" + (f" site:{site}" if site else ""), num=8)
+        where = site or next((d for k, d in ISSUER_SITE.items() if k in low), "")
+        found = Social().google(f"{query or card} card benefits annual fee rewards" + (f" site:{where}" if where else ""),
+                                num=8)
         out = []
         for r in found.get("results", []):
             link = str(r.get("link") or "")
-            if not _official(link) or len(out) >= 3:
+            if not _official(link, domains) or len(out) >= 3 or (allow is not None and not allow(link)):
                 continue
             try:
-                url, html = webread.fetch(link)
+                url, html = (reader or webread.fetch)(link)
                 _, text = webread.extract(html)
-            except Exception:
+            except Exception as e:
+                if refused is not None and "refused (HTTP" in str(e):
+                    refused.append(link)
                 continue
-            if _official(url) and len(text) > 500:
+            if _official(url, domains) and len(text) > 500:
                 out.append((url, text[:14000]))
         return out
     try:
@@ -519,14 +527,14 @@ async def _search_issuer_free(memory: Memory, card: str) -> dict | None:
     text = "\n\n".join(f"PAGE {u}\n{t}" for u, t in got_pages)
     try:
         got = await free.run("summarize", text, instruction=FREE_LOOKUP.format(
-                             today=local_now().strftime("%d %B %Y"), card=card), purpose="card_lookup",
+                             today=local_now().strftime("%d %B %Y"), card=card), purpose=purpose,
                              claude_fallback=False, check_text=False)
     except NeedsClaude:
         return None
     data = _last_json(got.get("answer") or "")
     if not data:
         return None
-    cleaned = clean_catalog(data)
+    cleaned = clean_catalog(data, domains)
     # issuer pages that render in the browser only give a thin read: Claude's own search does better then
     return data if (cleaned["benefits"] or len(cleaned["earn_rates"]) >= 2) else None
 
