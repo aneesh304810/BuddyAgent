@@ -1138,6 +1138,12 @@ def money_context(memory: Memory) -> str:
                     fee = (cardapi.published(memory, c["id"]) or {}).get("foreign_transaction_fee")
                 except Exception:  # noqa: BLE001
                     fee = None
+            if fee in (None, ""):  # what its issuer's own page said (benefits.py)
+                try:
+                    from .benefits import Benefits, foreign_fee  # noqa: PLC0415
+                    fee = foreign_fee(Benefits(memory).cached(c["name"], days=10 ** 5, any_version=True))
+                except Exception:  # noqa: BLE001
+                    fee = None
             out.append(f"{c['name']} (credit card" + (f", foreign transaction fee {fee}" if fee not in (None, "")
                                                       else ", foreign fee not known") + ")")
     except Exception:  # noqa: BLE001

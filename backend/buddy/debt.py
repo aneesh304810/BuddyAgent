@@ -628,7 +628,7 @@ def accounts(memory: Memory, today: date | None = None) -> list[dict]:
         year = memory.db.execute("SELECT COALESCE(SUM(amount), 0) FROM fin_debt_interest WHERE debt = ? AND month >= ?",
                                  (f"card:{c['id']}", add_months(today, -12).isoformat()[:7])).fetchone()[0]
         recent = last is not None and last["month"] >= add_months(today, -2).isoformat()[:7] and last["amount"] > 0
-        try:  # the card's published rates (CardAPI, a confirmed match): shown beside, never taken as the owner's
+        try:  # the card's published rates (CardAPI, a confirmed match, while it is on): shown beside, never the owner's
             from .cardapi import published  # noqa: PLC0415
             pub = published(memory, c["id"])
         except Exception:  # noqa: BLE001
@@ -1422,11 +1422,11 @@ def opportunities(memory: Memory, today: date | None = None) -> dict:
                                   f"{', '.join(top['where_it_wins']) or 'what it earns most on'}.",
                         "impact": top["extra_a_year"], "impact_per": "a year, after its annual fee",
                         "yearly": top["extra_a_year"],
-                        "method": "Its published earn rates (point values from CardAPI) on your last 12 months' "
-                                  "spending by kind, minus the best of your own cards and its annual fee.",
+                        "method": "Its published earn rates on your last 12 months' spending by kind, minus the "
+                                  "best of your own cards and its annual fee.",
                         "assumptions": ["you spend like the last 12 months", "you use it where it wins"],
-                        "sources": [f"CardAPI catalog, verified {top['verified']}" + (f": {top['page']}" if top["page"]
-                                                                                      else "")],
+                        "sources": [f"{top.get('catalog') or 'CardAPI catalog'}, read {top['verified']}" +
+                                    (f": {top['page']}" if top["page"] else "")],
                         "risks": "A hard inquiry and a new account; rewards only pay if every statement is paid in full.",
                         "eligibility": f"Credit score from {top['credit_score_min']}" if top.get("credit_score_min")
                         else "The issuer decides approval.",

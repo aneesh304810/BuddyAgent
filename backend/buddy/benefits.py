@@ -89,13 +89,20 @@ line when this credit posts (usually the merchant or program name, e.g. ["resy"]
 never generic words like credit, card, platinum or the issuer's name.
 Earn rates: "unit" is percent (cash back), points or miles; "reward" names it ("cash back", "Ultimate Rewards
 points", "Membership Rewards points"); "category" is short (under 60 characters).
+"welcome_offer" is the offer for new cardholders the page states today (what you get, after how much spending,
+within how many months); "foreign_fee_pct" is the foreign transaction fee in percent (0 when the page says there
+is none). Leave either out when the page doesn't state it.
 End your answer with one line of JSON, exactly this shape:
 {{"card_name": "...", "annual_fee": 0, "benefits": [{{"name": "Saks credit", "amount": 50, "period":
 "monthly|quarterly|semiannual|annual|once", "resets": "calendar|anniversary", "merchant": "saks", "kind": "store",
 "statement_words": ["saks"], "enrollment": true, "note": "short condition", "source": "https://..."}}],
 "perks": [{{"name": "...", "what": "one short sentence", "source": "https://..."}}], "earn_rates": [{{"category": "flights", "rate": 5,
 "unit": "points", "reward": "Membership Rewards points", "note": "booked directly", "source": "https://..."}}],
+"welcome_offer": {{"reward": "60,000 points", "amount": 60000, "unit": "points|miles|dollars", "spend": 4000,
+"months": 3, "source": "https://..."}}, "foreign_fee_pct": 3,
 "as_of_note": "what the page says about dates or changes"}}"""
+WHERE_TO_LOOK = "Use only the card issuer's own website (search it, and open the card's benefits or rates-and-fees page)."
+assert WHERE_TO_LOOK in LOOKUP_PROMPT  # other modules swap this one line for their own
 
 PERIODS = ("monthly", "quarterly", "semiannual", "annual", "once")
 REMIND_DAYS = (60, 30, 14, 7, 2)
@@ -282,9 +289,11 @@ def _key(card: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", card.lower().replace("american express", "amex"))).strip()
 
 
-def _official(url: str) -> bool:
-    host = (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
-    return url.startswith("https://") and any(host == d or host.endswith("." + d) for d in ISSUER_DOMAINS)
+def _official(url: str, domains: list[str] | None = None) -> bool:
+    """An https page on a card issuer's own site (or on the sites given: a catalog card's own issuer)."""
+    url = str(url or "")
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return url.startswith("https://") and any(host == d or host.endswith("." + d) for d in (domains or ISSUER_DOMAINS))
 
 
 def last_json(text: str) -> dict | None:
@@ -319,17 +328,24 @@ def _last_json(text: str) -> dict | None:
     return found
 
 
-def clean_catalog(raw: dict) -> dict:
-    """Keep only what an issuer page backs, in the shapes Buddy tracks."""
+WELCOME_UNITS = ("points", "miles", "dollars")
+
+
+def clean_catalog(raw: dict, domains: list[str] | None = None) -> dict:
+    """Keep only what an issuer page backs, in the shapes Buddy tracks. `domains`: the sites that count as the
+    issuer's own (the large issuers' by default)."""
     def num(v):
         try:
             return round(float(v), 2)
         except (TypeError, ValueError):
             return None
+
+    def official(url) -> bool:  # on this card's issuer's site
+        return _official(url, domains)
     benefits = []
     for b in raw.get("benefits") or []:
         amount, period = num(b.get("amount")), str(b.get("period") or "").lower()
-        if not (_official(b.get("source")) and amount and amount > 0 and period in PERIODS and b.get("name")):
+        if not (official(b.get("source")) and amount and amount > 0 and period in PERIODS and b.get("name")):
             continue
         benefits.append({"name": str(b["name"])[:80], "amount": amount, "period": period,
                          "resets": "anniversary" if b.get("resets") == "anniversary" else "calendar",
@@ -342,14 +358,34 @@ def clean_catalog(raw: dict) -> dict:
     perks = [{"name": str(p.get("name"))[:100], "source": p["source"],
               **({"what": " ".join(str(p["what"]).split())[:240]} if p.get("what") else {})}
              for p in raw.get("perks") or []
-             if p.get("name") and _official(p.get("source")) and _perk_applies(str(p["name"]), card_name)][:MAX_PERKS]
+             if p.get("name") and official(p.get("source")) and _perk_applies(str(p["name"]), card_name)][:MAX_PERKS]
     rates = [{"category": str(r.get("category"))[:80], "rate": num(r.get("rate")), "unit": str(r.get("unit") or "")[:30],
               "reward": str(r.get("reward") or "")[:40], "note": str(r.get("note") or "")[:120], "source": r["source"]}
              for r in raw.get("earn_rates") or []
-             if r.get("category") and num(r.get("rate")) and _official(r.get("source"))][:15]
+             if r.get("category") and num(r.get("rate")) and official(r.get("source"))][:15]
     fee = num(raw.get("annual_fee"))
-    return {"version": CATALOG_VERSION, "card_name": card_name, "annual_fee": fee, "benefits": benefits,
-            "perks": perks, "earn_rates": rates, "as_of_note": str(raw.get("as_of_note") or "")[:200]}
+    out = {"version": CATALOG_VERSION, "card_name": card_name, "annual_fee": fee, "benefits": benefits,
+           "perks": perks, "earn_rates": rates, "as_of_note": str(raw.get("as_of_note") or "")[:200]}
+    w = raw.get("welcome_offer")
+    if isinstance(w, dict) and official(w.get("source")) and (w.get("reward") or num(w.get("amount"))):
+        months = num(w.get("months"))
+        out["welcome_offer"] = {"reward": " ".join(str(w.get("reward") or "").split())[:80], "amount": num(w.get("amount")),
+                                "unit": w.get("unit") if w.get("unit") in WELCOME_UNITS else "",
+                                "spend": num(w.get("spend")), "months": int(months) if months and 0 < months <= 24 else None,
+                                "source": w["source"]}
+    foreign = num(raw.get("foreign_fee_pct"))
+    if foreign is not None and 0 <= foreign <= 10:
+        out["foreign_fee_pct"] = foreign
+    return out
+
+
+def foreign_fee(data: dict | None) -> str:
+    """What a saved card says about its foreign transaction fee: "none", "3%", or "" when it doesn't say."""
+    data = data or {}
+    if data.get("foreign_fee_pct") is not None:
+        return "none" if not data["foreign_fee_pct"] else f"{data['foreign_fee_pct']:g}%"
+    names = " ".join(str(p.get("name") or "") for p in data.get("perks") or [])
+    return "none" if re.search(r"(?i)no foreign (transaction|exchange|currency) fee", names) else ""
 
 
 def needs_lookup(data: dict | None) -> bool:
@@ -383,7 +419,8 @@ def keep_app(old: dict | None, new: dict) -> dict:
             new["perks"].append(p)
     if old.get("app_seen"):
         new["app_seen"] = old["app_seen"]
-    if old.get("from") == "cardapi":
+    from .cardapi import switched_on  # noqa: PLC0415
+    if old.get("from") == "cardapi" and switched_on():
         new["from"] = "cardapi"
         new["earn_rates"] = old.get("earn_rates") or new["earn_rates"]
         if old.get("annual_fee") is not None:
@@ -437,7 +474,7 @@ ISSUER_SITE = {"amex": "americanexpress.com", "american express": "americanexpre
                "us bank": "usbank.com", "barclays": "barclaycardus.com", "apple": "apple.com", "bilt": "bilt.com",
                "navy federal": "navyfederal.org", "penfed": "penfed.org", "robinhood": "robinhood.com", "sofi": "sofi.com"}
 FREE_LOOKUP = LOOKUP_PROMPT.replace(
-    "Use only the card issuer's own website (search it, and open the card's benefits or rates-and-fees page).",
+    WHERE_TO_LOOK,
     "Use only the issuer's pages given below (never outside knowledge); each source must be the URL of the page "
     "that states it.")
 
@@ -498,8 +535,10 @@ async def _search_free_first(memory: Memory, card: str) -> dict | None:
     return await _search_issuer_free(memory, card) or await _search_issuer(memory, card)
 
 
-async def _search_issuer(memory: Memory, card: str) -> dict | None:
-    """Claude with web search and fetch limited to the issuers' sites; the answer's last JSON line."""
+async def _search_issuer(memory: Memory, card: str, domains: list[str] | None = None, prompt: str = "",
+                         purpose: str = "card_lookup") -> dict | None:
+    """Claude with web search and fetch limited to the issuers' sites (or to `domains`); the answer's last JSON
+    line. `prompt`: the whole request, when it isn't the usual lookup."""
     from . import usage
     from .agent import fallback_kwargs
     from .config import claude_client, settings
@@ -507,18 +546,20 @@ async def _search_issuer(memory: Memory, card: str) -> dict | None:
 
     client = claude_client()
     model = settings.chat_model
-    fetch = {**web_fetch(4), "allowed_domains": ISSUER_DOMAINS}
-    messages = [{"role": "user", "content": LOOKUP_PROMPT.format(today=local_now().strftime("%d %B %Y"), card=card)}]
+    domains = list(domains or ISSUER_DOMAINS)
+    fetch = {**web_fetch(4), "allowed_domains": domains}
+    messages = [{"role": "user", "content": prompt or LOOKUP_PROMPT.format(today=local_now().strftime("%d %B %Y"),
+                                                                           card=card)}]
     response = None
     for _ in range(4):  # the server-side search loop may pause and resume
         started = time.monotonic()
         response = await client.beta.messages.create(
             model=model, max_tokens=8_000, messages=messages,
             tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 4,
-                    "allowed_domains": ISSUER_DOMAINS}, fetch],
+                    "allowed_domains": domains}, fetch],
             output_config={"effort": "low"}, cache_control={"type": "ephemeral"}, **fallback_kwargs(model))
         if hasattr(response, "usage"):
-            usage.record(memory, response.model, response.usage, purpose="card_lookup", response=response,
+            usage.record(memory, response.model, response.usage, purpose=purpose, response=response,
                          started=started)
         if response.stop_reason != "pause_turn":
             break

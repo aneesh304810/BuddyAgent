@@ -76,7 +76,7 @@ private appointment. For each trip:
     sights are nearest, else to the day with least to eat. Plus food and water tips.
   - **Money plan:** today's rate; the cheapest way to get cash (change dollars in the US, change cash there, or
     an ATM there with your debit card), each with what it really costs and a verdict; which of your cards to pay
-    with (no foreign transaction fee, from the card catalog) and which bank's card to use at ATMs; always pay in
+    with (no foreign transaction fee, as its issuer's own page says) and which bank's card to use at ATMs; always pay in
     the local money (say no to "pay in dollars?"); how much cash to carry. Your card and bank names and their
     published fees go to Claude, never numbers, balances or limits.
   - **Money and customs,** and a **packing list** for the forecast and the activities (tick as you pack).

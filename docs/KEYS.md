@@ -151,14 +151,16 @@ by [ACCESS_CONTROL.md](ACCESS_CONTROL.md): do its one-time setup (section 10) be
 Optional, so offboarding can remove tailnet devices by itself (Tailscale → Settings → Keys → API key):
 `sudo bash /opt/buddy/deploy/set.sh BUDDY_TAILSCALE_API_KEY`
 
-## 5d. CardAPI (credit card catalog)
-1. Chrome → **cardapi.dev** → **Sign up** (the Free plan needs no card) → copy the key (`ck_live_...`).
-2. `sudo bash /opt/buddy/deploy/set.sh BUDDY_CARDAPI_KEY` → paste.
+## 5d. Card catalog (no key needed; CardAPI is off)
+Buddy keeps its **own** catalog of US credit cards, collected from the CFPB's public survey and each issuer's own
+page ([MONEY.md](MONEY.md), "Card catalog"). It needs no key and no account. Two optional settings:
+- `BUDDY_CARDBOOK_PER_DAY`: how many cards' pages are read a day (default 10; `0` stops the reading).
+- `BUDDY_CARDBOOK_CLAUDE=off`: never let Claude read a card's page (free models only; pages they can't read stay
+  unread).
 
-Buddy downloads the whole US catalog (about 360 cards) once a week, at most 60 calls a day of the Free plan's
-100, so CardAPI never learns which cards you have. Then: confirm your cards on the Money page (**Card catalog**),
-and see the best new card for your spending and the catalog's 0% offers in your debt comparisons.
-`BUDDY_CARDAPI_COUNTRY=CA` switches to the Canadian catalog.
+CardAPI (cardapi.dev), which Buddy used before, is **off** and isn't called. Its key can stay where it is or be
+removed. To use it again: `sudo bash /opt/buddy/deploy/set.sh BUDDY_CARDAPI` → `on` (with `BUDDY_CARDAPI_KEY` set);
+`BUDDY_CARDAPI_COUNTRY=CA` then switches it to the Canadian catalog.
 
 ## 5g. Seats.aero (award flights, optional)
 1. Chrome → **seats.aero** → sign in → subscribe to **Pro** (about $10 a month).

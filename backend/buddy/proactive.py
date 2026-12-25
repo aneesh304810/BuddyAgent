@@ -517,15 +517,25 @@ async def _jobs(memory: Memory, deliver: Deliver, connected=None) -> None:
                         await deliver("money", said)
             except Exception:
                 log.exception("research library round failed")
+            try:  # Buddy's own card catalog: the month's list, then a couple of cards' pages, within the day's budget
+                from . import cardbook  # noqa: PLC0415
+                hour = local_now().strftime("%Y-%m-%dT%H")
+                if memory.get("cardbook:round") != hour and 7 <= local_now().hour < 22:
+                    memory.set("cardbook:round", hour)
+                    await cardbook.work(memory)
+            except Exception:
+                log.exception("card catalog reading round failed")
             try:  # Debt & Interest (code only): interest avoided, the month's public offers and averages, promotions ending
                 from . import debt  # noqa: PLC0415
                 today_s = local_now().date().isoformat()
                 if memory.get("debt:nightly") != today_s and 9 <= local_now().hour < 21:
                     memory.set("debt:nightly", today_s)
-                    from . import cardapi  # noqa: PLC0415  the card catalog first: today's offers
+                    from . import cardapi  # noqa: PLC0415  the outside catalog, only while the owner has it on
                     try:
                         if cardapi.configured():
                             await asyncio.to_thread(cardapi.refresh, memory)
+                        else:
+                            await asyncio.to_thread(cardapi.retire, memory)
                     except Exception:
                         log.exception("card catalog round failed")
                     for said in await asyncio.to_thread(debt.nightly, memory):

@@ -19,7 +19,8 @@
                  go to Claude only) and only when the email shows a number of points or miles. No program is
                  logged in to: issuers and airlines have no feed an individual may use, and Plaid carries no points.
   dollar value   points x cents per point: the owner's own figure when they gave one, else the card catalog's
-                 published value (cardapi.py), else BUDDY_POINT_CENTS (1 cent). Each line says which.
+                 published value (cardapi.py, only while that is switched on), else BUDDY_POINT_CENTS (1 cent).
+                 Each line says which.
   expiring       points that lapse on a known date: said 60, 30 and 7 days before, each once.
   advice         what Buddy would do, worked out here so the chat model words it and never invents it: for a
                  bonus, whether the owner's usual spending across all their cards (the last USUAL_DAYS) would
@@ -231,7 +232,16 @@ class Rewards:
         """The connected card the owner means: by its last 4 when they say them, else by its name's words."""
         try:
             cards = [dict(r) for r in self.memory.db.execute("SELECT name, issuer, last4 FROM fin_cards")]
-        except Exception:  # noqa: BLE001 - no card connected yet
+        except Exception:  # noqa: BLE001 - none from statements or emails yet
+            cards = []
+        try:  # and the cards connected through the bank (their last 4 link the feed's purchases)
+            from .benefits import Benefits  # noqa: PLC0415
+            have = {c["last4"] for c in cards}
+            cards += [{"name": c["card"], "issuer": c["issuer"], "last4": c["last4"]}
+                      for c in Benefits(self.memory).connected_cards() if c["last4"] and c["last4"] not in have]
+        except Exception:  # noqa: BLE001 - no bank connected
+            pass
+        if not cards:
             return None
         digits = re.search(r"\b(\d{4})\b", said)
         if digits:
@@ -734,41 +744,68 @@ class Rewards:
         The owner's own offer can differ from the published one, and the proposal says so."""
         today = today or local_now().date()
         try:
-            from . import cardapi  # noqa: PLC0415
-            matched = [m for m in cardapi.matches(self.memory) if m["status"] == "confirmed" and m["last4"]]
             firsts = {r["last4"]: r["first"] for r in self.memory.db.execute(
                 "SELECT substr(card, -4) AS last4, MIN(day) AS first FROM transactions WHERE card != '' GROUP BY 1")}
             oldest = min(firsts.values(), default="")
-        except Exception:  # noqa: BLE001 - no catalog or no feed yet
+        except Exception:  # noqa: BLE001 - no feed yet
             return []
         tracked = {r["last4"] for r in self.memory.db.execute("SELECT last4 FROM rw_bonuses")}
         skip = set(self._kv_list(NO_BONUS_KEY))
         out = []
-        for m in matched:
+        for m in self._published_offers():
             first = firsts.get(m["last4"])
-            if not first or m["last4"] in tracked or m["last4"] in skip:
+            if not first or m["last4"] in tracked or m["last4"] in skip or not m["target"] or not m["months"]:
                 continue
-            try:
-                info = cardapi.card_info(self.memory, m["slug"])
-            except ToolError:
-                continue
-            target, months = info.get("signup_min_spend"), info.get("signup_min_spend_months")
-            if not target or not months:
-                continue
+            target, months, reward = float(m["target"]), int(m["months"]), m["reward"]
             opened = date.fromisoformat(first)
-            deadline = add_months(opened, int(months))
+            deadline = add_months(opened, months)
             # new only if the feed was already running well before this card's first purchase
             if deadline < today or not oldest or (opened - date.fromisoformat(oldest)).days < NEW_CARD_GAP:
                 continue
-            bonus = info.get("signup_bonus")
-            reward = (f"{float(bonus):,.0f} {info.get('reward_currency_name') or 'points'}"
-                      if isinstance(bonus, (int, float)) else str(bonus or ""))[:80]
-            out.append({"card": m["card"], "last4": m["last4"], "starts": first, "target": float(target),
-                        "months": int(months), "deadline": deadline.isoformat(), "reward": reward,
-                        "page": info.get("page") or "", "verified": str(info.get("last_verified") or "")[:10],
+            out.append({"card": m["card"], "last4": m["last4"], "starts": first, "target": target,
+                        "months": months, "deadline": deadline.isoformat(), "reward": reward,
+                        "page": m["page"], "verified": m["verified"],
                         "text": f"{m['card']} ending {m['last4']} looks new: its first purchase was {_nice(first)}. "
-                                f"The published welcome offer is {reward or 'a bonus'} after {_money(float(target))} in "
-                                f"{int(months)} months, so by {_nice(deadline)}. Your own offer may differ. Track it?"})
+                                f"The published welcome offer is {reward or 'a bonus'} after {_money(target)} in "
+                                f"{months} months, so by {_nice(deadline)}. Your own offer may differ. Track it?"})
+        return out
+
+    def _published_offers(self) -> list[dict]:
+        """Each of the owner's cards (with its last 4) and the welcome offer published for it today: read on its
+        issuer's own page (benefits.py), or the outside catalog's match while that is switched on."""
+        out, seen = [], set()
+        try:
+            from . import cardapi  # noqa: PLC0415
+            for m in cardapi.matches(self.memory):  # none while CardAPI is off
+                if m["status"] != "confirmed" or not m["last4"]:
+                    continue
+                try:
+                    info = cardapi.card_info(self.memory, m["slug"])
+                except ToolError:
+                    continue
+                bonus = info.get("signup_bonus")
+                seen.add(m["last4"])
+                out.append({"card": m["card"], "last4": m["last4"], "target": info.get("signup_min_spend"),
+                            "months": info.get("signup_min_spend_months"),
+                            "reward": (f"{float(bonus):,.0f} {info.get('reward_currency_name') or 'points'}"
+                                       if isinstance(bonus, (int, float)) else str(bonus or ""))[:80],
+                            "page": info.get("page") or "", "verified": str(info.get("last_verified") or "")[:10]})
+        except Exception:  # noqa: BLE001 - no catalog
+            pass
+        try:
+            from .benefits import Benefits  # noqa: PLC0415
+            b = Benefits(self.memory)
+            for c in b.cards_overview():
+                saved = b.cached(c["card"], days=10 ** 5, any_version=True) or {}
+                w = saved.get("welcome_offer")
+                if not w or not c.get("last4") or c["last4"] in seen:
+                    continue
+                reward = w.get("reward") or (f"{w['amount']:,.0f} {w.get('unit') or 'points'}" if w.get("amount") else "")
+                out.append({"card": c["card"], "last4": c["last4"], "target": w.get("spend"), "months": w.get("months"),
+                            "reward": str(reward)[:80], "page": w.get("source") or "",
+                            "verified": saved.get("looked_up") or saved.get("checked") or ""})
+        except Exception:  # noqa: BLE001 - no cards known yet
+            pass
         return out
 
     def _kv_list(self, key: str) -> list:

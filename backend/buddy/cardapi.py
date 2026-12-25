@@ -1,5 +1,8 @@
 """CardAPI (cardapi.dev): the owner's own key to a catalog of US credit cards (published rates, fees, intro offers,
-earn rates, statement credits, point values), used four ways, with every match and every number worked out here:
+earn rates, statement credits, point values). OFF unless the owner turns it on (BUDDY_CARDAPI=on, with the key):
+Buddy keeps its own catalog, collected from public sources (cardbook.py), and while CardAPI is off nothing here is
+called and nothing it saved earlier is used (matches, point values, published rates, 0% offers). When on, it is
+used four ways, with every match and every number worked out here:
 
   0% offers      cards with an intro balance-transfer or purchase rate become offers in the Debt & Interest engine
                  (debt.py, source "cardapi"), beside the CFPB survey and the owner's own offers
@@ -77,9 +80,27 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def switched_on(env=None) -> bool:
+    """The owner turned CardAPI on. Off by default: Buddy's own catalog (cardbook.py) is used instead."""
+    return str((env or os.environ).get("BUDDY_CARDAPI", "")).strip().lower() in ("on", "1", "yes", "true")
+
+
 def configured(env=None) -> bool:
     from . import gateway  # noqa: PLC0415
-    return bool(gateway._secret(env, "BUDDY_CARDAPI_KEY"))
+    return switched_on(env) and bool(gateway._secret(env, "BUDDY_CARDAPI_KEY"))
+
+
+def retire(memory: Memory) -> int:
+    """While CardAPI is off: the 0% offers it put in the debt engine are taken out (they'd go stale unrefreshed).
+    The downloaded catalog and the matches stay, unused, so turning it back on picks up where it was."""
+    if switched_on():
+        return 0
+    try:
+        n = memory.db.execute("DELETE FROM fin_debt_offers WHERE source = 'cardapi'").rowcount
+        memory.db.commit()
+        return n
+    except Exception:  # noqa: BLE001 - no debt table yet
+        return 0
 
 
 def country() -> str:
@@ -342,6 +363,8 @@ def propose_matches(memory: Memory) -> int:
 
 def matches(memory: Memory) -> list[dict]:
     from .finance import Finance  # noqa: PLC0415
+    if not switched_on():
+        return []
     _ready(memory)
     cards = {c["id"]: c for c in Finance(memory).cards()}
     out = []
@@ -387,6 +410,8 @@ def cents_for(memory: Memory, card: dict) -> float | None:
 
 
 def values(memory: Memory) -> dict:
+    if not switched_on():
+        return {}
     try:
         return json.loads(memory.get(VALUES_KEY) or "{}")
     except ValueError:
@@ -499,6 +524,8 @@ def apply_match(memory: Memory, card_id: int) -> bool:
 
 def published(memory: Memory, card_id: int) -> dict | None:
     """A confirmed card's published rates and fees (the catalog's, not the owner's account): shown beside them."""
+    if not switched_on():
+        return None
     _ready(memory)
     m = memory.db.execute("SELECT slug FROM cardapi_matches WHERE card_id = ? AND status = 'confirmed'",
                           (card_id,)).fetchone()
@@ -589,6 +616,9 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5) -> dict:
     """Catalog cards ranked by what they'd add a year over the best of the owner's own cards, on their real
     spending, minus the annual fee. Never a card they have; the issuer's own page, never an affiliate link."""
     from .card_optimizer import rate_value, spend_kind  # noqa: PLC0415
+    if not switched_on():  # Buddy's own catalog
+        from . import cardbook  # noqa: PLC0415
+        return cardbook.best_new(memory, today, k)
     _ready(memory)
     today = today or local_now().date()
     spend = spending(memory, today)
@@ -650,7 +680,9 @@ def status(memory: Memory) -> dict:
     n = memory.db.execute("SELECT COUNT(*), SUM(detail_at IS NOT NULL) FROM cardapi_cards").fetchone()
     offers = memory.db.execute("SELECT COUNT(*) FROM fin_debt_offers WHERE source = 'cardapi'").fetchone()[0] \
         if memory.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'fin_debt_offers'").fetchone() else 0
-    return {"set_up": configured(), "status": st.get("status") or "not run yet", "cards": n[0], "with_details": n[1] or 0,
+    return {"set_up": configured(), "switched_on": switched_on(),
+            "status": (st.get("status") or "not run yet") if switched_on() else "switched off (Buddy's own catalog is used)",
+            "cards": n[0], "with_details": n[1] or 0,
             "calls_today": st.get("used", 0) if st.get("day") == local_now().date().isoformat() else 0,
             "daily_budget": DAILY_CALLS, "list_refreshed": st.get("listed", ""), "offers_for_debt": offers,
             "point_values": len(values(memory).get("by", {})), "matches": matches(memory)}

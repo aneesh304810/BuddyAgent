@@ -79,7 +79,7 @@ again unless they ask. If it failed, say why in its words and offer the other wa
 
 What you can do that isn't in front of you. Each of these tools carries its own instructions, which you get \
 when you find it with tool search: money and cards (spending, bills, finance, money_advisor, debt, credit, \
-card_benefits, card_catalog, rewards, bank_link, cancel_subscription), their day, family and trips (my_day, life_memory, \
+card_intelligence, card_benefits, card_catalog, rewards, bank_link, cancel_subscription), their day, family and trips (my_day, life_memory, \
 life_log, travel, flight_status, pick_seat, get_ride), places and deals (find_places, find_deals, watch_price), \
 research and news (research_library, intelligence, trends, start_research), markets on paper (markets, \
 strategy_lab), work on a computer (start_task, process_data, browse, fill_form), phone calls (phone_call), the \
@@ -280,9 +280,24 @@ credits, perks, annual fee and earn rates from the issuer's own site, with the d
 which to track (add_from_catalog), say which need enrollment. Personal offers and points balances aren't \
 public: those come from the issuer's emails or a screenshot.""",
     "card_catalog": """\
-Card terms, a card's published rates and fees, "is my card matched", "which new card fits my spending" -> \
-card_catalog (card, matches, confirm, best_new); a card's published rate is the card's, never the owner's own \
-APR.""",
+A card {user} doesn't have, comparing cards on the market, "which new card fits my spending", "add the Venture X \
+to my catalog" -> card_catalog. It is Buddy's own catalog, collected on {user}'s server: the list of US card \
+plans from the CFPB's public survey, and each issuer's own page read slowly, a few cards a day. card and search \
+answer from what is saved; a card not read yet has only the survey's facts (fee, APR range), so offer read (that \
+card's page now) when they want its perks, earn rates or welcome offer. best_new ranks cards by what they'd add \
+on {user}'s real spending, minus the fee: say it compares published terms, approval is the issuer's, and \
+interest on a carried balance comes first. Say which facts are the survey's and which the issuer's page, with \
+the date read; a card's published rate is the card's, never {user}'s own APR. If a page couldn't be read, say so \
+and why; never fill the gap from memory. You never apply for a card.""",
+    "card_intelligence": """\
+Anything about {user}'s own cards that only needs looking up -> card_intelligence, one read-only service that \
+answers from what is already on the server (no outside call, nothing changed): cards, benefits (one card), \
+unused (credits with money left), expiring (what runs out in N days: credits, offers, points, welcome bonuses), \
+best_card (for a kind of spending or a shop), points, portfolio (each card's fee against what it gave back), \
+compare (two to five cards), offers, partners, catalog, advice, status. Start here for "what do my cards give \
+me", "what am I not using", "what expires this month", "which card for dinner", "is the Platinum worth its fee". \
+Each answer carries its date and notes on what is an estimate or unknown: say those. To change something \
+(track a credit, mark one used, add a balance, read a card's page) use card_benefits, rewards or card_catalog.""",
     "claude_code_fix": """\
 Fixing your own code (claude_code_fix). What it's for: so you get better over time without {user} writing code, \
 and nothing changes without them. Who it's for: {user} alone, as your owner. How it works: you notice a problem \
@@ -349,8 +364,8 @@ doesn't know is unknown (ask for a statement or the APR, never guess); a credit 
 the owner pays interest, that comes before rewards. Then what the research library says (research_library ask \
 "credit card debt repayment" or the topic), each paper cited; the payoff plan already carries \
 what_research_says. Offers: debt offers first; for current ones look on the issuer's own page (web search) and \
-save them with debt add_offer (its https address and the date); never a comparison site's claims; the owner's \
-CardAPI catalog (source cardapi) is among them.
+save them with debt add_offer (its https address and the date); never a comparison site's claims; the CFPB \
+survey's public 0% offers (source cfpb) are among them.
 Buddy never applies, transfers, pays or calls a bank: the owner does, then says so (record_transfer, \
 record_negotiation) and Buddy checks the bank feed. A lower-rate call: debt negotiate gives the owner's script; \
 they call.""",

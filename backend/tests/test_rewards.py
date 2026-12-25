@@ -232,11 +232,14 @@ def test_a_balance_has_a_dollar_value_and_says_where_the_figure_comes_from(mem, 
         r.set_value("Amex points", 40)
 
 
-def test_the_card_catalogs_published_value_is_used_when_there_is_one(mem):
+def test_the_card_catalogs_published_value_is_used_only_while_that_catalog_is_on(mem, monkeypatch):
     from buddy import cardapi
     mem.set(cardapi.VALUES_KEY, json.dumps({"by": {"UR": {"name": "Chase Ultimate Rewards", "cents": 1.25}}}))
     r = Rewards(mem)
     r.set_balance("chase points", 80000, today=TODAY)
+    b = r.balances()[0]
+    assert b["cents"] == 1.0 and b["value"] == 800.0 and "catalog" not in b["basis"]   # off: nothing it saved is used
+    monkeypatch.setenv("BUDDY_CARDAPI", "on")
     b = r.balances()[0]
     assert b["cents"] == 1.25 and b["value"] == 1000.0 and "catalog" in b["basis"]
 

@@ -1,0 +1,422 @@
+"""Buddy's own card catalog (cardbook.py): the list from the CFPB's public survey, each issuer's own page read
+slowly and within its site's rules, and what is worked out from it (a card's facts, the best new card)."""
+
+import asyncio
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from buddy import benefits as bmod
+from buddy import cardapi, cardbook, webread
+from buddy.benefits import Benefits
+from buddy.cardbook import Unreadable
+from buddy.finance import Finance
+from buddy.memory import Memory
+from buddy.money import Money
+from buddy.plaid import Plaid
+from buddy.tools import ToolError
+
+TODAY = date(2026, 12, 25)
+PAGE = ('<html><a href="/documents/1/cfpb_tccp-survey-user-guide.pdf">guide</a>'
+        '<a href="https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2026-06.csv">Download the data</a></html>')
+HEAD = ("Institution Name,Product Name,Report Date,Availability of Credit Card Plan,Secured Card,Minimum APR,Median APR,"
+        "Maximum APR,Annual Fee ($),Rewards,Other Rewards,Services,Other Services,Foreign Transaction Fee (%),"
+        "Website for Consumer")
+ROWS = [
+    'Discover Bank,Discover it Cash Back,06/30/2026,National,No,18.24,,27.24,0,Cashback rewards,,"Credit card registration; '
+    'Extension on manufacturer\'s warranty",,0,https://www.discover.com/credit-cards/cash-back/it-card.html',
+    '"JPMorgan Chase Bank, National Association",Chase Sapphire Preferred,06/30/2026,National,No,19.99,,28.24,95,'
+    'Travel-related rewards; Other rewards,Dining points,Automobile rental insurance,,0,'
+    'creditcards.chase.com/rewards-credit-cards/sapphire/preferred',
+    'Lakeside Credit Union,Visa Platinum Rewards,06/30/2026,One State/Territory,No,,14.5,,0,None,,None,,1,'
+    'http://www.lakesidecu.org/cards/platinum',
+    'Lakeside Credit Union,Share Secured Visa,06/30/2026,One State/Territory,Yes,17.9,,17.9,25,None,,None,,,N/A',
+    'Lakeside Credit Union,Visa Platinum Rewards,06/30/2026,Regional,No,,14.5,,0,None,,None,,1,',     # the same plan twice
+    'Old Town Bank,Classic Mastercard,12/31/2025,National,No,20,,25,39,None,,None,,3,https://www.oldtown.bank/classic',
+]
+CSV = (HEAD + "\n" + "\n".join(ROWS) + "\n").encode()
+DISCOVER = "https://www.discover.com/credit-cards/cash-back/it-card.html"
+FACTS = {"card_name": "Discover it Cash Back", "annual_fee": 0, "benefits": [],
+         "perks": [{"name": "No foreign transaction fee", "what": "Purchases abroad cost no extra fee.", "source": DISCOVER},
+                   {"name": "Free lounge", "source": "https://www.somebody-else.com/blog"}],           # not its issuer's site
+         "earn_rates": [{"category": "rotating quarterly categories", "rate": 5, "unit": "percent", "reward": "cash back",
+                         "note": "up to the quarterly maximum, when activated", "source": DISCOVER},
+                        {"category": "all other purchases", "rate": 1, "unit": "percent", "reward": "cash back",
+                         "source": DISCOVER}],
+         "welcome_offer": {"reward": "Cashback Match", "unit": "dollars", "source": DISCOVER}, "foreign_fee_pct": 0}
+TEXT = "<html><body><main>" + "".join(f"<p>Benefit {n}: earn 5% cash back in rotating categories and 1% on all other "
+                                      f"purchases, with no annual fee.</p>" for n in range(20)) + "</main></body></html>"
+
+
+@pytest.fixture
+def mem(monkeypatch):
+    now = lambda: datetime(2026, 12, 25, 10, 0, tzinfo=timezone.utc)  # noqa: E731
+    for mod in (cardbook, bmod, cardapi):
+        monkeypatch.setattr(mod, "local_now", now)
+    for name in ("BUDDY_CARDAPI", "BUDDY_CARDBOOK_PER_DAY", "BUDDY_CARDBOOK_CLAUDE", "BUDDY_POINT_CENTS"):
+        monkeypatch.delenv(name, raising=False)
+    m = Memory(":memory:")
+    Plaid(m, env={})
+    Money(m)
+    Finance(m)
+    return m
+
+
+def survey(calls, csv=CSV, page=PAGE):
+    def fetch(url, data=None, headers=None):
+        calls.append(url)
+        return page.encode() if url.endswith("/terms-credit-card-plans-survey/") else csv
+    return fetch
+
+
+def site(pages: dict, robots: str | None = "", calls=None):
+    """A stand-in for Buddy's page reader: the pages it has, its robots.txt (None: the site has none)."""
+    def fetch(url):
+        if calls is not None:
+            calls.append(url)
+        if url.endswith("/robots.txt"):
+            if robots is None:
+                raise webread.PageError("The page answered HTTP 404.")
+            return url, robots
+        got = pages.get(url)
+        if isinstance(got, Exception):
+            raise got
+        if got is None:
+            raise webread.PageError("The page answered HTTP 404.")
+        return got if isinstance(got, tuple) else (url, got)
+    return fetch
+
+
+def row(mem, slug):
+    return dict(mem.db.execute("SELECT * FROM cb_cards WHERE slug = ?", (slug,)).fetchone())
+
+
+def test_the_surveys_file_becomes_one_row_a_current_plan():
+    plans, why = cardbook.parse_plans(CSV)
+    assert why == "" and [(p["issuer"], p["name"]) for p in plans] == [
+        ("Discover Bank", "Discover it Cash Back"),
+        ("JPMorgan Chase Bank, National Association", "Chase Sapphire Preferred"),
+        ("Lakeside Credit Union", "Share Secured Visa"), ("Lakeside Credit Union", "Visa Platinum Rewards")]
+    d, chase, secured, plat = plans                                    # the December 2025 plan isn't in this survey
+    assert d["annual_fee"] == 0 and (d["apr_low"], d["apr_high"]) == (18.24, 27.24) and d["period"] == "2026-06-30"
+    assert d["rewards"] == ["Cashback rewards"] and d["services"] == ["Credit card registration",
+                                                                     "Extension on manufacturer's warranty"]
+    assert chase["url"] == "https://creditcards.chase.com/rewards-credit-cards/sapphire/preferred"   # made a link
+    assert chase["rewards"] == ["Travel-related rewards", "Other rewards", "Dining points"] and chase["annual_fee"] == 95
+    assert secured["secured"] and secured["url"] == "" and secured["annual_fee"] == 25               # "N/A" is no link
+    assert plat["url"] == "https://www.lakesidecu.org/cards/platinum" and plat["rewards"] == []      # the row with a page
+    assert (plat["apr_low"], plat["apr_high"], plat["foreign_fee_pct"]) == (14.5, 14.5, 1)           # only a median given
+    assert cardbook.parse_plans(b"a,b\n1,2\n") == ([], "the survey file's columns weren't recognised (need the "
+                                                   "institution and the product name)")
+
+
+def test_the_list_is_fetched_once_a_month_and_a_dropped_plan_is_marked_gone(mem):
+    calls = []
+    st = cardbook.refresh_list(mem, survey(calls), TODAY)
+    assert st["list"] == "loaded" and st["rows"] == 4 and st["period"] == "2026-06-30" and len(calls) == 2
+    assert calls[1] == "https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2026-06.csv"
+    chase = row(mem, "jpmorgan-chase-bank-national-association-chase-sapphire-preferred")
+    assert (chase["domain"], chase["rank"], chase["status"]) == ("chase.com", 1, "listed")
+    assert row(mem, "lakeside-credit-union-visa-platinum-rewards")["rank"] == 2
+    assert row(mem, "lakeside-credit-union-share-secured-visa")["rank"] == 3                          # secured: last
+    cardbook.refresh_list(mem, survey(calls), TODAY + timedelta(days=3))
+    assert len(calls) == 2                                                                             # this month: done
+    st = cardbook.refresh_list(mem, survey(calls), date(2027, 1, 2))
+    assert st["list"] == "up to date" and len(calls) == 3                                              # the same file
+    newer = PAGE.replace("2026-06", "2026-12")
+    fewer = (HEAD + "\n" + "\n".join(r.replace("06/30/2026", "12/31/2026") for r in ROWS[:2]) + "\n").encode()
+    mem.db.execute("UPDATE cb_cards SET details = ?, status = 'read', read_at = '2026-12-25T10:00:00+00:00' WHERE slug = "
+                   "'discover-bank-discover-it-cash-back'", (json.dumps(bmod.clean_catalog(FACTS)),))
+    st = cardbook.refresh_list(mem, survey(calls, fewer, newer), date(2027, 2, 1))
+    assert st["list"] == "loaded" and st["gone"] == 2 and st["period"] == "2026-12-31"
+    assert row(mem, "lakeside-credit-union-visa-platinum-rewards")["status"] == "gone"
+    assert row(mem, "discover-bank-discover-it-cash-back")["status"] == "read"                        # what was read stays
+    assert cardbook.status(mem)["cards"] == 2 and cardbook.card(mem, "Lakeside Visa Platinum") is None
+
+
+def test_a_survey_that_cant_be_fetched_is_tried_again_the_next_day_not_guessed(mem):
+    def down(url, data=None, headers=None):
+        raise OSError("no route")
+    st = cardbook.refresh_list(mem, down, TODAY)
+    assert st["list"] == "couldn't reach the CFPB (ConnectError)" and "checked" not in st
+    calls = []
+    assert cardbook.refresh_list(mem, survey(calls), TODAY)["list"].startswith("couldn't reach")       # once a day
+    assert calls == []
+    assert cardbook.refresh_list(mem, survey(calls), TODAY + timedelta(days=1))["list"] == "loaded"
+    odd = cardbook.refresh_list(mem, survey([], b"x,y\n1,2\n", PAGE.replace("2026-06", "2027-06")), date(2027, 7, 1))
+    assert "weren't recognised" in odd["list"] and cardbook.status(mem)["cards"] == 4                  # the old list stays
+    none = cardbook.refresh_list(mem, survey([], CSV, "<html>no file here</html>"), date(2027, 8, 1))
+    assert none["list"] == "the survey page had no data file link"
+
+
+def test_a_cards_page_is_read_by_buddy_and_only_its_issuers_own_words_are_kept(mem):
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    r = row(mem, "discover-bank-discover-it-cash-back")
+    seen, asked = [], []
+
+    async def extract(memory, card, url, text):
+        asked.append((card, url, len(text) > 500))
+        return json.loads(json.dumps(FACTS))
+    got = asyncio.run(cardbook.read_page(mem, r, fetch=site({DISCOVER: TEXT}, "User-agent: *\nDisallow: /account/\n", seen),
+                                         extract=extract))
+    assert seen == ["https://www.discover.com/robots.txt", DISCOVER]                    # its rules first, then one page
+    assert asked == [("Discover it Cash Back (issuer: Discover Bank)", DISCOVER, True)]
+    assert [p["name"] for p in got["perks"]] == ["No foreign transaction fee"]          # the other site's "perk" is dropped
+    assert got["welcome_offer"]["reward"] == "Cashback Match" and got["foreign_fee_pct"] == 0 and got["by"] == "a free model"
+    done = asyncio.run(cardbook.read_card(mem, r["slug"], reader=lambda m, x: cardbook.read_page(
+        m, x, fetch=site({DISCOVER: TEXT}), extract=extract)))
+    assert done == {"slug": r["slug"], "read": True, "card": "Discover it Cash Back"}
+    v = cardbook.card(mem, "discover it cash back")
+    assert v["in_catalog"] == "read" and v["annual_fee"] == 0 and v["read_by"] == "a free model"
+    assert v["from_survey"] == {"survey_date": "2026-06-30", "purchase_apr": [18.24, 27.24], "offered": "National",
+                                "rewards_reported": ["Cashback rewards"],
+                                "services_reported": ["Credit card registration", "Extension on manufacturer's warranty"],
+                                "foreign_fee_pct": 0}
+    assert v["earn_rates"][1] == {"rate": "1% cash back on all other purchases", "note": "", "source": DISCOVER}
+    assert v["welcome_offer"]["text"] == "Cashback Match" and v["foreign_fee"] == "none" and v["read_on"]
+
+
+def test_a_site_that_says_no_is_not_read_another_way(mem):
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    r = row(mem, "discover-bank-discover-it-cash-back")
+    webbed = []
+
+    async def web(memory, card, url, domains):
+        webbed.append((url, domains))
+        return json.loads(json.dumps(FACTS))
+
+    async def nothing(memory, card, url, text):
+        return None
+    read = lambda **kw: asyncio.run(cardbook.read_page(mem, r, extract=nothing, web=web, **kw))  # noqa: E731
+    with pytest.raises(Unreadable, match="robots rules don't allow"):
+        read(fetch=site({DISCOVER: TEXT}, "User-agent: *\nDisallow: /credit-cards/\n"))
+    mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")
+    with pytest.raises(Unreadable, match="wouldn't show its robots rules"):          # rules unknown: nothing is read
+        read(fetch=_refusing_robots({DISCOVER: TEXT}))
+    mem.db.execute("DELETE FROM kv WHERE key LIKE 'cardbook:robots:%'")
+    refused = site({DISCOVER: webread.PageError("The site refused (HTTP 403); try web_fetch for this page.")}, None)
+    with pytest.raises(Unreadable, match="refused Buddy's reader"):
+        read(fetch=refused)
+    moved = site({DISCOVER: ("https://www.cards-partner.com/discover-it", TEXT)}, None)
+    with pytest.raises(Unreadable, match=r"another site \(cards-partner.com\)"):
+        read(fetch=moved)
+    assert webbed == []                                                                # Claude's web tools never asked
+    r["rank"] = 0                                                                      # a card the owner asked for
+    got = asyncio.run(cardbook.read_page(mem, r, fetch=refused, extract=nothing, web=web))
+    assert webbed == [(DISCOVER, ["discover.com"])] and got["by"] == "Claude's web tools"
+
+
+def _refusing_robots(pages):
+    def fetch(url):
+        if url.endswith("/robots.txt"):
+            raise webread.PageError("The site refused (HTTP 403); try web_fetch for this page.")
+        return url, pages[url]
+    return fetch
+
+
+def test_a_page_drawn_in_the_browser_goes_to_claudes_web_tools_on_that_site_only_unless_switched_off(mem, monkeypatch):
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    r = row(mem, "discover-bank-discover-it-cash-back")
+    webbed = []
+
+    async def web(memory, card, url, domains):
+        webbed.append(domains)
+        return json.loads(json.dumps(FACTS))
+    thin = site({DISCOVER: "<html><body><div id='app'></div></body></html>"}, None)
+    got = asyncio.run(cardbook.read_page(mem, r, fetch=thin, web=web))
+    assert webbed == [["discover.com"]] and got["by"] == "Claude's web tools" and got["earn_rates"]
+    with pytest.raises(Unreadable, match="drawn in the browser"):
+        asyncio.run(cardbook.read_page(mem, r, fetch=thin, web=web, env={"BUDDY_CARDBOOK_CLAUDE": "off"}))
+    gone = site({}, None)                                                              # its page answers 404: not a no
+    assert asyncio.run(cardbook.read_page(mem, r, fetch=gone, web=web))["by"] == "Claude's web tools"
+
+    async def free(memory, card, url, text):                                           # no free model: Claude reads the text
+        return None
+
+    async def small(memory, card, url, text):
+        return json.loads(json.dumps(FACTS))
+    monkeypatch.setattr(cardbook, "_from_text_free", free)
+    monkeypatch.setattr(cardbook, "_from_text_claude", small)
+    assert asyncio.run(cardbook.read_page(mem, r, fetch=site({DISCOVER: TEXT}, None)))["by"] == "Claude"
+
+    async def empty(memory, card, url, text):
+        return {"card_name": "Discover it", "benefits": [], "perks": [], "earn_rates": []}
+    with pytest.raises(Unreadable, match="states no benefits Buddy could confirm"):
+        asyncio.run(cardbook.read_page(mem, r, fetch=site({DISCOVER: TEXT}, None), extract=empty))
+
+
+def test_the_round_reads_a_few_cards_a_day_asked_for_first_then_large_issuers_in_turn(mem):
+    more = (HEAD + "\n" + "\n".join(ROWS[:4] + [
+        'Discover Bank,Discover it Miles,06/30/2026,National,No,18,,27,0,Travel-related rewards,,None,,0,'
+        'https://www.discover.com/credit-cards/travel/',
+    ]) + "\n").encode()
+    read = []
+
+    async def reader(memory, r):
+        read.append(r["name"])
+        if r["name"] == "Visa Platinum Rewards":
+            raise Unreadable("its site refused Buddy's reader")
+        return {**bmod.clean_catalog(FACTS), "by": "a free model", "page": r["url"]}
+    env = {"BUDDY_CARDBOOK_PER_DAY": "3"}
+    go = lambda day: asyncio.run(cardbook.work(mem, day, reader, survey([], more), env=env))  # noqa: E731
+    assert asyncio.run(cardbook.work(mem, TODAY, reader, survey([], more), env={"BUDDY_CARDBOOK_PER_DAY": "0"})) == {
+        "read": 0, "status": "switched off (BUDDY_CARDBOOK_PER_DAY is 0)"}
+    assert cardbook.status(mem)["cards"] == 0
+    cardbook.refresh_list(mem, survey([], more), TODAY)
+    assert cardbook.add(mem, "Lakeside Share Secured Visa")["new"] is False            # asked for: to the front
+    assert go(TODAY) == {"read": 2, "tried": 2, "used_today": 2, "per_day": 3}         # two a round
+    assert read == ["Share Secured Visa", "Discover it Cash Back"]
+    assert go(TODAY)["used_today"] == 3 and read[2] == "Chase Sapphire Preferred"      # Chase before Discover's second card
+    assert go(TODAY) == {"read": 0, "tried": 0, "used_today": 3, "per_day": 3}         # the day's three are done
+    assert go(TODAY + timedelta(days=1))["tried"] == 2 and read[3:] == ["Discover it Miles", "Visa Platinum Rewards"]
+    lake = row(mem, "lakeside-credit-union-visa-platinum-rewards")
+    assert (lake["status"], lake["why"], lake["tries"]) == ("unreadable", "its site refused Buddy's reader", 1)
+    st = cardbook.status(mem, env)
+    assert (st["cards"], st["read"], st["could_not_be_read"], st["waiting_now"], st["days_to_finish"]) == (5, 4, 1, 0, 0)
+    assert go(TODAY + timedelta(days=2))["tried"] == 0                                 # nothing waits
+    old = (datetime.now(timezone.utc) - timedelta(days=cardbook.RETRY_DAYS + 1)).isoformat()
+    mem.db.execute("UPDATE cb_cards SET tried_at = ? WHERE slug = ?", (old, lake["slug"]))
+    assert [r["name"] for r in cardbook._queue(mem, datetime.now(timezone.utc).date())] == ["Visa Platinum Rewards"]
+    mem.db.execute("UPDATE cb_cards SET read_at = ? WHERE name = 'Discover it Miles'",
+                   ((datetime.now(timezone.utc) - timedelta(days=bmod.REFRESH_DAYS + 1)).isoformat(),))
+    assert [r["name"] for r in cardbook._queue(mem, datetime.now(timezone.utc).date())] == [
+        "Discover it Miles", "Visa Platinum Rewards"]                                  # a year on: read again
+
+
+def test_a_read_that_breaks_off_keeps_the_card_in_the_queue_but_not_for_today(mem):
+    cardbook.refresh_list(mem, survey([]), TODAY)
+
+    async def broken(memory, r):
+        raise OSError("connection reset")
+    slug = "discover-bank-discover-it-cash-back"
+    done = asyncio.run(cardbook.read_card(mem, slug, reader=broken))
+    assert done == {"slug": slug, "read": False, "why": "the read broke off (OSError)"}
+    r = row(mem, slug)
+    assert r["status"] == "listed" and r["tries"] == 1
+    today = datetime.now(timezone.utc).date()
+    assert slug not in [q["slug"] for q in cardbook._queue(mem, today)]
+    assert slug in [q["slug"] for q in cardbook._queue(mem, today + timedelta(days=cardbook.AGAIN_DAYS + 1))]
+
+    def down(url):                                                     # its site is down: not a no
+        raise webread.PageError("The page answered HTTP 503." if url.endswith("/robots.txt") else
+                                "www.discover.com doesn't exist or isn't reachable.")
+    again = asyncio.run(cardbook.read_card(mem, slug, reader=lambda m, x: cardbook.read_page(m, x, fetch=down)))
+    assert again["why"] == "the read broke off (PageError)" and row(mem, slug)["status"] == "listed"
+    assert mem.get("cardbook:robots:www.discover.com") is None        # nothing is remembered as its rules
+
+    def unreachable(url):
+        if url.endswith("/robots.txt"):
+            raise webread.PageError("The page answered HTTP 404.")
+        raise webread.PageError("www.discover.com doesn't exist or isn't reachable.")
+    third = asyncio.run(cardbook.read_card(mem, slug, reader=lambda m, x: cardbook.read_page(m, x, fetch=unreachable)))
+    assert third["why"] == "its site couldn't be reached (3 tries)"   # three broken reads: set aside for 90 days
+    assert row(mem, slug)["status"] == "unreadable"
+
+
+def test_a_card_the_owner_names_is_added_read_now_and_found_by_its_words(mem):
+    cardbook.refresh_list(mem, survey([]), TODAY)
+    VENTURE = "https://www.capitalone.com/credit-cards/venture-x/"
+
+    async def reader(memory, r):
+        assert r["url"] == "" and r["rank"] == 0                                       # not in the survey: an issuer search
+        return {**bmod.clean_catalog({"card_name": "Venture X", "annual_fee": 395, "benefits": [
+            {"name": "Travel credit", "amount": 300, "period": "annual", "source": VENTURE}], "perks": [], "earn_rates": [
+            {"category": "all other purchases", "rate": 2, "unit": "miles", "reward": "Capital One miles", "source": VENTURE}],
+            "welcome_offer": {"reward": "75,000 miles", "amount": 75000, "unit": "miles", "spend": 4000, "months": 3,
+                              "source": VENTURE}}), "by": "issuer search", "page": VENTURE}
+    with pytest.raises(ToolError, match="Which card"):
+        cardbook.add(mem, "x")
+    got = asyncio.run(cardbook.read_now(mem, "Capital One Venture X", reader))
+    assert got["card"] == "Capital One Venture X" and got["page"] == VENTURE and got["annual_fee"] == 395
+    assert got["welcome_offer"]["text"] == "75,000 miles after $4,000 in 3 months"
+    assert got["credits"] == [{"name": "Travel credit", "amount": 300.0, "period": "annual", "source": VENTURE}]
+    assert row(mem, "capital-one-venture-x")["domain"] == "capitalone.com"
+    assert cardbook.card(mem, "venture x")["card"] == "Capital One Venture X"
+    assert cardbook.card(mem, "chase sapphire")["card"] == "Chase Sapphire Preferred"   # every word found; a prefix counts
+    assert "hasn't been read yet" in cardbook.card(mem, "sapphire preferred")["note"]
+    assert cardbook.card(mem, "sapphire reserve") is None
+    assert [c["card"] for c in cardbook.search(mem, "lakeside visa")] == ["Visa Platinum Rewards", "Share Secured Visa"]
+    assert [c["card"] for c in cardbook.search(mem)] == ["Capital One Venture X"]      # no words: the ones read last
+    said = json.loads(asyncio.run(cardbook.run_tool(mem, {"action": "add", "what": "Discover it Cash Back"})))
+    assert said["said"] == "Discover it Cash Back is at the front of the queue." and said["new"] is False
+    with pytest.raises(ToolError, match='No card in the catalog is "Sapphire Reserve". Close: Chase Sapphire Preferred'):
+        asyncio.run(cardbook.run_tool(mem, {"action": "card", "what": "Sapphire Reserve"}))
+
+    async def refused(memory, r):
+        raise Unreadable("its site refused Buddy's reader")
+    with pytest.raises(ToolError, match="couldn't read Discover it Cash Back's page: its site refused"):
+        asyncio.run(cardbook.read_now(mem, "Discover it Cash Back", refused))
+
+
+def spend(memory, n, day, amount, card, category, merchant="Shop"):
+    memory.db.execute(
+        "INSERT INTO transactions (day, amount, currency, merchant, category, card, source, created_at) "
+        "VALUES (?, ?, 'USD', ?, ?, ?, ?, ?)", (day, amount, merchant, category, card, f"t:{n}", day))
+
+
+def put(mem, issuer, name, url, facts, listed=None):
+    cardbook._ready(mem)
+    mem.db.execute("INSERT INTO cb_cards (slug, issuer, name, url, domain, listed, details, status, read_at, listed_at) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, 'read', '2026-12-20T09:00:00+00:00', '2026-12-01')",
+                   (cardbook._slug(issuer, name), issuer, name, url, cardbook.site_of(url), json.dumps(listed or {}),
+                    json.dumps(bmod.clean_catalog(facts, [cardbook.site_of(url)]))))
+
+
+def test_the_best_new_card_is_worked_out_from_buddys_own_catalog_on_the_owners_real_spending(mem):
+    CITI, SAV, LAKE = "https://www.citi.com/double-cash", "https://www.savor.capitalone.com/x", "https://www.lakesidecu.org/s"
+    mem.db.execute("INSERT INTO plaid_items (item_id, access_token, institution, added_at, env) VALUES "
+                   "('i','t','Citi','2026-01-01','production')")
+    mem.db.execute("INSERT INTO plaid_accounts (account_id, item_id, name, mask, type) VALUES "
+                   "('i1','i','Double Cash','7001','credit')")
+
+    async def search(memory, card):
+        return {"card_name": "Double Cash", "annual_fee": 0, "benefits": [], "perks": [{"name": "Protection", "source": CITI}],
+                "earn_rates": [{"category": "everything else", "rate": 2, "unit": "percent", "reward": "cash back",
+                                "source": CITI}]}
+    asyncio.run(Benefits(mem, search=search).lookup("Double Cash"))
+    for n in range(12):                                                                # $6,000 dining, $2,400 other a year
+        spend(mem, n, f"2026-{n + 1:02d}-10", 500, "7001", "food")
+        spend(mem, 100 + n, f"2026-{n + 1:02d}-12", 200, "7001", "shopping")
+    rate = lambda cat, r, src, **kw: {"category": cat, "rate": r, "unit": "percent", "reward": "cash back",  # noqa: E731
+                                      "source": src, **kw}
+    put(mem, "Capital One, National Association", "Savor Rewards", SAV, {
+        "card_name": "Savor", "annual_fee": 0, "earn_rates": [rate("dining", 3, SAV), rate("all other purchases", 1, SAV)],
+        "welcome_offer": {"reward": "$200 cash bonus", "amount": 200, "unit": "dollars", "spend": 500, "months": 3,
+                          "source": SAV}})
+    put(mem, "Citibank, N.A.", "Citi Double Cash Card", CITI, {                        # the card they already have
+        "card_name": "Double Cash", "annual_fee": 0, "earn_rates": [rate("dining", 9, CITI)]})
+    put(mem, "Lakeside Credit Union", "Share Secured Visa", LAKE, {                    # a secured card is never suggested
+        "card_name": "Secured", "annual_fee": 0, "earn_rates": [rate("dining", 9, LAKE)]}, {"secured": True})
+    put(mem, "Lakeside Credit Union", "Dining Elite", LAKE, {                          # its fee eats what it adds
+        "card_name": "Elite", "annual_fee": 250, "earn_rates": [rate("dining", 4, LAKE)]})
+    put(mem, "Lakeside Credit Union", "Portal Card", LAKE, {                           # a portal-only rate isn't its rate
+        "card_name": "Portal", "annual_fee": 0, "earn_rates": [rate("dining booked through the portal", 10, LAKE)]})
+    got = cardbook.best_new(mem, TODAY)
+    assert [c["card"] for c in got["cards"]] == ["Savor Rewards"]
+    top = got["cards"][0]
+    assert top["extra_a_year"] == 62.57 and top["where_it_wins"] == ["dining"]         # 3% - 2% on a year's dining
+    assert top["welcome_offer"] == "$200 cash bonus after $500 in 3 months" and top["page"] == SAV
+    assert top["verified"] == "2026-12-20" and top["catalog"] == "Buddy's own card catalog"
+    assert "Buddy never applies" in got["note"] and "Compared with the best of your own cards" in got["note"]
+    assert cardapi.best_new(mem, TODAY)["cards"] == got["cards"]                       # CardAPI is off: Buddy's own catalog
+    assert cardapi.matches(mem) == [] and cardapi.values(mem) == {} and cardapi.status(mem)["switched_on"] is False
+    empty = Memory(":memory:")
+    Money(empty)
+    assert "Not enough of your spending" in cardbook.best_new(empty, TODAY)["note"]
+
+
+def test_the_outside_catalog_is_only_used_when_the_owner_turns_it_on(mem, monkeypatch):
+    env = {"BUDDY_CARDAPI_KEY": "ck_test"}
+    assert not cardapi.configured(env) and cardapi.configured({**env, "BUDDY_CARDAPI": "on"})
+    from buddy import debt
+    debt._ready(mem)
+    mem.db.execute("INSERT INTO fin_debt_offers (kind, issuer, product, intro_apr, intro_months, source, created_at) VALUES "
+                   "('balance_transfer', 'Citi', 'Simplicity', 0, 21, 'cardapi', '2026-12-01'), "
+                   "('balance_transfer', 'Discover Bank', 'it', 0, 18, 'cfpb', '2026-12-01')")
+    mem.set(cardapi.VALUES_KEY, json.dumps({"by": {"UR": {"name": "Chase Ultimate Rewards", "cents": 1.25}}}))
+    assert cardapi.retire(mem) == 1                                                    # its stale offers leave the debt engine
+    assert [r["source"] for r in mem.db.execute("SELECT source FROM fin_debt_offers")] == ["cfpb"]
+    assert cardapi.values(mem) == {}
+    monkeypatch.setenv("BUDDY_CARDAPI", "on")
+    assert cardapi.retire(mem) == 0 and cardapi.values(mem)["by"]["UR"]["cents"] == 1.25

@@ -72,7 +72,8 @@ def test_every_perk_is_kept_with_its_description():
     assert "what" not in got["perks"][-1]
 
 
-def test_a_catalog_match_alone_no_longer_counts_as_looked_up(b):
+def test_a_catalog_match_alone_no_longer_counts_as_looked_up(b, monkeypatch):
+    monkeypatch.setenv("BUDDY_CARDAPI", "on")               # the outside catalog, while the owner has it on
     card = b.connected_cards()[0]["card"]
     matched = {"version": bmod.CATALOG_VERSION, "card_name": card, "annual_fee": 895, "benefits": [], "perks": [],
                "from": "cardapi", "earn_rates": [{"category": "everything else", "rate": 1, "unit": "points",
@@ -87,6 +88,10 @@ def test_a_catalog_match_alone_no_longer_counts_as_looked_up(b):
     assert asyncio.run(b.lookup(card))["from"] == "saved lookup" and len(b.calls) == 1
     c = card_of(b)
     assert c["credits"][0]["name"] == "Digital Entertainment Credit" and c["perk_details"][0]["what"] == "What perk 1 gives."
+    monkeypatch.delenv("BUDDY_CARDAPI")                     # switched off: the issuer's own page wins from then on
+    again = asyncio.run(b.lookup(card, fresh=True))
+    assert "from" not in b.cached(card) and again["earn_rates"][0]["reward"] == "MR points"
+    assert "cents" not in again["earn_rates"][0]
 
 
 def test_saved_cards_never_read_on_the_issuers_site_are_caught_up_once(b):

@@ -87,7 +87,7 @@ def rate_value(r: dict) -> float:
     rate = float(r.get("rate") or 0)
     if "percent" in unit or unit.startswith("%") or "cash" in str(r.get("reward") or "").lower():
         return rate
-    return rate * (float(r["cents"]) if r.get("cents") else point_cents())  # the currency's value (CardAPI) or flat
+    return rate * (float(r["cents"]) if r.get("cents") else point_cents())  # the owner's value for that currency when given, else flat
 
 
 def spend_kind(category: str) -> str | None:

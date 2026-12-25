@@ -1628,6 +1628,56 @@ async def _myday_act(body: dict) -> dict:
     raise HTTPException(status_code=400, detail="unknown action")
 
 
+@app.get("/api/cardintel", dependencies=[Depends(require_admin)])
+async def api_cardintel(request: str = "status", card: str = "", cards: str = "", spending: str = "", days: int = 30,
+                        program: str = "", query: str = "") -> dict:
+    """Card intelligence (read-only): one answer shape for the owner's cards, benefits, points, offers and the
+    catalog. `cards`: names separated by | (for compare)."""
+    from . import cardintel  # noqa: PLC0415
+    try:
+        return await asyncio.to_thread(
+            cardintel.ask, memory, request[:40], None, card=card[:120], cards=[c for c in cards[:600].split("|") if c.strip()],
+            spending=spending[:120], days=days, program=program[:80], query=query[:120])
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@app.get("/api/cardbook", dependencies=[Depends(require_admin)])
+async def api_cardbook(view: str = "status", what: str = "") -> dict:
+    """Buddy's own card catalog: status, best (new cards for the owner's spending), card (what), search (what)."""
+    from . import cardbook  # noqa: PLC0415
+    if view == "best":
+        return await asyncio.to_thread(cardbook.best_new, memory)
+    if view == "card":
+        got = await asyncio.to_thread(cardbook.card, memory, what[:120])
+        if got is None:
+            raise HTTPException(status_code=404, detail="No card in the catalog matches that.")
+        return got
+    if view == "search":
+        return {"found": await asyncio.to_thread(cardbook.search, memory, what[:120], 12)}
+    return await asyncio.to_thread(cardbook.status, memory)
+
+
+@app.post("/api/cardbook", dependencies=[Depends(require_admin)])
+async def api_cardbook_act(body: dict) -> dict:
+    """add (what: a card's name, to the front of the queue), read (what: read that card's page now), refresh (the
+    survey's list now)."""
+    from . import cardbook  # noqa: PLC0415
+    action, what = str(body.get("action") or ""), str(body.get("what") or "")[:120]
+    try:
+        if action == "add":
+            return {**await asyncio.to_thread(cardbook.add, memory, what),
+                    "catalog": await asyncio.to_thread(cardbook.status, memory)}
+        if action == "read":
+            return await cardbook.read_now(memory, what)
+        if action == "refresh":
+            await asyncio.to_thread(cardbook.refresh_list, memory, None, None, True)
+            return await asyncio.to_thread(cardbook.status, memory)
+    except ToolError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    raise HTTPException(status_code=400, detail="unknown action")
+
+
 @app.get("/api/cardapi", dependencies=[Depends(require_admin)])
 async def api_cardapi(view: str = "status", what: str = "") -> dict:
     """The CardAPI catalog: status (with the owner's card matches), best (new cards for their spending), card (what)."""

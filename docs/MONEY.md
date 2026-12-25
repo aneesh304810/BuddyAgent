@@ -98,33 +98,77 @@ a bank: it calculates, recommends and asks; you act, and it then checks your ban
   `POST /api/debt` (set_budget, set_apr, add_loan, add_offer, transfer, loan, purchase, record_negotiation,
   record_transfer, decide).
 
-## Card catalog (CardAPI, `cardapi.py`)
+## Card catalog: Buddy's own (`cardbook.py`)
 
-With your own CardAPI key (`BUDDY_CARDAPI_KEY`, the Free plan is enough), Buddy keeps a copy of the catalog of US
-credit cards: published rates (purchase, balance transfer, cash advance, penalty), fees, intro offers, earn rates
-by category, statement credits and point values. It downloads the **whole** catalog (a page of cards at a time,
-then each card's details), so CardAPI never learns which cards you have, what you spend or what you owe; everything
-below is matched and worked out on your server. At most 60 calls a day: the list once a week, each card's details
-every 14 days, point values once a month; when the quota is used up it stops until the next day. Affiliate links
-in the catalog are never kept or shown: the issuer's own page is.
+Buddy keeps its own catalog of US credit cards, collected on your server from public sources. No outside catalog
+service is used.
 
-- **0% offers for your debt:** every card with an intro balance-transfer or purchase rate becomes an offer in the
-  Debt & Interest comparisons (source "cardapi"), beside the CFPB survey and offers you received. The rate after
-  the promotion is the card's published one; the issuer sets yours by credit, so it may be higher.
-- **Your cards:** each of your cards is matched to the catalog by its name and issuer. You confirm each match once
-  on the Money page's **Card catalog** card (or pick the right one of the close matches, or say no). A confirmed
-  card's earn rates (with its points valued in cents), annual fee and statement credits fill the card optimizer
-  and the money advisor; rates you set yourself are never overwritten. Its published rates are shown beside
-  yours, but a published rate is never taken as your own APR: that still comes from your bank feed or statement.
-- **Best new card for your spending:** catalog cards ranked by what they'd add a year on your last 12 months of
-  spending by kind (groceries, gas, dining, travel, transit, streaming, drugstores, everything else) over the best
-  of your own cards, after caps and the annual fee. Rates limited to one merchant, a travel portal, rotating or
-  chosen categories aren't counted on general spending. The welcome offer is shown apart (one time). While a card
-  carries interest, that comes first: the note says so and the ranked savings list leaves new cards out.
-- **Point values:** CardAPI's recommended cents per point for each reward currency (Membership Rewards, Ultimate
-  Rewards...) instead of a flat 1 cent, wherever Buddy values points.
-- In conversation: "what are the Citi Double Cash's terms", "which new card fits my spending", "is my Gold card
-  matched". API: `GET /api/cardapi?view=status|best|card&what=`, `POST /api/cardapi` (confirm, reject, refresh).
+- **The list:** every plan in the CFPB's public **Terms of Credit Card Plans** survey, which card issuers report
+  to the regulator twice a year: issuer, product, annual fee, purchase APR range, secured or not, where it is
+  offered, the rewards and services it reports, and the issuer's own page for it. Buddy fetches the survey's data
+  file once a month (the same file the debt engine reads for 0% offers). A plan the survey drops is marked gone.
+  The survey covers the plans issuers report: the largest issuers and a sample of others, not every card ever sold.
+- **The details:** each card's own page on its issuer's site is read once, slowly: `BUDDY_CARDBOOK_PER_DAY` cards a
+  day (10 by default, two each hour between 7am and 10pm; `0` stops it). Buddy downloads the page itself and a free
+  model pulls out the facts: credits, every perk, earn rates, the annual fee, the welcome offer and the foreign
+  transaction fee. Without a free model, Claude's small model reads the same text. Only a page Buddy can't get
+  text from (drawn in the browser, a PDF, moved) goes to Claude's web tools, limited to that issuer's site.
+  `BUDDY_CARDBOOK_CLAUDE=off` keeps Claude out of it. Each fact is kept with the page that states it and the day it
+  was read; a fact whose source isn't on the issuer's own site is dropped. A card is read again a year later.
+- **Order:** cards you asked for, then the large issuers' cards, then the rest (secured cards last), taking issuers
+  in turn so no site is read twice in a row.
+- **Manners:** one page per card, only on the issuer's own site, only where its robots rules allow (rules that
+  can't be read count as a no). In the background round a site that refuses Buddy's reader is **not** read another
+  way: the card is marked "couldn't be read" with the reason and tried again after 90 days. Only a card you ask for
+  by name goes on to Claude's web tools then, as for your own cards. Large issuers often refuse automated readers,
+  so expect some of their cards to stay at the survey's facts until you ask for them.
+- **What it gives you:** "what are the Venture X's benefits", "compare the Venture X and the Sapphire Preferred",
+  "add the Bilt card to my catalog" (it goes to the front of the queue), "read it now". **Best new card for your
+  spending:** cards read so far, ranked by what they'd add a year on your last 12 months of spending by kind over
+  the best of your own cards, minus the annual fee. Never a card you have, never a secured card; rates limited to
+  a portal, one merchant, a cap or rotating categories aren't counted. The welcome offer is shown apart. While a
+  card carries interest, that comes first.
+- **What it is not:** a copy of the issuers' terms, or advice. It keeps short facts in Buddy's own words with a link
+  to the page; the issuer's page always wins, and approval is the issuer's decision. It is for your own use:
+  offering this data to other people would need each issuer's permission.
+- On the Money page: the **Card catalog** card is a summary (how many cards are listed and read, and the best new
+  cards for your spending). There is no form: to look at a card or add one, ask Buddy. API: `GET /api/cardbook?view=status|best|card|search&what=`,
+  `POST /api/cardbook` (add, read, refresh).
+
+### CardAPI (off)
+
+The outside catalog Buddy used before (`cardapi.py`) is **off**. Nothing is sent to it, and nothing it saved
+earlier is used: its 0% offers are taken out of the debt comparisons, its point values and card matches are
+ignored, and a card's earn rates come from its issuer's page. Point values are your own figure for a program
+("value my Amex points at 1.6 cents") or 1 cent as a placeholder. To use it again: keep `BUDDY_CARDAPI_KEY` and set
+`BUDDY_CARDAPI=on`.
+
+## Card intelligence: one service for every card question (`cardintel.py`)
+
+Buddy's agents (the chat brain, agents you build, the pages) ask **one read-only service** instead of five tools.
+It makes no outside call and changes nothing: each answer is put together by code from what is already on your
+server, in one shape: `{"request", "as_of", "data", "notes"}`, where the notes say what is an estimate and what
+couldn't be known.
+
+| Request | What it answers |
+|---|---|
+| `cards` | Your cards: fee, credits (and how many are tracked), perks, offers, whether the issuer's page and the card's app have been read |
+| `benefits` (card) | One card: credits with used, left and end date; perks; earn rates; offers; sources |
+| `unused` | Tracked credits with money left this period, soonest end first |
+| `expiring` (days) | What runs out within N days: credits, offers, points, welcome bonuses |
+| `best_card` (spending) | The best of your cards for a kind of spending or a shop |
+| `points` | Points and cash back per program (estimates) and their value |
+| `portfolio` | Each card's yearly fee against the credits used and rewards earned |
+| `compare` (cards) | Two to five cards side by side, from Buddy's own catalog or your own cards |
+| `offers` | Offers added to your cards that are still running |
+| `partners` (program) | Which card points move to which airline programs (no rates) |
+| `catalog` (card or query) | A card in Buddy's own catalog, or a search of it |
+| `advice` | What Buddy would do next, worked out from your own numbers |
+| `status` | How complete and how fresh all of this is |
+
+In chat it is the `card_intelligence` tool; to change something (track a credit, add a balance, read a card's
+page) Buddy uses `card_benefits`, `rewards` or `card_catalog`. API: `GET /api/cardintel?request=...` with `card`,
+`cards` (names separated by `|`), `spending`, `days`, `program`, `query`.
 
 ## Rewards: welcome bonuses, points and miles, award flights (`rewards.py`, `awards.py`)
 
@@ -159,7 +203,8 @@ out by code on your server. Buddy never transfers points, redeems or books.
   program and shows a number of points or miles next to balance-like words is read, once, by Claude (card and
   account numbers masked first), which answers whether it states a balance (an offer to earn points doesn't). No loyalty account is logged in to, and Plaid
   carries no points. Dollar value = points x cents each: your own figure if you gave one ("value my Amex points at
-  1.6 cents"), else the card catalog's published value, else `BUDDY_POINT_CENTS` (1 cent) marked as a placeholder.
+  1.6 cents"), else `BUDDY_POINT_CENTS` (1 cent) marked as a placeholder (CardAPI's published value only while
+  that catalog is switched on).
   Every line says which. Points that lapse on a known date: a reminder 60, 30 and 7 days before.
 - **Award flights** (optional, your own Seats.aero Pro key: [KEYS.md](KEYS.md) 5g). "Award seats JFK to Paris,
   March 14 to 21, business": seats bookable with miles per day and program (miles, taxes, seats left, direct or
@@ -242,13 +287,15 @@ plan charges per call before counting on a lower bill.
 Three sources, and each fills a different gap:
 
 1. **The issuer's own website** (`benefits.py`): the card's published credits, every perk with a one-line
-   description, the annual fee and earn rates. Read once per card and refreshed yearly. A card matched in the card
-   catalog is **still** read here: the catalog's free plan sends earn rates but leaves credits and perks out, so a
-   match alone used to leave a card showing no benefits at all. Cards saved before this are caught up in the
+   description, the annual fee, earn rates, the welcome offer for new cardholders and the foreign transaction fee.
+   Read once per card and refreshed yearly. A card that was matched in the outside catalog is **still** read here:
+   that catalog's free plan sent earn rates but left credits and perks out, so a match alone used to leave a card
+   showing no benefits at all. Cards saved before this are caught up in the
    background (three a day; a page that can't be read is tried again after 30 days, not daily). On the Cards page a
    card with nothing saved says why and has a **Look up its benefits now** button.
-2. **The card catalog** (`cardapi.py`): earn rates with point values on the free plan; credits and perks too on
-   its paid plans, which Buddy adds to what is saved when they are sent.
+2. **The outside card catalog** (`cardapi.py`), only while you have it switched on (`BUDDY_CARDAPI=on`): earn rates
+   with point values on its free plan; credits and perks too on its paid plans. Off by default: Buddy's own
+   catalog (`cardbook.py`) is for cards you don't have, and your own cards come from sources 1 and 3.
 3. **Your card's own app** (`cardapp.py`): what no public page or bank feed has. Share the app's benefit, benefit
    activity and offer screens with Buddy (or read them out) and it saves, in one go: each credit with what the app
    says you've used this period and this year, "Not unlocked" or "Enrollment required", and an end date; every perk

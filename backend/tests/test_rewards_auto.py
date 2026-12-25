@@ -147,7 +147,29 @@ def catalog(memory, slug, name, **more):
                       (card_id, slug))
 
 
-def test_a_new_cards_published_welcome_offer_is_proposed_and_tracked_only_after_a_yes(mem):
+def test_a_new_cards_welcome_offer_comes_from_its_issuers_own_page(mem):
+    spend(mem, 1, "2026-06-01", 50, "9001")                           # the feed was running long before
+    spend(mem, 2, "2026-12-03", 400, "0457")                          # the Sapphire's first purchase
+    r = Rewards(mem)
+    assert r.bonus_suggestions(TODAY) == []                           # its page stated no offer when it was read
+
+    async def search(memory, card):
+        return {**SAPPHIRE, "welcome_offer": {"reward": "75,000 bonus points", "amount": 75000, "unit": "points",
+                                              "spend": 5000, "months": 3, "source": SRC}}
+    asyncio.run(Benefits(mem, search=search).lookup("Sapphire Preferred", fresh=True))
+    got = r.bonus_suggestions(TODAY)
+    assert len(got) == 1 and (got[0]["last4"], got[0]["target"], got[0]["deadline"]) == ("0457", 5000, "2027-03-03")
+    assert got[0]["reward"] == "75,000 bonus points" and got[0]["page"] == SRC and len(got[0]["verified"]) == 10
+    assert "The published welcome offer is 75,000 bonus points after $5,000 in 3 months" in got[0]["text"]
+    assert "Your own offer may differ. Track it?" in got[0]["text"]
+    said = asyncio.run(rewards.run_tool(mem, {"action": "bonus_track", "which": "0457"}))
+    assert "Tracking it: spend $5,000 on Chase Sapphire Preferred by Mar 3, 2027 for 75,000 bonus points" in said
+    assert "counting the purchases on the card ending 0457" in said    # linked by its last 4, with no statement row
+    assert r.bonuses(TODAY)[0]["spent"] == 400 and r.bonus_suggestions(TODAY) == []
+
+
+def test_a_new_cards_published_welcome_offer_is_proposed_and_tracked_only_after_a_yes(mem, monkeypatch):
+    monkeypatch.setenv("BUDDY_CARDAPI", "on")                         # the outside catalog's match, while it is on
     mem.db.execute("INSERT INTO fin_cards (key, name, issuer, last4, updated_at) VALUES "
                    "('chase|0457', 'Sapphire Preferred', 'Chase', '0457', '2026-12-01')")
     catalog(mem, "sapphire-preferred", "Chase Sapphire Preferred", signup_bonus=75000, signup_min_spend=5000,
@@ -168,7 +190,8 @@ def test_a_new_cards_published_welcome_offer_is_proposed_and_tracked_only_after_
         asyncio.run(rewards.run_tool(mem, {"action": "bonus_track", "which": "9001"}))
 
 
-def test_an_old_card_or_a_young_feed_or_a_no_proposes_nothing(mem):
+def test_an_old_card_or_a_young_feed_or_a_no_proposes_nothing(mem, monkeypatch):
+    monkeypatch.setenv("BUDDY_CARDAPI", "on")
     mem.db.execute("INSERT INTO fin_cards (key, name, issuer, last4, updated_at) VALUES "
                    "('chase|0457', 'Sapphire Preferred', 'Chase', '0457', '2026-12-01')")
     catalog(mem, "sapphire-preferred", "Chase Sapphire Preferred", signup_bonus="75,000 points", signup_min_spend=5000,

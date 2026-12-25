@@ -92,6 +92,11 @@ class Fake:
         raise AssertionError(url)
 
 
+@pytest.fixture(autouse=True)
+def switched_on(monkeypatch):
+    monkeypatch.setenv("BUDDY_CARDAPI", "on")     # off by default (Buddy's own catalog): these are for when it's on
+
+
 @pytest.fixture
 def mem(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "LIB_DIR", tmp_path / "library")

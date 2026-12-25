@@ -94,18 +94,21 @@ CATALOG: dict[str, dict] = {
                "health": {"path": "/v2/stocks/snapshots?symbols=SPY", "headers_from": {
                    "APCA-API-KEY-ID": "BUDDY_ALPACA_KEY_ID", "APCA-API-SECRET-KEY": "BUDDY_ALPACA_SECRET"}},
                "moved": True},
-    # Debt & Interest (debt.py): the CFPB's public card-terms survey, twice a year; nothing about the owner goes out.
+    # Debt & Interest (debt.py) and Buddy's own card catalog (cardbook.py): the CFPB's public card-terms survey,
+    # twice a year; nothing about the owner goes out.
     "cfpb": {"group": "Finance & markets", "title": "CFPB card-terms survey (public credit card offers)",
              "hosts": ["https://www.consumerfinance.gov", "https://files.consumerfinance.gov"],
              "auth": {"type": "none"}, "cost": 0.0, "per_minute": 6, "privacy": "public", "no_backup": True,
-             "used_for": "the 0% balance transfer and purchase offers in the CFPB's Terms of Credit Card Plans survey "
-                         "(its page and data file only)", "moved": True},
+             "used_for": "the CFPB's Terms of Credit Card Plans survey (its page and data file only): the 0% offers "
+                         "for your debt comparisons, and the list of US card plans in Buddy's own card catalog",
+             "moved": True},
     # CardAPI (cardapi.py): the owner's own key; the whole catalog is downloaded, so nothing about the owner goes out.
-    "cardapi": {"group": "Finance & markets", "title": "CardAPI (credit card catalog)", "hosts": ["https://api.cardapi.dev"],
+    "cardapi": {"group": "Finance & markets", "title": "CardAPI (outside card catalog; off unless BUDDY_CARDAPI=on)",
+                "hosts": ["https://api.cardapi.dev"],
                 "auth": {"type": "header", "header": "Authorization", "prefix": "Bearer ", "secret": "BUDDY_CARDAPI_KEY"},
                 "cost": 0.0, "per_minute": 30, "privacy": "public", "no_backup": True,
-                "used_for": "the catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, "
-                            "point values), downloaded whole: never the owner's cards, spending or balances",
+                "used_for": "not used while it is off (Buddy keeps its own card catalog). When on: the catalog of US "
+                            "credit cards, downloaded whole: never the owner's cards, spending or balances",
                 "health": {"path": "/v1/auth/usage"}, "moved": True},
     # Market school (market_school.py): free official data; only series names and tickers go out.
     "fred": {"group": "Finance & markets", "title": "FRED (rates and inflation)", "hosts": ["https://api.stlouisfed.org"],

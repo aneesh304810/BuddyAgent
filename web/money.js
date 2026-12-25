@@ -321,36 +321,33 @@ async function loadSaveRank(body) {
     loadSaveRank({ action: "decide", what: ops[+b.dataset.rank].key, answer: b.dataset.a }));
 }
 
-// The card catalog (CardAPI, your own key): downloaded whole and matched here, so CardAPI never learns your cards.
-// Confirm each match once; then the best new cards for your real spending (published terms, never an affiliate link).
+// The card catalog: Buddy's own, collected on your server. The list of US card plans comes from the CFPB's public
+// survey; each issuer's own page is read slowly, a few cards a day. Best new cards for your real spending come from
+// what has been read so far (published terms; the issuer's own page, never an affiliate link).
 async function loadCardCatalog(body) {
   const box = $("cardcat");
   if (!box) return;
   let st, best;
   try {
-    st = body ? await api("/api/cardapi", body) : await api("/api/cardapi");
-    best = st.cards ? await api("/api/cardapi?view=best") : { cards: [] };
+    if (body) { try { await api("/api/cardbook", body); } catch {} }
+    st = await api("/api/cardbook");
+    best = st.read ? await api("/api/cardbook?view=best") : { cards: [] };
   } catch { box.innerHTML = ""; return; }
-  if (!st.set_up && !st.cards) { box.innerHTML = ""; return; }
-  const ask = st.matches.filter((m) => m.status === "proposed");
-  const done = st.matches.filter((m) => m.status === "confirmed");
-  const asks = ask.map((m) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">
-      Is your <b>${esc(m.card)}</b>${m.last4 ? ` ••${esc(m.last4)}` : ""} the ${esc(m.catalog_name)}?
-      <span class="f" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn" data-cc="${m.card_id}" data-a="confirm">Yes</button>
-      ${m.others.map((o) => `<button class="btn" data-cc="${m.card_id}" data-a="confirm" data-slug="${esc(o.slug)}">It's the ${esc(o.name)}</button>`).join("")}
-      <button class="btn" data-cc="${m.card_id}" data-a="reject">No</button></span></span></div>`).join("");
-  const mine = done.length ? `<p class="muted" style="margin:6px 0">Matched: ${done.map((m) => esc(m.card)).join(", ")} (their earn rates, credits and published fees come from the catalog).</p>` : "";
-  const top = (best.cards || []).map((c) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${esc(c.card)}</b>
-      <small class="muted" style="display:block">Wins on ${esc(c.where_it_wins.join(", ") || "—")} · annual fee ${money(c.annual_fee || 0)}${c.first_year_fee_waived ? " (first year waived)" : ""}${c.credit_score_min ? ` · credit score from ${esc(c.credit_score_min)}` : ""}</small>
+  const top = (best.cards || []).map((c) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${esc(c.card)}</b>${c.issuer ? ` <span class="muted">· ${esc(c.issuer)}</span>` : ""}
+      <small class="muted" style="display:block">Wins on ${esc(c.where_it_wins.join(", ") || "—")} · annual fee ${money(c.annual_fee || 0)}</small>
       ${c.welcome_offer ? `<small class="muted" style="display:block">Welcome offer: ${esc(c.welcome_offer)}</small>` : ""}
-      ${/^https:\/\//.test(c.page || "") ? `<small style="display:block"><a href="${esc(c.page)}" target="_blank" rel="noopener">Issuer's page</a> <span class="muted">· verified ${esc(c.verified)}</span></small>` : ""}</span>
+      ${/^https:\/\//.test(c.page || "") ? `<small style="display:block"><a href="${esc(c.page)}" target="_blank" rel="noopener">Issuer's page</a> <span class="muted">· read ${esc(c.verified ? shortDay(c.verified) : "")}</span></small>` : ""}</span>
       <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">+${money(c.extra_a_year)}<small class="muted" style="display:block">a year</small></span></div>`).join("");
-  box.innerHTML = card("Card catalog", (asks ? `<p style="margin:0 0 4px"><b>Confirm your cards</b></p>` + asks : "") + mine
-      + (top ? `<p style="margin:10px 0 4px"><b>Best new card for your spending</b></p>` + top + `<p class="muted" style="margin:4px 0">${esc(best.note)}</p>` : "")
-      + `<p class="muted" style="margin:6px 0 0">${esc(st.status)} · ${st.cards} cards, ${st.offers_for_debt} 0% offers for your debt comparisons</p>`,
-    "Downloaded whole and matched on your server: CardAPI never learns which cards you have.");
-  box.querySelectorAll("[data-cc]").forEach((b) => b.onclick = () =>
-    loadCardCatalog({ action: b.dataset.a, card_id: Number(b.dataset.cc), slug: b.dataset.slug || "" }));
+  const pace = !st.per_day ? "Reading is switched off."
+    : st.waiting_now ? `${st.waiting_now} still to read, ${st.per_day} a day: about ${st.days_to_finish} day${st.days_to_finish === 1 ? "" : "s"}.`
+    : st.cards ? "Nothing is waiting to be read." : "";
+  const counts = st.cards
+    ? `<b>${st.cards}</b> US cards listed${st.survey_date ? ` (CFPB survey of ${esc(shortDay(st.survey_date))})` : ""} · <b>${st.read}</b> read on their issuer's page${st.could_not_be_read ? ` · ${st.could_not_be_read} couldn't be read` : ""}. ${pace}`
+    : `The list isn't loaded yet (${esc(st.list)}). <button class="btn" id="cc-refresh">Load it now</button>`;
+  box.innerHTML = card("Card catalog", `<p style="margin:0 0 8px">${counts}</p>`
+      + (top ? `<p style="margin:10px 0 4px"><b>Best new card for your spending</b></p>` + top + `<p class="muted" style="margin:4px 0">${esc(best.note)}</p>` : ""),
+    "Buddy's own catalog, collected on your server from the CFPB's public survey and each issuer's own page. To look at a card, ask Buddy (\"what does the Venture X give me?\").");
+  if ($("cc-refresh")) $("cc-refresh").onclick = () => { $("cc-refresh").textContent = "Loading…"; loadCardCatalog({ action: "refresh" }); };
 }
 
 // Ideas from research: once a month, Claude fits the strongest papers in your research library (money, investing,
