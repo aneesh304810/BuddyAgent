@@ -113,10 +113,11 @@ def test_the_spreadsheet_is_read_below_its_title_rows_by_column_names():
     assert chase["foreign_fee_pct"] == 0 and chase["url"] == "https://www.chase.com" and cfpb.home_page(chase["url"])
     assert chase["rewards"] == ["Cashback rewards", "Travel-related rewards"]
     assert chase["features"] == ["Contactless Payments", "Chip card", "Fee-free foreign transactions"]
-    assert reflect["transfer"] == {"months": 22, "apr": 0.0, "fee_pct": 5.0, "fee_min": 5.0}
+    assert reflect["transfer"] == {"months": 22, "apr": 0.0, "fee_pct": 5.0, "fee_min": 5.0, "fee_stated": True}
     assert reflect["intro"] == {"months": 21, "apr": 0.0} and reflect["annual_fee"] == 0     # no periodic fee at all
     assert reflect["foreign_fee_pct"] == 3 and not cfpb.home_page(reflect["url"]) and reflect["rewards"] == []
-    assert community["transfer"] == {"months": 12, "apr": 14.95, "fee_pct": None, "fee_min": None}   # not a 0% offer
+    assert community["transfer"] == {"months": 12, "apr": 14.95, "fee_pct": 0.0, "fee_min": None,     # not a 0% offer;
+                                     "fee_stated": True}                                            # it says: no fee
     assert (community["apr_low"], community["apr_high"]) == (None, None) and community["foreign_fee_pct"] == 1
     assert secure["secured"] and (secure["apr_low"], secure["apr_high"]) == (9.99, 9.99)      # typed as a percent
     assert secure["intro"] == {"months": 3, "apr": 3.99} and secure["annual_fee"] is None     # a monthly fee, not annual
@@ -153,3 +154,15 @@ def test_a_mistyped_start_of_a_website_is_still_a_website():
     assert cfpb.website("https: www.bank.org/cards") == "https://www.bank.org/cards"
     assert cfpb.website("www.bank.org") == "https://www.bank.org"
     assert cfpb.website("N/A") == "" and cfpb.website("800-555-0100") == ""
+
+
+def test_a_transfer_fee_stated_in_words_is_read_and_one_not_stated_is_never_free():
+    fee = cfpb.transfer_fee
+    assert fee(None, None, None, "Up to 5% for each balance transfer, with a minimum of $5.", "Yes") == {
+        "fee_pct": 5.0, "fee_min": 5.0, "fee_stated": True}
+    assert fee(None, None, None, "$10.00 or 2.00% of the amount of each balance transfer, whichever is greater", "Yes") == {
+        "fee_pct": 2.0, "fee_min": 10.0, "fee_stated": True}
+    assert fee(3.0, None, 5.0, "", "Yes") == {"fee_pct": 3.0, "fee_min": 5.0, "fee_stated": True}
+    assert fee(None, None, None, "", "No") == {"fee_pct": 0.0, "fee_min": None, "fee_stated": True}   # says it charges none
+    assert fee(None, None, None, "See agreement", "Yes")["fee_stated"] is False                        # charges one, no figure
+    assert fee(None, None, None, "", None)["fee_stated"] is False                                      # doesn't say

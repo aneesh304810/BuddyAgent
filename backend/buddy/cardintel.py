@@ -46,7 +46,7 @@ from .tools import ToolError, local_now
 log = logging.getLogger(__name__)
 
 REQUESTS = ("overview", "cards", "benefits", "unused", "expiring", "best_card", "spending_plan", "points", "portfolio",
-            "compare", "offers", "partners", "catalog", "advice", "new_cards", "status")
+            "compare", "offers", "partners", "catalog", "advice", "new_cards", "best_for", "status")
 NOT_PURCHASES = re.compile(r"(?i)payment thank you|autopay|interest charge|finance charge|transfer|annual fee|late fee")
 WORTH_A_NEW_CARD = 20.0   # dollars a year: below this a new card isn't suggested
 ENROLL = re.compile(r"(?i)\benroll|\bactivat|\bregister|\bopt[- ]in\b|\bsign[- ]up\b")
@@ -262,6 +262,15 @@ def _catalog(memory: Memory, today: date, card: str = "", query: str = "", **_) 
     return {"found": cardbook.search(memory, query), "catalog": cardbook.status(memory)}, []
 
 
+def _best_for(memory: Memory, today: date, query: str = "", **_) -> tuple[dict, list]:
+    """The best cards on the market for one thing (a list's key or a few words); with no words, the lists there are."""
+    from . import cardbest  # noqa: PLC0415
+    if not str(query or "").strip():
+        return {"lists": cardbest.lists()}, ["Say which list: a few words are enough (\"lounge access\", \"groceries\")."]
+    got = cardbest.best_for(memory, query, 5, today)
+    return got, [got["how_ranked"]]
+
+
 def _advice(memory: Memory, today: date, **_) -> tuple[list, list]:
     from .rewards import Rewards  # noqa: PLC0415
     return Rewards(memory).advice(today), ["Worked out by code from the owner's own spending, cards and balances."]
@@ -417,12 +426,14 @@ def _new_cards(memory: Memory, today: date, dash: dict | None = None, **_) -> tu
         if c.get("other_credits_a_year"):
             why += (f" It also has up to {_usd(c['other_credits_a_year'])} a year of credits at particular places or "
                     "with conditions, not counted.")
+        if c.get("who"):
+            why += f" Note: {c['who']}."
         if c["perk_count"]:
             why += (f" Also {c['perk_count']} perk{'s' if c['perk_count'] != 1 else ''} with no dollar amount, not "
                     f"counted: {', '.join(c['perks'][:4])}{'…' if c['perk_count'] > 4 else ''}.")
         cards.append({"kind": "rewards", "card": c["card"], "issuer": c["issuer"], "extra_a_year": c["extra_a_year"],
                       "more_rewards_a_year": c["more_rewards_a_year"], "credits_you_would_use": c["credits_you_would_use"],
-                      "other_credits_a_year": c.get("other_credits_a_year") or 0,
+                      "other_credits_a_year": c.get("other_credits_a_year") or 0, "who": c.get("who") or "",
                       "perks": c["perks"], "perk_count": c["perk_count"], "annual_fee": c["annual_fee"],
                       "welcome_offer": c["welcome_offer"], "page": c["page"], "read_on": c["verified"], "why": why})
     st = cardbook.status(memory)
@@ -577,7 +588,7 @@ def _overview(memory: Memory, today: date, **_) -> tuple[dict, list]:
 
 HANDLERS = {"overview": _overview, "new_cards": _new_cards, "spending_plan": _spending_plan, "cards": _cards, "benefits": _benefits, "unused": _unused, "expiring": _expiring, "best_card": _best_card,
             "points": _points, "portfolio": _portfolio, "compare": _compare, "offers": _offers, "partners": _partners,
-            "catalog": _catalog, "advice": _advice, "status": _status}
+            "catalog": _catalog, "advice": _advice, "best_for": _best_for, "status": _status}
 
 
 def ask(memory: Memory, request: str, today: date | None = None, **args) -> dict:
@@ -605,9 +616,14 @@ CARD_INTELLIGENCE_TOOL = {
                    "dining, groceries, gas, travel, or a shop's name) · points (points and cash back per program, "
                    "estimated) · portfolio (each card's fee against what it gave back) · compare (cards: two to five "
                    "names) · offers (offers added to their cards) · partners (program: which card points move to "
-                   "which airlines; no rates) · catalog (card or query: Buddy's own catalog of US cards) · advice "
+                   "which airlines; no rates) · catalog (card or query: Buddy's own catalog of US cards) · "
+                   "best_for (query: the best cards on the market for one thing: balance transfer, 0% purchases, "
+                   "flat cash back, no foreign fee, dining, groceries, gas, travel, streaming, online shopping, "
+                   "lounges, Global Entry, checked bag, hotel status, trip insurance, cell phone, purchase "
+                   "protection, rental car, welcome offers; no query: the lists) · advice "
                    "(what Buddy would do next) · status (how complete and fresh the data is). It changes nothing; to "
-                   "track, add or look something up use card_benefits, rewards or card_catalog.",
+                   "track, add or look something up use card_benefits, rewards or card_catalog. Paying a card off "
+                   "is the debt tool's payoff_plan.",
     "input_schema": {"type": "object", "properties": {
         "request": {"type": "string", "enum": list(REQUESTS)},
         "card": {"type": "string"}, "cards": {"type": "array", "items": {"type": "string"}},

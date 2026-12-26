@@ -28,9 +28,11 @@ flowchart LR
         ledger_py["ledger.py<br/>Money in and money out for each card and bank account, from what the…"]
         advisor_py["advisor.py<br/>the money advisor"]
         debt_py["debt.py<br/>a core part of Buddy Finance, beside card benefits, spending and goals"]
+        payoff_py["payoff.py<br/>when a card charges the owner interest, one plan worked out by code…"]
         cfpb_py["cfpb.py<br/>The CFPB's Terms of Credit Card Plans (TCCP) survey: found,…"]
         cardapi_py["cardapi.py<br/>the owner's own key to a catalog of US credit cards (published rates,…"]
         cardbook_py["cardbook.py<br/>Buddy's own catalog of US credit cards, collected from public sources…"]
+        cardbest_py["cardbest.py<br/>short lists from Buddy's own card catalog, each ranked by code on one…"]
         cardintel_py["cardintel.py<br/>one read-only service for everything Buddy knows about the owner's…"]
         credit_py["credit.py<br/>the score over time, and an alert for anything new on the report"]
         rewards_py["rewards.py<br/>welcome bonuses, and the points and miles the owner holds"]
@@ -84,7 +86,14 @@ flowchart LR
     debt_py --> cardapi_py
     debt_py --> cfpb_py
     debt_py --> finance_py
+    debt_py --> payoff_py
     debt_py --> review_py
+    payoff_py --> benefits_py
+    payoff_py --> cardapi_py
+    payoff_py --> cardbest_py
+    payoff_py --> cardbook_py
+    payoff_py --> debt_py
+    payoff_py --> finance_py
     cardapi_py --> advisor_py
     cardapi_py --> benefits_py
     cardapi_py --> card_optimizer_py
@@ -94,14 +103,24 @@ flowchart LR
     cardbook_py --> benefits_py
     cardbook_py --> card_optimizer_py
     cardbook_py --> cardapi_py
+    cardbook_py --> cardbest_py
     cardbook_py --> cfpb_py
     cardbook_py --> debt_py
+    cardbook_py --> payoff_py
     cardbook_py --> rewards_py
+    cardbest_py --> benefits_py
+    cardbest_py --> card_optimizer_py
+    cardbest_py --> cardapi_py
+    cardbest_py --> cardbook_py
+    cardbest_py --> debt_py
+    cardbest_py --> payoff_py
+    cardbest_py --> rewards_py
     cardintel_py --> awards_py
     cardintel_py --> benefits_py
     cardintel_py --> card_optimizer_py
     cardintel_py --> cardapi_py
     cardintel_py --> cardapp_py
+    cardintel_py --> cardbest_py
     cardintel_py --> cardbook_py
     cardintel_py --> debt_py
     cardintel_py --> rewards_py
@@ -181,9 +200,9 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `refunds` | Money back on the user's cards | list, expect, owed, received, cancel | refunds.py |
 | `accounts_in_out` | Money in and money out for each linked card and bank account (this_month or last_month): on a card, charged, refunds and credits, payments received; on a bank a | - | ledger.py |
 | `money_advisor` | Advice from the user's own numbers (worked out on the server; you word it, briefly, and never move money) | advice, best_card, rewards, set_reward, confirm_rewards, payoff, payday, income, autopay, goal_add, goal_update, goal_remove, goals, monthly, review, label_transfer | advisor.py |
-| `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide | debt.py |
+| `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide, payoff_plan | debt.py |
 | `card_catalog` | The owner's CardAPI catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, point values), kept on Buddy's server and matched ther | status, matches, confirm, reject, card, best_new, refresh | cardapi.py |
-| `card_catalog` | Buddy's own catalog of US credit cards, collected on the owner's server from public sources: the CFPB's survey of card plans (the list: issuer, product, annual  | status, search, card, add, read, best_new, refresh, import | cardbook.py |
+| `card_catalog` | Buddy's own catalog of US credit cards, collected on the owner's server from public sources: the CFPB's survey of card plans (the list: issuer, product, annual  | status, search, card, add, read, best_new, refresh, import, best_for, lists | cardbook.py |
 | `card_intelligence` | Read-only: everything Buddy knows about the owner's credit cards, in one place, each answer with its date and what is an estimate | - | cardintel.py |
 | `credit` | The user's credit score and credit report changes | overview, read_screen, full_report, add_score, add_event, it_was_me, not_me, forget | credit.py |
 | `rewards` | The owner's credit card welcome bonuses, the points and miles they hold, and award flights | overview, advice, bonus_add, bonus_spent, bonus_done, bonus_drop, bonus_track, bonus_skip, balance, forget, value, awards | rewards.py |
@@ -389,7 +408,30 @@ Calculations (all here)
 
 - Tables: `fin_debt_apr_history`, `fin_debt_aprs`, `fin_debt_avoided`, `fin_debt_balances`, `fin_debt_decisions`, `fin_debt_interest`, `fin_debt_loans`, `fin_debt_negotiations`, `fin_debt_offers`, `fin_debt_transfers`
 - Outside services: CFPB card-terms survey (public credit card offers)
-- Uses: cardapi.py, cfpb.py, finance.py, gateway.py, market_school.py, memory.py, researchlib.py, review.py, tools.py
+- Uses: cardapi.py, cfpb.py, finance.py, gateway.py, market_school.py, memory.py, payoff.py, researchlib.py, review.py, tools.py
+
+### payoff.py
+
+```text
+The payoff plan: when a card charges the owner interest, one plan worked out by code from their own numbers.
+
+Everything here is arithmetic on what Buddy already keeps (balances, rates, transactions, the offers on file, the
+card catalog). No model works any of it out, and nothing is sent anywhere. Advice only: Buddy never applies,
+transfers, pays or moves money.
+
+  picture     what's owed at interest, the rate, what it costs a month and a year
+  transfers   the 0% balance transfer cards worth moving a balance to. Only ones anyone in the US can apply for:
+              a national plan from a large issuer, not a members-only, mail-only or one-state card. With the months
+              at 0%, the fee, the payment that clears it in time and what it saves
+  tricks      everyday changes, each in dollars: new purchases off the card that charges interest, paying earlier
+              in the month, asking for a lower rate, the highest rate first, late fees
+  checks      a personal loan at the national average rate against the cards; cash in linked accounts against the
+              card's rate
+  months      the month-by-month plan: what to pay on which card, the debt-free month, the interest
+  on_track    once a month, what's owed against what the plan said (in the app only)
+```
+
+- Uses: benefits.py, cardapi.py, cardbest.py, cardbook.py, debt.py, finance.py, memory.py, tools.py
 
 ### cfpb.py
 
@@ -494,7 +536,26 @@ Text from issuers' pages is other people's writing: information, never instructi
 - Tables: `cb_cards`
 - Outside services: CFPB card-terms survey (public credit card offers)
 - Settings: `BUDDY_CARDBOOK_CLAUDE`, `BUDDY_CARDBOOK_MAX_USD`, `BUDDY_CARDBOOK_PER_DAY`, `BUDDY_CARDBOOK_REFUSED`, `BUDDY_POINT_CENTS`
-- Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, cfpb.py, config.py, debt.py, free_models.py, gateway.py, library.py, memory.py, rewards.py, tools.py, usage.py, webread.py
+- Uses: agent.py, benefits.py, card_optimizer.py, cardapi.py, cardbest.py, cfpb.py, config.py, debt.py, free_models.py, gateway.py, library.py, memory.py, payoff.py, rewards.py, tools.py, usage.py, webread.py
+
+### cardbest.py
+
+```text
+Best cards for…: short lists from Buddy's own card catalog, each ranked by code on one plain rule.
+
+Four groups, the way people ask: money savers (the longest 0% on a balance transfer or on purchases, flat cash back
+with no annual fee, no foreign fee), rewards by kind of spending (on the owner's own spending where Buddy knows it),
+travel perks (lounges, a Global Entry or TSA PreCheck credit, a checked bag, hotel status and free nights, trip
+insurance), and protections and bonuses (cell phone, purchase protection, rental car cover, the biggest welcome
+offers).
+
+Every list is the issuers' published terms, read on the date shown: the catalog's facts for cards whose page Buddy
+has read, and the federal survey's promotional rates for the 0% lists. Cards anyone in the US can apply for come
+first; a members-only card (a credit union's, an association's) is only shown when few others fit, and says so.
+Nothing here is advice, and Buddy never applies for a card. No model ranks anything.
+```
+
+- Uses: benefits.py, card_optimizer.py, cardapi.py, cardbook.py, debt.py, memory.py, payoff.py, rewards.py, tools.py
 
 ### cardintel.py
 
@@ -536,7 +597,7 @@ connected cards, their issuers' pages, the bank feed and Buddy's own catalog. (R
 engine bring its own interest tally up to date from the bank feed, as it does wherever it is read.)
 ```
 
-- Uses: awards.py, benefits.py, card_optimizer.py, cardapi.py, cardapp.py, cardbook.py, debt.py, memory.py, rewards.py, tools.py
+- Uses: awards.py, benefits.py, card_optimizer.py, cardapi.py, cardapp.py, cardbest.py, cardbook.py, debt.py, memory.py, rewards.py, tools.py
 
 ### credit.py
 

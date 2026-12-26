@@ -97,9 +97,43 @@ a bank: it calculates, recommends and asks; you act, and it then checks your ban
   record of decisions.
 - **Where:** the Money page's **Debt & interest** and **Where to save first** cards; in conversation, "how much
   interest am I paying", "compare a balance transfer", "should I take this loan", "help me ask for a lower rate".
-  API: `GET /api/debt?view=overview|plan|offers|transfers|negotiate|savings|opportunities|decisions` and
+  API: `GET /api/debt?view=overview|plan|offers|transfers|negotiate|savings|opportunities|decisions|payoff` and
   `POST /api/debt` (set_budget, set_apr, add_loan, add_offer, transfer, loan, purchase, record_negotiation,
   record_transfer, decide).
+
+### The payoff plan (`payoff.py`)
+
+When a card charges you interest, the **Debt & interest** card opens with **Your payoff plan**, and "how do I pay my
+cards off" or "should I do a balance transfer" gets the same plan in conversation (`debt payoff_plan`). Buddy's code
+works all of it out from your own balances, rates, transactions and linked accounts; no model does the arithmetic.
+
+- **Steps, biggest saving first**, each with its dollars and whether that is a year or over the payoff. They
+  overlap (doing one changes what the others save), so they are never added up.
+- **0% cards to move a balance to:** only cards anyone in the US can apply for: a national plan from a large
+  issuer, not a members-only card (a credit union, a military bank), an association's or a union's card, a
+  mail-only or targeted version, a one-state card, a card you already hold, or one from the same bank as the card
+  that owes. One per bank, the most saved first, plus the longest 0% when that lets a lower payment clear it in
+  time. Each shows the months at 0%, the fee, the monthly payment that clears it before the 0% ends, what it saves
+  after the fee and the interest after the 0%, the federal survey's date, and, when Buddy's catalog has read the
+  card's page, what that page said about its introductory rate and when.
+- **Transfer fees are never assumed free.** The survey states some fees only in words ("up to 5%, minimum $5"):
+  those are read. A plan that says it charges no transfer fee is 0%. A plan that charges one without giving a
+  figure counts at 5%, and says so.
+- **Everyday changes, in dollars:** keep new purchases off the card that charges interest (it has no interest-free
+  days: every purchase is charged from the day it posts) and which of your cards to use instead; pay about 15 days
+  before the due date; ask for a lower rate (with the script); the highest rate first; late fees paid in the last
+  year. Each says how it was worked out and what it assumes.
+- **A loan, and your cash, against the card's rate:** a loan offer you have, else the Federal Reserve's national
+  average for a 24-month personal loan (your own rate depends on your credit); and the cash in your linked checking
+  and savings accounts above a cushion of three months of your spending, with what paying it onto the highest rate
+  would save. What that cash earns isn't in the bank feed, so it isn't subtracted; how much to keep aside is your call.
+- **Month by month:** what to pay on which debt each month, the debt-free month and the interest, as things are,
+  with the best transfer made, and on minimums only. With no monthly amount from you it uses what clears each card
+  in about two years, and says so.
+- **On track:** once you set a monthly amount, the path it gives is kept, and once a month Buddy says in the app
+  what you owe against what the plan said by now (ahead, on track, or behind and by how much). No push notification.
+- **Offers that failed to load are tried again the next day.** A failed monthly check of the federal survey used to
+  count as done for the month, leaving no 0% offers; now only a check that worked counts.
 
 ## Card catalog: Buddy's own (`cardbook.py`)
 
@@ -166,8 +200,33 @@ service is used.
   to the page; the issuer's page always wins, and approval is the issuer's decision. It is for your own use:
   offering this data to other people would need each issuer's permission.
 - On the Money page: the **Card catalog** card is a summary (how many cards are listed and read, and the best new
-  cards for your spending). There is no form: to look at a card or add one, ask Buddy. API: `GET /api/cardbook?view=status|best|card|search&what=`,
-  `POST /api/cardbook` (add, read, refresh, import).
+  cards for your spending). While a card charges you interest it leads with the 0% cards from your payoff plan, and
+  the rewards cards fold away under them. A new card anyone can apply for comes before a members-only one, which is
+  tagged. There is no form: to look at a card or add one, ask Buddy.
+  API: `GET /api/cardbook?view=status|best|card|search|lists|best_for&what=`, `POST /api/cardbook` (add, read,
+  refresh, import).
+
+### Best cards for… (`cardbest.py`)
+
+Nineteen short lists from the catalog, as chips on the **Card catalog** card (tap one to open it, again to close)
+and in conversation ("best card for lounge access", "longest 0% balance transfer", "a card with cell phone
+protection"). Each list is ranked by code on one rule, which it states:
+
+- **Money savers:** the longest 0% on a balance transfer and on purchases (from the federal survey's promotional
+  rates, with what the card's page said when Buddy has read it), flat cash back with no annual fee, and no foreign
+  fee with no annual fee.
+- **Rewards by spending:** eating out, groceries, gas, travel, streaming (worked out on your own year of that
+  spending when Buddy knows it, a capped rate counting up to its cap), and online shopping.
+- **Travel perks:** airport lounges, a Global Entry or TSA PreCheck credit, a free checked bag, hotel status and
+  free nights, trip insurance. Cards that have the benefit in full come first, the lowest annual fee first; then
+  ones that have it in part (a few passes, a discount, only after a spending target).
+- **Protections and bonuses:** cell phone protection, purchase protection and extended warranty, rental car cover,
+  and the biggest welcome offers in dollars (points at the same cautious values as the new-card ranking; an offer
+  with no stated amount or spending target can't be valued and is left out).
+
+Cards anyone can apply for come first; a members-only card is shown only when there is room, and is tagged. A
+card you already have is tagged too. Each row links to the issuer's page and gives the day it was read. A list is
+only as complete as the catalog: cards whose page hasn't been read aren't in it.
 
 ### CardAPI (off)
 

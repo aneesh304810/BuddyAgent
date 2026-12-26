@@ -226,6 +226,16 @@ def test_the_cfpb_survey_is_read_by_column_names_and_an_unknown_layout_is_skippe
     assert debt.parse_cfpb(b"Bank,Thing\nA,B\n") == ([], debt.parse_cfpb(b"Bank,Thing\nA,B\n")[1])
     assert "weren't recognised" in debt.parse_cfpb(b"Bank,Thing\nA,B\n")[1]
 
+    town = next(o for o in debt.parse_cfpb(CSV)[0] if o["issuer"] == "Town Credit Union")   # its fee is blank in the file:
+    assert town["fee_pct"] == 5.0 and "5% assumed" in town["conditions"]                    # unknown is never free
+    free = debt.parse_cfpb(CSV.replace(b"Minimum Balance Transfer Fee Amount,", b"Minimum Balance Transfer Fee Amount,"
+                                       b"Balance Transfer Fees?,").replace(b"0.1495,12,,,", b"0.1495,12,,,No,")
+                           .replace(b"0,21,0.05,5,", b"0,21,0.05,5,Yes,").replace(b"0,18,0.03,5,", b"0,18,0.03,5,Yes,")
+                           .replace(b"0,6,0.03,5,", b"0,6,0.03,5,Yes,").replace(b"No,No,,,,,Yes", b"No,No,,,,,,Yes")
+                           .replace(b",12,0.03,5,", b",12,0.03,5,Yes,"))[0]
+    town = next(o for o in free if o["issuer"] == "Town Credit Union")                      # the file says it charges none
+    assert town["fee_pct"] == 0 and "No balance transfer fee" in town["conditions"]
+    assert debt._offer_label(town).endswith("no transfer fee")
     calls = []
 
     def fetch(url, data=None, headers=None):
@@ -240,8 +250,26 @@ def test_the_cfpb_survey_is_read_by_column_names_and_an_unknown_layout_is_skippe
     assert {o["product"] for o in debt.offers(mem, "balance_transfer", today=TODAY)} == {"Diamond Preferred", "Slate Edge",
                                                                                          "Platinum"}
     assert debt.cfpb_refresh(mem, fetch, TODAY + timedelta(days=1)) and len(calls) == 2  # once a month
-    down = Memory(":memory:")
-    assert "couldn't reach" in debt.cfpb_refresh(down, lambda *a: (_ for _ in ()).throw(OSError("down")), TODAY)["status"]
+    down, tries = Memory(":memory:"), []
+
+    def broken(url, data=None, headers=None):
+        tries.append(url)
+        raise OSError("down")
+    assert "couldn't reach" in debt.cfpb_refresh(down, broken, TODAY)["status"]
+    debt.cfpb_refresh(down, broken, TODAY)                                     # not twice in a day
+    assert len(tries) == 1
+    again = debt.cfpb_refresh(down, fetch, TODAY + timedelta(days=1))          # a failed check is made again the next day,
+    assert again["status"] == "loaded" and again["rows"] == 5                  # not left until next month
+    from buddy import gateway
+    gateway._recent.clear()                                                    # (the test's own calls, not a minute's worth)
+    old = Memory(":memory:")                                                   # a server that failed before this fix
+    old.set(debt.CFPB_KEY, json.dumps({"checked": TODAY.isoformat(), "status": "the survey page had no data file link"}))
+    assert debt.cfpb_refresh(old, fetch, TODAY)["status"] == "loaded"
+    gateway._recent.clear()
+    stale = Memory(":memory:")                                                 # offers an older reader loaded this month
+    stale.set(debt.CFPB_KEY, json.dumps({"checked": TODAY.isoformat(), "status": "loaded", "rows": 5,
+                                         "url": "https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2026-06-30.csv"}))
+    assert debt.cfpb_refresh(stale, fetch, TODAY)["reader"] == debt.CFPB_READER and debt.offers(stale, today=TODAY)
 
 
 def test_offers_from_the_owner_and_issuer_pages_need_their_source(mem):

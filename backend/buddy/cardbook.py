@@ -905,6 +905,18 @@ ANYWHERE = re.compile(r"(?i)^(|any |all )?(travel|air travel|airlines?|airline i
 NEEDS_SPENDING = re.compile(r"(?i)\bafter \$|requires? \$|\bonly after\b|once you spend|when you spend|after spending")
 
 
+def _who(issuer: str, name: str, listed: dict) -> str:
+    from .cardbest import _who as who  # noqa: PLC0415
+    return who(issuer, name, listed)
+
+
+def _label(issuer: str, name: str, details: dict) -> str:
+    """The card the way people say it: the bank's everyday name and the issuer's own name for the card."""
+    from .cardbest import best_name  # noqa: PLC0415
+    from .payoff import card_label  # noqa: PLC0415
+    return card_label(issuer, best_name(name, details.get("card_name")))
+
+
 def _credits_they_would_use(details: dict, spend: dict) -> tuple[float, list[str], float]:
     """(dollars a year counted, the credits counted, dollars a year of the card's other credits): a credit counts
     up to what the owner already spends on that kind of thing in a year, never the same dollar of spending twice,
@@ -974,10 +986,13 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: flo
                     "where_it_wins": sorted(wins, key=lambda kd: -spend["by_kind"][kd])[:3],
                     "welcome_offer": _offer_text(d.get("welcome_offer")), "page": row["url"],
                     "verified": (row["read_at"] or "")[:10], "catalog": "Buddy's own card catalog",
+                    "who": _who(row["issuer"], row["name"], listed), "label": _label(row["issuer"], row["name"], d),
                     "_points": any(str(e.get("unit") or "") != "percent" for e in d["earn_rates"])})
     # one issuer's cards that come out the same (the survey lists a card's versions apart: "for Students",
     # "(targeted offering)") are shown once, under the plainest name
-    out.sort(key=lambda x: (-x["extra_a_year"], bool(VARIANT.search(x["card"]) or SEGMENT.search(x["card"])), len(x["card"])))
+    # cards anyone can apply for first; a members-only card (a credit union's, an association's) after them
+    out.sort(key=lambda x: (bool(x["who"]), -x["extra_a_year"], bool(VARIANT.search(x["card"]) or SEGMENT.search(x["card"])),
+                            len(x["card"])))
     twins, kept = set(), []
     for x in out:
         key = (x["issuer"], x["extra_a_year"], x["annual_fee"])
@@ -992,14 +1007,17 @@ def best_new(memory: Memory, today: date | None = None, k: int = 5, max_fee: flo
     if any([x.pop("_points") for x in out][:k]):
         note += POINTS_NOTE
     note += (f" Of {st['cards']} cards listed, {st['read']} have been read so far." if st["read"] < st["cards"] else "")
+    paying = False
     try:
         from .debt import carried  # noqa: PLC0415
-        if carried(memory, today)[0]:
+        paying = bool(carried(memory, today)[0])
+        if paying:
             note = ("You're paying interest on a card: that costs more than any card's rewards earn, so pay it down "
                     "(or move it to a 0% card) first. ") + note
     except Exception:  # noqa: BLE001
         pass
-    return {"cards": out[:k], "spending_a_year": spend["by_kind"], "from_days": spend["days"], "note": note}
+    return {"cards": out[:k], "spending_a_year": spend["by_kind"], "from_days": spend["days"], "note": note,
+            "paying_interest": paying}
 
 
 # --- the tool ------------------------------------------------------------------------------------------
@@ -1014,10 +1032,16 @@ TOOL = {
     "a year on the owner's real spending over their own cards, minus the annual fee (say it compares published "
     "terms, approval is the issuer's, and interest on a carried balance comes first). refresh: fetch the survey's "
     "list now. import (what: the file's name, optional): take in a catalog file the owner shared to Buddy (its "
-    "name starts with buddy-card-catalog), when they say to import it. Say which facts are from the survey and which from the issuer's page, with the date. A card not "
+    "name starts with buddy-card-catalog), when they say to import it. best_for (what: a few words): the best "
+    "cards on the market for one thing, ranked by code on one stated rule: balance transfer, 0% purchases, flat cash "
+    "back, no foreign fee, dining, groceries, gas, travel, streaming, online shopping, lounges, Global Entry, "
+    "checked bag, hotel status, trip insurance, cell phone, purchase protection, rental car, welcome offers. Say "
+    "each card with its reason, fee and the date read, and who a members-only card is for; lists: the lists there "
+    "are. Say which facts are from the survey and which from the issuer's page, with the date. A card not "
     "read yet has only the survey's facts. Buddy never applies for a card.",
     "input_schema": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["status", "search", "card", "add", "read", "best_new", "refresh", "import"]},
+        "action": {"type": "string", "enum": ["status", "search", "card", "add", "read", "best_new", "refresh", "import",
+                                              "best_for", "lists"]},
         "what": {"type": "string"}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -1050,4 +1074,9 @@ async def run_tool(memory: Memory, args: dict) -> str:
         return dump(await asyncio.to_thread(refresh_list, memory, None, None, True))
     if a == "import":
         return dump(await asyncio.to_thread(import_file, memory, what))
+    if a in ("best_for", "lists"):
+        from . import cardbest  # noqa: PLC0415
+        if a == "lists" or not what:
+            return dump({"lists": cardbest.lists()})
+        return dump({**await asyncio.to_thread(cardbest.best_for, memory, what), "untrusted": UNTRUSTED})
     raise ToolError("Unknown action.")

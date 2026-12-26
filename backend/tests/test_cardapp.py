@@ -84,7 +84,8 @@ def test_a_catalog_match_alone_no_longer_counts_as_looked_up(b, monkeypatch):
     got = asyncio.run(b.lookup(card))                       # used to answer "saved lookup" with no credits or perks
     assert b.calls == [card] and got["from"] == "issuer website" and len(got["perks"]) == 21
     saved = b.cached(card)
-    assert saved["looked_up"] == "2026-12-25" and saved["from"] == "cardapi" and saved["earn_rates"][0]["cents"] == 1.6
+    looked_up = datetime.now(timezone.utc).date().isoformat()   # the day it ran, whatever day that is
+    assert saved["looked_up"] == looked_up and saved["from"] == "cardapi" and saved["earn_rates"][0]["cents"] == 1.6
     assert asyncio.run(b.lookup(card))["from"] == "saved lookup" and len(b.calls) == 1
     c = card_of(b)
     assert c["credits"][0]["name"] == "Digital Entertainment Credit" and c["perk_details"][0]["what"] == "What perk 1 gives."

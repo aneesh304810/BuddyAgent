@@ -1500,8 +1500,14 @@ async def api_subscription_cancels() -> dict:
 @app.get("/api/debt", dependencies=[Depends(require_admin)])
 async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_transfer") -> dict:
     """Debt & Interest: overview (default), plan, offers (kind), transfers (the best offers for each card), negotiate
-    (card: the call script; none: the cards worth asking about), savings, opportunities (one ranked list), decisions."""
+    (card: the call script; none: the cards worth asking about), savings, opportunities (one ranked list), decisions,
+    payoff (the payoff plan: 0% cards anyone can apply for, everyday changes in dollars, loan and cash checks, the
+    month-by-month schedule, on track)."""
     from . import debt  # noqa: PLC0415
+
+    def _payoff_plan() -> dict:
+        from . import payoff  # noqa: PLC0415
+        return payoff.plan(memory)
     views = {"overview": lambda: debt.overview(memory), "plan": lambda: debt.plan(memory),
              "offers": lambda: {"offers": debt.offers(memory, kind if kind in ("balance_transfer", "purchase", "loan")
                                                       else "balance_transfer"), "fed_averages": debt.fed_averages(memory)},
@@ -1509,7 +1515,7 @@ async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_
              "negotiate": lambda: debt.script(memory, card[:80]) if card else
              {"worth_asking": debt.negotiation_candidates(memory)},
              "savings": lambda: debt.savings(memory), "opportunities": lambda: debt.opportunities(memory),
-             "decisions": lambda: {"decisions": debt.decisions(memory)}}
+             "decisions": lambda: {"decisions": debt.decisions(memory)}, "payoff": lambda: _payoff_plan()}
     if view not in views:
         raise HTTPException(status_code=404, detail="no such view")
     try:
@@ -1644,10 +1650,19 @@ async def api_cardintel(request: str = "status", card: str = "", cards: str = ""
 
 @app.get("/api/cardbook", dependencies=[Depends(require_admin)])
 async def api_cardbook(view: str = "status", what: str = "") -> dict:
-    """Buddy's own card catalog: status, best (new cards for the owner's spending), card (what), search (what)."""
+    """Buddy's own card catalog: status, best (new cards for the owner's spending), card (what), search (what),
+    lists (the "best cards for…" lists there are), best_for (what: one list's key or a few words)."""
     from . import cardbook  # noqa: PLC0415
     if view == "best":
         return await asyncio.to_thread(cardbook.best_new, memory)
+    if view in ("lists", "best_for"):
+        from . import cardbest  # noqa: PLC0415
+        if view == "lists" or not what.strip():
+            return {"lists": cardbest.lists()}
+        try:
+            return await asyncio.to_thread(cardbest.best_for, memory, what[:60])
+        except ToolError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
     if view == "card":
         got = await asyncio.to_thread(cardbook.card, memory, what[:120])
         if got is None:

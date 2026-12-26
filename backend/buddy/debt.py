@@ -177,6 +177,7 @@ BUDGET_KEY = "debt:budget"
 ORDER_KEY = "debt:order"
 FED_KEY = "debt:fed_rates"
 CFPB_KEY = "debt:cfpb"
+CFPB_READER = 2  # raised when the way the survey is read changes (2: transfer fees stated in words; none assumed free)
 PROMO_ALERT_DAYS = (60, 30, 7)
 NEGOTIATE_FROM = 20.0     # an APR at or above this (or above the national average) is worth asking about
 FRED_SERIES = {"cards_all": "TERMCBCCALLNS", "cards_charged": "TERMCBCCINTNS", "personal_24m": "TERMCBPER24NS"}
@@ -339,6 +340,7 @@ def transfer_fee(amount: float, offer: dict) -> float:
 
 
 REFERENCE_MONTHS = 24  # with no payment given, offers are compared at what clears the card in about two years
+ASSUMED_TRANSFER_FEE = 5.0  # percent, when an offer charges a transfer fee but doesn't say how much: the usual top
 
 
 def reference_payment(debt: Debt) -> float:
@@ -510,7 +512,7 @@ def _offer_label(o: dict) -> str:
     name = " ".join(x for x in (o.get("issuer") or "", o.get("product") or "") if x).strip() or "the offer"
     if o.get("kind") == "loan":
         return f"{name}: {o.get('apr_high') or o.get('apr_low')}% for {o.get('term_months')} months"
-    fee = f", {o['fee_pct']:g}% fee" if o.get("fee_pct") else ""
+    fee = f", {o['fee_pct']:g}% fee" if o.get("fee_pct") else (", no transfer fee" if o.get("fee_pct") == 0 else "")
     return f"{name}: {o.get('intro_apr') or 0:g}% for {o.get('intro_months')} months{fee}"
 
 
@@ -781,6 +783,11 @@ def set_budget(memory: Memory, monthly: float | None, order: list[str] | None = 
     memory.set(BUDGET_KEY, str(round(float(monthly), 2)))
     memory.set(ORDER_KEY, json.dumps(order) if order else "")
     decide(memory, "budget", "yes", f"{_money(monthly)} a month" + (f", order {', '.join(order)}" if order else ""))
+    try:  # the path this amount gives is kept, so each month can be checked against it
+        from . import payoff  # noqa: PLC0415
+        payoff.remember(memory)
+    except Exception:  # noqa: BLE001
+        log.debug("couldn't keep the payoff path", exc_info=True)
     return f"Your debt budget is {_money(monthly)} a month" + (f", in your order: {', '.join(order)}" if order else
                                                                ", highest rate first") + "."
 
@@ -902,9 +909,15 @@ def parse_cfpb(data: bytes) -> tuple[list[dict], str]:
                 "annual_fee": p["annual_fee"] or 0, "url": p["url"], "as_of": p["period"],
                 "conditions": ("Available: " + p["offered"][:120]) if p["offered"] else ""}
         if p["transfer"]:
-            out.append({**base, "kind": "balance_transfer", "intro_months": p["transfer"]["months"],
-                        "intro_apr": p["transfer"]["apr"], "fee_pct": p["transfer"]["fee_pct"],
-                        "fee_min": p["transfer"]["fee_min"]})
+            t, note = p["transfer"], ""
+            fee_pct = t["fee_pct"]
+            if not t.get("fee_stated", fee_pct is not None):   # a fee the survey gives no figure for: never free
+                fee_pct, note = ASSUMED_TRANSFER_FEE, f"Transfer fee not stated in the survey: {ASSUMED_TRANSFER_FEE:g}% assumed."
+            elif fee_pct == 0 and not t["fee_min"]:
+                note = "No balance transfer fee, the survey says."
+            out.append({**base, "kind": "balance_transfer", "intro_months": t["months"], "intro_apr": t["apr"],
+                        "fee_pct": fee_pct, "fee_min": t["fee_min"],
+                        "conditions": " ".join(x for x in (note, base["conditions"]) if x)})
         if p["intro"]:
             out.append({**base, "kind": "purchase", "intro_months": p["intro"]["months"], "intro_apr": p["intro"]["apr"]})
     if not out:
@@ -913,14 +926,18 @@ def parse_cfpb(data: bytes) -> tuple[list[dict], str]:
 
 
 def cfpb_refresh(memory: Memory, fetch=None, today: date | None = None) -> dict:
-    """Once a month: the CFPB survey's current file (found on its page), parsed, replacing the last one."""
+    """Once a month: the CFPB survey's current file (found on its page), parsed, replacing the last one. Only a
+    check that worked counts for the month: a failed one (the site down, no file found) is tried again the next
+    day, so a bad day never leaves a month with no offers."""
     from . import gateway  # noqa: PLC0415
     _ready(memory)
     today = today or local_now().date()
     state = json.loads(memory.get(CFPB_KEY) or "{}")
-    if state.get("checked", "")[:7] == today.isoformat()[:7]:
+    current = state.get("reader") == CFPB_READER              # offers read by an older reader are read again
+    worked = current and state.get("status") in ("loaded", "up to date") and bool(state.get("rows"))
+    if (worked and state.get("checked", "")[:7] == today.isoformat()[:7]) or state.get("tried") == today.isoformat():
         return state
-    state["checked"] = today.isoformat()
+    state["tried"] = today.isoformat()
     try:
         from . import cfpb  # noqa: PLC0415
         page = gateway.call_url(memory, "cfpb", [CFPB_PAGE], headers=cfpb.HEADERS, raw=True, fetch=fetch,
@@ -929,8 +946,8 @@ def cfpb_refresh(memory: Memory, fetch=None, today: date | None = None) -> dict:
         if not url:
             state["status"] = "the survey page had no data file link"
         else:
-            if url == state.get("url") and state.get("rows"):
-                state["status"] = "up to date"
+            if url == state.get("url") and state.get("rows") and current:
+                state.update(status="up to date", checked=today.isoformat())
             else:
                 rows, why = parse_cfpb(gateway.call_url(memory, "cfpb", [url], headers=cfpb.HEADERS, raw=True,
                                                         fetch=fetch, purpose="debt offers"))
@@ -945,7 +962,8 @@ def cfpb_refresh(memory: Memory, fetch=None, today: date | None = None) -> dict:
                              o.get("fee_min"), o["apr_low"], o["apr_high"], o["annual_fee"], o["conditions"],
                              o["url"] or url, o["as_of"] or today.isoformat(), _now()))
                     memory.db.commit()
-                    state.update(url=url, rows=len(rows), status="loaded", loaded=today.isoformat())
+                    state.update(url=url, rows=len(rows), status="loaded", loaded=today.isoformat(),
+                                 checked=today.isoformat(), reader=CFPB_READER)
                 else:
                     state["status"] = why
     except Exception as e:  # noqa: BLE001 - a public source being down never breaks Buddy
@@ -959,17 +977,23 @@ def fed_refresh(memory: Memory, env=None, fetch=None, today: date | None = None)
     from .market_school import fred  # noqa: PLC0415
     today = today or local_now().date()
     state = json.loads(memory.get(FED_KEY) or "{}")
-    if state.get("checked", "")[:7] == today.isoformat()[:7]:
+    if state.get("checked", "")[:7] == today.isoformat()[:7] or state.get("tried") == today.isoformat():
         return state
-    state["checked"] = today.isoformat()
+    state["tried"] = today.isoformat()                         # a failed try is made again the next day
+    failed = ""
     for name, series in FRED_SERIES.items():
         try:
             got = fred(memory, series, limit=1, env=env, fetch=fetch)
         except Exception as e:  # noqa: BLE001 - no key, or FRED down: the averages just aren't shown
-            state["status"] = str(e)[:200]
+            failed = str(e)[:200]
             break
         if got:
             state[name] = {"rate": got[0][1], "as_of": got[0][0], "series": series}
+    if failed:
+        state["status"] = failed
+    else:
+        state.pop("status", None)
+        state["checked"] = today.isoformat()
     memory.set(FED_KEY, json.dumps(state))
     return state
 
@@ -1468,7 +1492,15 @@ def nightly(memory: Memory, env=None, fetch=None, today: date | None = None) -> 
         cfpb_refresh(memory, fetch, today)
         fed_refresh(memory, env, fetch, today)
         track(memory, today)
-    return alerts(memory, today) if with_debt else []
+    said = alerts(memory, today) if with_debt else []
+    try:  # once a month: what's owed against the plan the owner's monthly amount gives
+        from . import payoff  # noqa: PLC0415
+        line = payoff.monthly_line(memory, today)
+        if line:
+            said.append(line)
+    except Exception:  # noqa: BLE001 - the check never stops the night's work
+        log.debug("payoff check failed", exc_info=True)
+    return said
 
 
 # --- the conversation tool ---------------------------------------------------------------------------------------------
@@ -1491,12 +1523,19 @@ TOOL = {
     "months). record_transfer (to_card, from_card, amount, fee, promo_rate, promo_ends, rate_after): after the owner "
     "did it. savings: interest paid, avoided (verified vs reported), possible. opportunities: one ranked list of "
     "savings across debt, subscriptions, fees and rewards. decide (what = an opportunity's key, answer yes|not_now|no|"
-    "done). Interest on a card costs more than its rewards: debt first.",
+    "done). payoff_plan (monthly: optional): USE THIS when the owner asks how to pay their cards off, get out of debt, "
+    "stop paying interest, or whether to do a balance transfer. One plan from their own numbers: the 0% transfer cards "
+    "anyone can apply for (months, fee, the payment that clears it in time, what it saves, and what the issuer's "
+    "own page said), everyday changes in dollars (new purchases off the card charging interest, paying earlier, a "
+    "lower rate, the highest rate first, late fees), a personal loan at the national average and cash above a "
+    "three-month cushion against the card's rate, the month-by-month schedule, and whether they're on track. Say "
+    "its steps with their dollars and assumptions; the options overlap, so don't add them up. "
+    "Interest on a card costs more than its rewards: debt first.",
     "input_schema": {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["overview", "plan", "set_budget", "set_apr", "add_loan", "remove_loan", "offers",
                                               "add_offer", "transfer", "loan", "purchase", "negotiate",
                                               "record_negotiation", "record_transfer", "savings", "opportunities",
-                                              "decide"]},
+                                              "decide", "payoff_plan"]},
         "card": {"type": "string"}, "cards": {"type": "array", "items": {"type": "string"}},
         "monthly": {"type": "number"}, "method": {"type": "string", "enum": ["avalanche", "snowball", "custom"]},
         "order": {"type": "array", "items": {"type": "string"}},
@@ -1586,4 +1625,7 @@ def run_tool(memory: Memory, args: dict) -> str:
         return dump(opportunities(memory))
     if a == "decide":
         return dump(decide(memory, str(args.get("what") or ""), args.get("answer") or ""))
+    if a == "payoff_plan":
+        from . import payoff  # noqa: PLC0415
+        return dump(payoff.plan(memory, monthly=args.get("monthly")))
     raise ToolError("Unknown action.")

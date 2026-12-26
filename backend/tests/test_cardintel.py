@@ -257,11 +257,13 @@ def test_new_cards_come_from_what_the_owner_pays_and_owes(mem):
     assert d["because"] == [
         "You pay $990 a year in annual fees; your cards gave back about $84 in credits used and rewards earned.",
         "No interest is being paid on your cards, so rewards and fees are what a new card can improve."]
-    assert [(c["card"], c["kind"]) for c in d["cards"]] == [("Dining Elite", "rewards"), ("Savor Rewards", "rewards")]
-    elite, savor = d["cards"]
+    # a card anyone can apply for comes before a members-only one (a credit union's), even when that adds more
+    assert [(c["card"], c["kind"]) for c in d["cards"]] == [("Savor Rewards", "rewards"), ("Dining Elite", "rewards")]
+    savor, elite = d["cards"]
     assert elite["extra_a_year"] > savor["extra_a_year"] and elite["annual_fee"] == 20 and savor["annual_fee"] == 0
     assert elite["why"].startswith("Earns about $") and "more than the best of your cards on eating out" in elite["why"]
-    assert ". After its $20 annual fee, about $" in elite["why"] and elite["why"].endswith("a year better.")
+    assert ". After its $20 annual fee, about $" in elite["why"] and elite["why"].endswith("a year better. Note: members only.")
+    assert elite["who"] == "members only" and savor["who"] == ""
     assert savor["why"].endswith("on eating out, with no annual fee.") and savor["page"] == SAV
     assert savor["read_on"] == "2026-12-20"
     mem.db.execute("UPDATE cb_cards SET details = ? WHERE name = 'Savor Rewards'", (json.dumps(bmod.clean_catalog(
@@ -272,7 +274,7 @@ def test_new_cards_come_from_what_the_owner_pays_and_owes(mem):
         {"card_name": "Savor", "annual_fee": 0, "earn_rates": [rate("dining", 4, SAV)]}, ["capitalone.com"])),))
     assert d["catalog"] == {"cards": 2, "read": 2} and any("Buddy never applies" in n for n in got["notes"])
     top = next(x for x in ask(mem, "overview", TODAY)["data"]["suggestions"] if x["kind"] == "new_card")
-    assert top["title"].startswith("A new card could add about $") and top["text"].startswith("Dining Elite: ")
+    assert top["title"].startswith("A new card could add about $") and top["text"].startswith("Savor Rewards: ")
 
     from buddy import debt                                              # a card that carries interest: that comes first
     debt._ready(mem)

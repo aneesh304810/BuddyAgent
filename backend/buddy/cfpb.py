@@ -59,6 +59,9 @@ COLUMNS: dict[str, list[tuple[str, ...]]] = {
     "bt_months": [(r"length of balance transfer",), (r"balance transfer", r"month|length|duration")],
     "bt_fee_pct": [(r"^balance transfer fee \(%\)",), (r"balance transfer", r"fee", r"%|percent", r"^(?!.*minimum).*")],
     "bt_fee_min": [(r"^minimum balance transfer fee",), (r"balance transfer", r"fee", r"minimum")],
+    "bt_fees_any": [(r"^balance transfer fees\?",)],
+    "bt_fee_usd": [(r"^balance transfer fee \(\$\)",)],
+    "bt_fee_text": [(r"^balance transfer fee calculation",)],
     "fee_type": [(r"^periodic fee type",)],
     "annual_fee": [(r"^annual fee",), (r"annual fee",)],
     "foreign_any": [(r"^foreign transaction fees\?",)],
@@ -134,6 +137,25 @@ def website(text) -> str:
         return ""
     host = urllib.parse.urlsplit("https://" + text).hostname or ""
     return ("https://" + text)[:300] if re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", host.lower()) else ""
+
+
+def transfer_fee(pct_cell: float | None, min_cell: float | None, usd_cell: float | None, text: str,
+                 any_fee: str | None) -> dict:
+    """A plan's balance transfer fee as {fee_pct, fee_min, fee_stated}. Issuers fill the survey differently: a
+    percent, a dollar amount, a minimum, or only words ("Up to 5% for each balance transfer, with a minimum of
+    $5"). `fee_stated` is False when the plan charges a fee the file gives no figure for (or doesn't say whether
+    it charges one): that is unknown, never free. A plan that says it charges no transfer fee is 0%."""
+    fee_pct, fee_min = pct_cell, min_cell
+    if fee_pct is None and text:
+        said = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*%", text)]
+        said = [x for x in said if 0 < x <= 10]
+        fee_pct = max(said) if said else None                  # "up to 5%": the most it can be
+    if fee_min is None:
+        dollars = [float(x) for x in re.findall(r"\$\s?(\d+(?:\.\d+)?)", text or "")]
+        fee_min = usd_cell if usd_cell else (min(dollars) if dollars else None)
+    if any_fee is not None and any_fee.strip() and not yes(any_fee):
+        return {"fee_pct": 0.0, "fee_min": None, "fee_stated": True}
+    return {"fee_pct": fee_pct, "fee_min": fee_min, "fee_stated": fee_pct is not None or bool(fee_min)}
 
 
 def home_page(url: str) -> bool:
@@ -240,7 +262,8 @@ def plans(data: bytes) -> tuple[list[dict], str]:
             return {"months": int(n), "apr": r}
         transfer = promo("bt_offered", "bt_months", "bt_apr")
         if transfer:
-            transfer.update(fee_pct=pct(get("bt_fee_pct")), fee_min=num(get("bt_fee_min")))
+            transfer.update(transfer_fee(pct(get("bt_fee_pct")), num(get("bt_fee_min")), num(get("bt_fee_usd")),
+                                         get("bt_fee_text"), get("bt_fees_any") if "bt_fees_any" in cols else None))
         out.append({"issuer": issuer, "name": name, "period": day(get("period")), "url": website(get("url")),
                     "top25": yes(get("top25")), "secured": yes(get("secured")),
                     "offered": " ".join(get("availability").split())[:80],
