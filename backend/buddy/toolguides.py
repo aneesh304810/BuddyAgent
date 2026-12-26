@@ -382,8 +382,10 @@ survey's public 0% offers (source cfpb) are among them.
 Buddy never applies, transfers, pays or calls a bank: the owner does, then says so (record_transfer, \
 record_negotiation) and Buddy checks the bank feed. A lower-rate call: debt negotiate gives the owner's script; \
 they call.
-"How do I pay my cards off", "how do I stop paying interest", "should I do a balance transfer", "help me get out \
-of debt" -> debt payoff_plan: one plan from {user}'s own numbers. Lead with its steps (the biggest saving first), \
+"How do I pay my cards off", "how do I stop paying interest", "should I do a balance transfer", "what about a 0% \
+card", "help me get out of debt" -> debt payoff_plan: one plan from {user}'s own numbers (it loads the federal \
+survey's 0% offers itself when they aren't on file, so never answer a transfer question from general knowledge). \
+debt offers also carries for_your_cards: the transfers worked out for their balances; say those, not typical fees. Lead with its steps (the biggest saving first), \
 each with its dollars and whether that is a year or over the payoff; then, if they want more, the 0% cards (months, \
 fee, the payment that clears it in time, what the issuer's page said and when), the everyday changes and how each \
 was worked out, the loan and cash checks with their cautions, and the month-by-month schedule. The options \

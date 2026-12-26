@@ -192,6 +192,10 @@ def _promotions(memory: Memory, kind: str, k: int, today: date) -> tuple[list[di
     from . import debt, payoff  # noqa: PLC0415
     held = payoff._held(memory)
     from .benefits import _key  # noqa: PLC0415
+    try:
+        debt.ensure_offers(memory, today=today)                # loaded now when they aren't on file yet
+    except Exception:  # noqa: BLE001
+        pass
     rows, seen = [], set()
     for o in debt.offers(memory, kind, 400, today):
         if not payoff.open_to_all(memory, o) or (o.get("intro_apr") or 0) > 0.01:
@@ -214,8 +218,8 @@ def _promotions(memory: Memory, kind: str, k: int, today: date) -> tuple[list[di
             "from": "your offer" if o["yours"] else f"the federal survey of card plans, {o['as_of']}",
             "you_have": any(h and (h in name or name in h) for h in held), "who": ""}))
     rows.sort(key=lambda r: r[0])
-    note = "" if rows else ("The federal survey's promotional rates aren't loaded yet on your server: they load "
-                            "within a day of the next update.")
+    note = "" if rows else ("The federal survey's promotional rates couldn't be loaded just now; Buddy tries again "
+                            "within the hour.")
     return [item for _, item in rows[:k]], note
 
 

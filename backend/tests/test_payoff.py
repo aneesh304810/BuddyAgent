@@ -166,3 +166,50 @@ def test_the_whole_plan_puts_the_biggest_saving_first_and_says_when_nothing_char
     charged(lost, "9", 20.0)
     need = payoff.plan(lost, TODAY)                                                            # a rate it doesn't know
     assert need["paying_interest"] is False and "interest rate isn't known" in need["need"][0]
+
+
+def test_offers_are_loaded_the_moment_they_are_asked_for_not_left_for_the_next_day(mem, monkeypatch):
+    from buddy import gateway
+    carrying(mem)
+    calls = []
+    CSV = ("Institution Name,Product Name,Secured Card,Balance Transfer Offered?,Transfer APR median,"
+           "Median Length of Balance Transfer APR,Balance Transfer Fee (%),Purchase APR min,Purchase APR max,Annual Fee,"
+           "Availability of Credit Card Plan,Website for Consumer,Report Date\n"
+           "Bank Of America National Association,BankAmericard,No,Yes,0,18,0.04,0.16,0.2674,0,National,"
+           "https://www.bankofamerica.com/x,2025-12-31\n").encode()
+
+    def fetch(url, data=None, headers=None):
+        calls.append(url)
+        return (b'<a href="https://files.consumerfinance.gov/f/documents/cfpb_tccp-data_2025-12-31.csv">Data</a>'
+                if url == debt.CFPB_PAGE else CSV)
+    mem.set(debt.CFPB_KEY, json.dumps({"tried": TODAY.isoformat(), "status": "couldn't reach the CFPB (OSError)"}))
+    assert debt.ensure_offers(mem, fetch, TODAY).get("status") != "loaded" and calls == []   # switched off in tests
+    monkeypatch.setenv("BUDDY_DEBT_OFFERS_NOW", "1")
+    gateway._recent.clear()
+    got = debt.ensure_offers(mem, fetch, TODAY)                # this morning's failed try doesn't hold it back
+    assert got["status"] == "loaded" and got["rows"] == 1 and len(calls) == 2 and debt.offers_loaded(mem)
+    debt.ensure_offers(mem, fetch, TODAY)
+    assert len(calls) == 2                                     # on file now: nothing fetched again
+    said = json.loads(debt.run_tool(mem, {"action": "offers"}))
+    assert said["offers"][0]["anyone_can_apply"] and said["for_your_cards"][0]["from_card"] == "Freedom Unlimited"
+    assert "say those first" in said["note"]
+    down = Memory(":memory:")
+    Plaid(down, env={})
+    Money(down)
+
+    def broken(url, data=None, headers=None):
+        calls.append("x")
+        raise OSError("down")
+    gateway._recent.clear()
+    debt.ensure_offers(down, broken, TODAY)
+    debt.ensure_offers(down, broken, TODAY)                    # a failed try isn't repeated within the hour
+    assert calls.count("x") == 1
+    empty = json.loads(debt.run_tool(down, {"action": "offers"}))
+    assert empty["offers"] == [] and "couldn't be loaded just now" in empty["note"]
+
+
+def test_with_no_plan_it_says_why(mem):
+    card(mem, "Quiet Card", "Citibank", "5555", 1200.0, 22.0, 35)        # owes money, no interest charge seen
+    got = payoff.plan(mem, TODAY)
+    assert got["paying_interest"] is False and got["owing"] == [{"name": "Quiet Card", "balance": 1200.0, "rate": 22.0}]
+    assert "I look for an interest charge" in got["note"]

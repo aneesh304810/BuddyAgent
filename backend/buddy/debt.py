@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -972,6 +973,31 @@ def cfpb_refresh(memory: Memory, fetch=None, today: date | None = None) -> dict:
     return state
 
 
+def offers_loaded(memory: Memory) -> bool:
+    state = json.loads(memory.get(CFPB_KEY) or "{}")
+    return state.get("reader") == CFPB_READER and state.get("status") in ("loaded", "up to date") and bool(state.get("rows"))
+
+
+def ensure_offers(memory: Memory, fetch=None, today: date | None = None) -> dict:
+    """The federal survey's offers, loaded now when they aren't on file (a server just updated, a check that failed
+    this morning, offers an older reader loaded). Called when the owner asks about a transfer or opens the plan, so
+    the answer doesn't wait for the next day's round. At most one try an hour; BUDDY_DEBT_OFFERS_NOW=0 switches it
+    off (the daily round still loads them)."""
+    state = json.loads(memory.get(CFPB_KEY) or "{}")
+    if offers_loaded(memory) or os.getenv("BUDDY_DEBT_OFFERS_NOW", "1") == "0":
+        return state
+    now = datetime.now(timezone.utc)
+    try:
+        if state.get("asked_at") and (now - datetime.fromisoformat(state["asked_at"])).total_seconds() < 3600:
+            return state
+    except ValueError:
+        pass
+    state["asked_at"] = now.isoformat()
+    state.pop("tried", None)                                   # asked for now: today's earlier try doesn't hold it back
+    memory.set(CFPB_KEY, json.dumps(state))
+    return cfpb_refresh(memory, fetch, today)
+
+
 def fed_refresh(memory: Memory, env=None, fetch=None, today: date | None = None) -> dict:
     """Once a month: the Federal Reserve's average rates (FRED) for card plans and 24-month personal loans."""
     from .market_school import fred  # noqa: PLC0415
@@ -1588,13 +1614,27 @@ def run_tool(memory: Memory, args: dict) -> str:
     if a == "remove_loan":
         return remove_loan(memory, args.get("name"))
     if a == "offers":
+        from . import payoff  # noqa: PLC0415
         kind = args.get("offer_kind") or "balance_transfer"
-        rows = offers(memory, kind)
-        return dump({"offers": rows, "cfpb": json.loads(memory.get(CFPB_KEY) or "{}").get("status", "not loaded yet"),
-                     "fed_averages": fed_averages(memory),
-                     "note": "Offers change: check the issuer's own page before applying."} if rows else
-                    {"offers": [], "note": "No offers on file yet. Look on the issuers' own pages (web search) and add "
-                                           "them with add_offer, or tell me about an offer you received."})
+        state = ensure_offers(memory)                          # loaded now when they aren't on file yet
+        rows = [{**o, "anyone_can_apply": payoff.open_to_all(memory, o)} for o in offers(memory, kind, 400)]
+        rows.sort(key=lambda o: not o["anyone_can_apply"])     # stable: the longest promotion first within each
+        status = state.get("status", "not loaded yet")
+        if not rows:
+            return dump({"offers": [], "cfpb": status,
+                         "note": f"No offers on file: the federal survey's couldn't be loaded just now ({status}); it "
+                                 "is tried again within the hour. Meanwhile look on the issuers' own pages (web search) "
+                                 "and add them with add_offer, or tell me about an offer you received."})
+        out = {"offers": rows[:12], "cfpb": status, "fed_averages": fed_averages(memory),
+               "note": "Offers change: check the issuer's own page before applying. anyone_can_apply false: a "
+                       "members-only, mail-only or one-state card."}
+        if kind == "balance_transfer":
+            mine = payoff.transfers(memory)
+            if mine:
+                out["for_your_cards"] = mine
+                out["note"] += (" for_your_cards has the ones worked out for the owner's own balances (what each saves, "
+                                "the payment that clears it in time): say those first. The whole plan: payoff_plan.")
+        return dump(out)
     if a == "add_offer":
         terms = _terms(args)
         terms.update(kind=args.get("offer_kind"), url=args.get("url"), as_of=args.get("as_of"),
@@ -1622,6 +1662,7 @@ def run_tool(memory: Memory, args: dict) -> str:
     if a == "savings":
         return dump(savings(memory))
     if a == "opportunities":
+        ensure_offers(memory)
         return dump(opportunities(memory))
     if a == "decide":
         return dump(decide(memory, str(args.get("what") or ""), args.get("answer") or ""))

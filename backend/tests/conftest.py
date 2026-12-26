@@ -24,6 +24,7 @@ os.environ.setdefault("BUDDY_SOC_MONTHLY", "")
 os.environ.setdefault("BUDDY_CARD_LOOKUP", "")
 os.environ.setdefault("BUDDY_CREDIT_DEALS", "")  # no web lookups from the background loop in tests  # the monthly SOC readiness report; its tests call it directly
 os.environ.setdefault("BUDDY_COMPANY_DOCS", "")  # its tests sync on their own
+os.environ.setdefault("BUDDY_DEBT_OFFERS_NOW", "0")  # no fetch of the federal offers when a test asks for a plan
 
 
 import pytest  # noqa: E402

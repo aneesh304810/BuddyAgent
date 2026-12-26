@@ -1508,6 +1508,8 @@ async def api_debt(view: str = "overview", card: str = "", kind: str = "balance_
     def _payoff_plan() -> dict:
         from . import payoff  # noqa: PLC0415
         return payoff.plan(memory)
+    if view in ("offers", "transfers", "opportunities"):
+        await asyncio.to_thread(debt.ensure_offers, memory)    # loaded now when they aren't on file yet
     views = {"overview": lambda: debt.overview(memory), "plan": lambda: debt.plan(memory),
              "offers": lambda: {"offers": debt.offers(memory, kind if kind in ("balance_transfer", "purchase", "loan")
                                                       else "balance_transfer"), "fed_averages": debt.fed_averages(memory)},
@@ -4312,4 +4314,14 @@ _xr = Path(settings.web_dir).resolve().parent / "xr"
 for _part in ("src", "vendor"):
     if (_xr / _part).is_dir():
         app.mount(f"/xr/{_part}", StaticFiles(directory=_xr / _part), name=f"xr-{_part}")
-app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
+class _Pages(StaticFiles):
+    """The app's own pages and scripts: a saved copy is always checked with the server before it is used, so an
+    update shows the next time a page is opened (a file that hasn't changed still isn't downloaded again)."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
+
+app.mount("/", _Pages(directory=settings.web_dir, html=True), name="web")

@@ -408,6 +408,7 @@ Calculations (all here)
 
 - Tables: `fin_debt_apr_history`, `fin_debt_aprs`, `fin_debt_avoided`, `fin_debt_balances`, `fin_debt_decisions`, `fin_debt_interest`, `fin_debt_loans`, `fin_debt_negotiations`, `fin_debt_offers`, `fin_debt_transfers`
 - Outside services: CFPB card-terms survey (public credit card offers)
+- Settings: `BUDDY_DEBT_OFFERS_NOW`
 - Uses: cardapi.py, cfpb.py, finance.py, gateway.py, market_school.py, memory.py, payoff.py, researchlib.py, review.py, tools.py
 
 ### payoff.py

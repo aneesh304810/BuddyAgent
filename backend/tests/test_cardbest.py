@@ -153,7 +153,7 @@ def test_welcome_offers_are_put_in_dollars_and_the_0_percent_lists_come_from_the
         ("Capital One Quicksilver Rewards", 200.0)]
     assert "after $5,000 in 3 months" in got["cards"][0]["why"] and "about $750 at 1¢ each" in got["cards"][0]["why"]
     none = cardbest.best_for(mem, "balance transfer", today=TODAY)
-    assert none["cards"] == [] and "aren't loaded yet" in none["note"]
+    assert none["cards"] == [] and "couldn't be loaded just now" in none["note"]
     debt._ready(mem)
     for issuer, product, months, fee, where in (
             ("Wells Fargo Bank, National Association", "Wells Fargo Reflect Card", 22, 5, "National"),

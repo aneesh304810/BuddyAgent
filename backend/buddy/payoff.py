@@ -488,12 +488,21 @@ def monthly_line(memory: Memory, today: date | None = None) -> str | None:
 def plan(memory: Memory, today: date | None = None, monthly: float | None = None) -> dict:
     """Everything above as one answer, with the steps that save the most first."""
     today = today or local_now().date()
+    try:
+        debt.ensure_offers(memory, today=today)                # the 0% offers, loaded now when they aren't on file
+    except Exception:  # noqa: BLE001 - the plan is still worth having without them
+        pass
     known, unknown = carried(memory, today)
     need = [f"{a['name']}: its interest rate isn't known yet. Share a statement or tell me the APR." for a in unknown]
     if not known:
-        return {"paying_interest": False, "need": need,
-                "note": "No card or loan is charging you interest that I can see." if not need else
-                        "A debt may be charging interest, but I need its rate first."}
+        owing = [{"name": a["name"], "balance": a["balance"], "rate": a["apr"]} for a in debt.accounts(memory, today)
+                 if a["kind"] == "card"]
+        return {"paying_interest": False, "need": need, "owing": owing,
+                "note": ("A debt may be charging interest, but I need its rate first." if need else
+                         "No card is charging you interest that I can see: I look for an interest charge on a "
+                         "statement or in the bank feed in the last two months. If one is, share its statement or "
+                         "tell me (\"my Freedom charges 27% and I carry a balance\")." if owing else
+                         "No card or loan is charging you interest that I can see.")}
     ov = debt.overview(memory, today)
     best = transfers(memory, today)
     changes = tricks(memory, today, monthly)

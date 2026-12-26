@@ -132,8 +132,14 @@ works all of it out from your own balances, rates, transactions and linked accou
   in about two years, and says so.
 - **On track:** once you set a monthly amount, the path it gives is kept, and once a month Buddy says in the app
   what you owe against what the plan said by now (ahead, on track, or behind and by how much). No push notification.
-- **Offers that failed to load are tried again the next day.** A failed monthly check of the federal survey used to
-  count as done for the month, leaving no 0% offers; now only a check that worked counts.
+- **Offers load the moment you ask.** When the federal survey's offers aren't on file (a server just updated, a
+  check that failed), opening the plan or asking about a transfer loads them then, at most one try an hour
+  (`BUDDY_DEBT_OFFERS_NOW=0` leaves it to the daily round). A failed monthly check used to count as done for the
+  month, leaving no 0% offers; now only a check that worked counts, and a failed one is tried again the next day.
+- **When there is no plan, it says why:** a card's rate isn't known (share a statement or say the APR), or no
+  interest charge was seen on a statement or in the bank feed in the last two months.
+- **The app's pages always check for a newer copy,** so an update shows the next time a page is opened; a file that
+  hasn't changed isn't downloaded again.
 
 ## Card catalog: Buddy's own (`cardbook.py`)
 

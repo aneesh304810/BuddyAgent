@@ -492,3 +492,18 @@ def test_a_page_request_that_fails_says_why_and_the_deals_page_learns_the_collec
         assert "SECRET123" not in said                                            # a key in an address is never shown
         page = client.get("/api/deals?days=7", headers=headers).json()
         assert set(page["collector"]) >= {"off", "last_run", "feeds", "starts_at_hour"}
+
+
+def test_pages_are_always_checked_for_a_newer_copy_and_the_new_money_views_answer():
+    with TestClient(server.app) as c:
+        for path in ("/money.html", "/money.js", "/buddy.css"):
+            page = c.get(path)
+            assert page.status_code == 200 and page.headers["cache-control"] == "no-cache", path  # an update shows at once
+        again = c.get("/money.js", headers={"If-None-Match": c.get("/money.js").headers["etag"]})
+        assert again.status_code == 304                                   # an unchanged file isn't downloaded again
+        plan = c.get("/api/debt?view=payoff").json()
+        assert plan["paying_interest"] is False and "note" in plan        # no debt here: it says so
+        lists = c.get("/api/cardbook?view=lists").json()["lists"]
+        assert [g["group"] for g in lists][0] == "Money savers" and sum(len(g["lists"]) for g in lists) == 19
+        assert c.get("/api/cardbook?view=best_for&what=lounge+access").json()["list"] == "lounge"
+        assert c.get("/api/cardbook?view=best_for&what=knitting").status_code == 400

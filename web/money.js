@@ -253,7 +253,11 @@ async function loadPayoff() {
   if (!out) return;
   let p;
   try { p = await api("/api/debt?view=payoff"); } catch { out.innerHTML = ""; return; }
-  if (!p.paying_interest) { out.innerHTML = ""; return; }
+  if (!p.paying_interest) {   // say why there is no plan, never just leave it out
+    out.innerHTML = (p.need && p.need.length) || (p.owing && p.owing.length)
+      ? `<p style="margin:4px 0 2px"><b>Your payoff plan</b></p><p class="muted" style="margin:2px 0 10px">${esc((p.need && p.need.length ? p.need.join(" ") + " " : "") + p.note)}</p>` : "";
+    return;
+  }
   const per = (s) => s.per === "a year" ? "a year" : "over the payoff";
   const steps = p.steps.map((s) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${esc(s.what)}</b>
       <small class="muted" style="display:block">${esc(s.do)}</small></span>
