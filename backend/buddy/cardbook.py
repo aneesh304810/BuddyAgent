@@ -622,6 +622,33 @@ def _find(memory: Memory, said: str, k: int = 8, floor: float = 0.5) -> list[tup
     return scored[:k]
 
 
+# words a card's name shares with every other card: they don't say which card it is
+CARD_WORDS = {"rewards", "reward", "visa", "mastercard", "signature", "world", "elite", "infinite"}
+BANK_WORDS = {"bank", "national", "n", "na", "usa", "inc", "corp", "co", "company", "fsb", "federal", "financial"}
+SHORT_BANK = {"citibank": "citi", "jpmorgan": "chase", "barclays": "barclaycard"}
+
+
+def fee_of(memory: Memory, name: str) -> float | None:
+    """The annual fee of the catalog card that an owner's card name means, when the catalog is clear about which
+    card that is: the name's words apart from the bank's must be exactly one catalog card's, and where several
+    fit they must agree on the fee. A loose match gives no answer, never a guess."""
+    _ready(memory)
+    want = set(_tokens(name)) - CARD_WORDS
+    fees = set()
+    for r in memory.db.execute("SELECT issuer, name, listed, details FROM cb_cards WHERE status != 'gone'"):
+        bank = set(_tokens(r["issuer"])) | BANK_WORDS
+        bank |= {SHORT_BANK[w] for w in bank if w in SHORT_BANK}
+        mine, theirs = want - bank, set(_tokens(r["name"])) - CARD_WORDS - bank
+        if not mine or mine != theirs or not (want & bank):   # the same card, and the name says whose it is
+            continue
+        fee = json.loads(r["details"] or "{}").get("annual_fee")
+        if fee is None:
+            fee = json.loads(r["listed"] or "{}").get("annual_fee")
+        if fee is not None:
+            fees.add(round(float(fee), 2))
+    return fees.pop() if len(fees) == 1 else None
+
+
 def _offer_text(w: dict | None) -> str:
     if not w:
         return ""

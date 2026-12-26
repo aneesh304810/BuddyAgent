@@ -205,3 +205,20 @@ def test_the_catalogs_perks_are_added_to_the_saved_ones_when_its_plan_carries_th
     assert [p["name"] for p in got] == ["Trip Delay Insurance", "Centurion Lounge access", "Leaders Club Sterling Status"]
     assert got[0]["what"] == "kept" and got[1]["what"] == "Entry to Centurion Lounges."
     assert cardapi._perks(old, {}) == old                    # the free plan sends none: what is saved stays
+
+
+def test_a_card_whose_saved_facts_have_no_fee_takes_it_from_buddys_own_catalog(b):
+    from buddy import cardbook  # noqa: PLC0415
+    card = b.connected_cards()[0]["card"]                   # "American Express Platinum Card"
+    saved = {"version": bmod.CATALOG_VERSION, "card_name": card, "benefits": [], "perks": [], "earn_rates": []}
+    b.memory.db.execute("INSERT INTO fin_card_catalog (card_key, card_name, data, sources, checked_at) VALUES (?, ?, ?, '[]', ?)",
+                        (bmod._key(card), card, json.dumps(saved), datetime.now(timezone.utc).isoformat()))
+    assert b.dashboard(TODAY)["totals"]["fees"] == 0        # nothing says what it costs yet
+    cardbook._ready(b.memory)
+    for name, fee in (("The Platinum Card®", 895), ("Delta SkyMiles® Platinum American Express Card", 350)):
+        b.memory.db.execute(
+            "INSERT INTO cb_cards (slug, issuer, name, url, domain, listed, details, status, read_at, listed_at) VALUES "
+            "(?, 'American Express National Bank', ?, 'https://www.americanexpress.com/x', 'americanexpress.com', '{}', ?, "
+            "'read', '2026-12-20T09:00:00+00:00', '2026-12-01')",
+            (cardbook._slug("American Express National Bank", name), name, json.dumps({"annual_fee": fee})))
+    assert b.dashboard(TODAY)["totals"]["fees"] == 895 and card_of(b)["annual_fee"] == 895

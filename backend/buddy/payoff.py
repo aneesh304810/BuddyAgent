@@ -37,7 +37,7 @@ INTRO_WORDS = re.compile(r"(?i)intro|0\s?%|balance transfer")
 EARLIER_DAYS = 15                         # "pay when you're paid": this many days before the due date
 CUSHION_MONTHS = 3                        # months of spending left untouched in the cash check
 MIN_PURCHASES = 50.0                      # a month, on a card charging interest, before it's worth a line
-PAYMENT_WORDS = re.compile(r"(?i)payment thank you|autopay|interest charge|finance charge|late fee|transfer|annual fee")
+PAYMENT_WORDS = re.compile(r"(?i)payment thank you|autopay|interest|finance charge|late fee|transfer|annual fee")
 # A bank's everyday name, for the legal one the survey gives ("JPMorgan Chase Bank, National Association").
 BRANDS = [(r"jpmorgan|\bchase\b", "Chase"), (r"capital one", "Capital One"), (r"citibank|\bciti\b", "Citi"),
           (r"american express", "American Express"), (r"bank of america", "Bank of America"),
@@ -199,12 +199,13 @@ def _monthly_purchases(memory: Memory, a: dict, today: date) -> float:
     since = (today - timedelta(days=90)).isoformat()
     try:
         rows = memory.db.execute(
-            "SELECT day, amount, merchant, category FROM transactions WHERE day >= ? AND card IN (?, ?) AND amount > 0 "
-            "AND currency = 'USD'", (since, a.get("last4") or "-", a["name"])).fetchall()
+            "SELECT day, amount, merchant, merchant_raw, category FROM transactions WHERE day >= ? AND card IN (?, ?) "
+            "AND amount > 0 AND currency = 'USD'", (since, a.get("last4") or "-", a["name"])).fetchall()
     except Exception:  # noqa: BLE001
         return 0.0
     from .cardapi import NOT_SPENDING  # noqa: PLC0415
-    rows = [r for r in rows if (r["category"] or "") not in NOT_SPENDING and not PAYMENT_WORDS.search(r["merchant"] or "")]
+    rows = [r for r in rows if (r["category"] or "") not in NOT_SPENDING and
+            not PAYMENT_WORDS.search(f"{r['merchant'] or ''} {r['merchant_raw'] or ''}")]
     if not rows:
         return 0.0
     return round(sum(r["amount"] for r in rows) / _history_days(memory, today) * 30, 2)
@@ -222,7 +223,8 @@ def _late_fees(memory: Memory, today: date) -> tuple[int, float]:
     try:
         row = memory.db.execute(
             "SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM transactions WHERE day >= ? AND amount > 0 "
-            "AND lower(merchant) LIKE '%late fee%'", (add_months(today, -12).isoformat(),)).fetchone()
+            "AND (lower(merchant) LIKE '%late fee%' OR lower(COALESCE(merchant_raw, '')) LIKE '%late fee%')",
+            (add_months(today, -12).isoformat(),)).fetchone()
         return int(row["n"]), round(float(row["total"]), 2)
     except Exception:  # noqa: BLE001
         return 0, 0.0
@@ -354,8 +356,10 @@ def cash_check(memory: Memory, today: date | None = None) -> dict:
     since = (today - timedelta(days=90)).isoformat()
     from .cardapi import NOT_SPENDING  # noqa: PLC0415
     spent = [r for r in memory.db.execute(
-        "SELECT day, amount, merchant, category FROM transactions WHERE day >= ? AND amount > 0 AND currency = 'USD'",
-        (since,)).fetchall() if (r["category"] or "") not in NOT_SPENDING and not PAYMENT_WORDS.search(r["merchant"] or "")]
+        "SELECT day, amount, merchant, merchant_raw, category FROM transactions WHERE day >= ? AND amount > 0 AND "
+        "currency = 'USD'", (since,)).fetchall()
+        if (r["category"] or "") not in NOT_SPENDING and
+        not PAYMENT_WORDS.search(f"{r['merchant'] or ''} {r['merchant_raw'] or ''}")]
     a_month = round(sum(r["amount"] for r in spent) / _history_days(memory, today) * 30, 2)
     cushion = round(a_month * CUSHION_MONTHS, 2)
     spare = round(max(0.0, cash - cushion), 2)
@@ -495,13 +499,16 @@ def plan(memory: Memory, today: date | None = None, monthly: float | None = None
     known, unknown = carried(memory, today)
     need = [f"{a['name']}: its interest rate isn't known yet. Share a statement or tell me the APR." for a in unknown]
     if not known:
-        owing = [{"name": a["name"], "balance": a["balance"], "rate": a["apr"]} for a in debt.accounts(memory, today)
-                 if a["kind"] == "card"]
+        told = debt.said_carrying(memory)
+        owing = [{"name": a["name"], "balance": a["balance"], "rate": a["apr"],
+                  "you_said": {"yes": "it carries a balance", "no": "you pay it in full"}.get(told.get(a["key"]), "")}
+                 for a in debt.accounts(memory, today) if a["kind"] == "card"]
         return {"paying_interest": False, "need": need, "owing": owing,
                 "note": ("A debt may be charging interest, but I need its rate first." if need else
                          "No card is charging you interest that I can see: I look for an interest charge on a "
-                         "statement or in the bank feed in the last two months. If one is, share its statement or "
-                         "tell me (\"my Freedom charges 27% and I carry a balance\")." if owing else
+                         "statement or in the bank feed in the last two months, or a payment far below the "
+                         "statement. If a card does carry a balance, say so (\"my Freedom carries a balance\") or "
+                         "tap it here, and I'll work out the plan." if owing else
                          "No card or loan is charging you interest that I can see.")}
     ov = debt.overview(memory, today)
     best = transfers(memory, today)
@@ -533,7 +540,9 @@ def plan(memory: Memory, today: date | None = None, monthly: float | None = None
     offers_state = json.loads(memory.get(debt.CFPB_KEY) or "{}")
     return {"paying_interest": True,
             "picture": {"owed_at_interest": round(sum(a["balance"] for a in known), 2),
-                        "on": [{"name": a["name"], "balance": a["balance"], "rate": a["apr"]} for a in known],
+                        "on": [{"name": a["name"], "balance": a["balance"], "rate": a["apr"],
+                                "because": a.get("carrying_because", ""), "assumed": bool(a.get("carrying_assumed"))}
+                               for a in known],
                         "average_rate": ov["weighted_apr"], "interest_this_month": ov["interest_this_month_estimate"],
                         "interest_a_year_at_this_rate": ov["interest_a_year_at_this_rate"],
                         "interest_paid_last_12_months": ov["interest_last_12_months_actual"]},

@@ -303,12 +303,12 @@ def _spending_plan(memory: Memory, today: date, **_) -> tuple[dict, list]:
     since = (today - timedelta(days=365)).isoformat()
     try:
         rows = [dict(r) for r in memory.db.execute(
-            "SELECT day, amount, merchant, category, card, detail FROM transactions WHERE day >= ? AND day <= ? AND "
-            "amount > 0 AND currency = 'USD' AND card != ''", (since, today.isoformat()))]
+            "SELECT day, amount, merchant, merchant_raw, category, card, detail FROM transactions WHERE day >= ? AND "
+            "day <= ? AND amount > 0 AND currency = 'USD' AND card != ''", (since, today.isoformat()))]
     except Exception:  # noqa: BLE001 - no bank feed
         rows = []
     rows = [t for t in rows if str(t["card"])[-4:] in by4 and (t.get("category") or "") not in NOT_SPENDING
-            and not NOT_PURCHASES.search(str(t.get("merchant") or ""))]
+            and not NOT_PURCHASES.search(f"{t.get('merchant') or ''} {t.get('merchant_raw') or ''}")]
     if not rows:
         return {"kinds": [], "wallet": [], "extra_a_year": 0.0, "days": 0}, [
             "No purchases on your linked cards are in the bank feed yet."]
@@ -386,15 +386,17 @@ def _new_cards(memory: Memory, today: date, dash: dict | None = None, **_) -> tu
         because.append(f"You carry a balance on {n} card{'s' if n != 1 else ''}"
                        + (f" at about {owed['apr']:g}%" if owed["apr"] else "")
                        + f": about {_usd(owed['interest_a_month'])} a month in interest. That comes before rewards.")
-        try:
-            from . import debt  # noqa: PLC0415
-            for b in debt.best_transfers(memory, today, 2):
-                for o in b["best"]:
-                    cards.append({"kind": "transfer", "card": o["offer"], "saves": o["net_savings_full_balance"],
-                                  "why": f"Moving {b['card']}'s {_usd(b['balance'])} from {b['apr']:g}% saves about "
-                                         f"{_usd(o['net_savings_full_balance'])} over {o['months']} months, after a "
-                                         f"{_usd(o['fee'])} transfer fee.",
-                                  "page": o["url"], "as_of": o["as_of"], "source": o["source"]})
+        try:  # the payoff plan's picks: cards anyone can apply for (no union, mail-only or one-state cards), one a bank
+            from . import payoff  # noqa: PLC0415
+            for b in sorted(payoff.transfers(memory, today), key=lambda b: -b["best"][0]["saves"])[:2]:
+                for o in b["best"][:2]:
+                    cards.append({"kind": "transfer", "card": o["card"], "saves": o["saves"],
+                                  "why": f"Moving {b['from_card']}'s {_usd(b['balance'])} from {b['apr']:g}%: "
+                                         f"{o['rate_during']:g}% for {o['months_at']} months, a {_usd(o['fee'])} transfer "
+                                         f"fee. Paying {_usd(o['pay_a_month_to_clear_in_time'])} a month clears it in "
+                                         f"time and saves about {_usd(o['saves'])}.",
+                                  "page": (o.get("issuer_page") or {}).get("page") or o.get("terms") or "",
+                                  "as_of": o.get("as_of", ""), "source": o.get("source", "")})
         except Exception:  # noqa: BLE001
             log.debug("transfer offers unavailable", exc_info=True)
     elif owed is not None:
@@ -534,7 +536,7 @@ def _suggestions(memory: Memory, today: date, dash: dict, missed: dict, port: di
     if owed and owed["carrying"]:
         best = next((x for x in new_cards["cards"] if x["kind"] == "transfer"), None)
         out.append({"kind": "interest", "worth": round(owed["interest_a_month"] * 12, 2), "per": "a year", "urgent": True,
-                    "see": "new_cards", "title": f"Interest is costing about {_usd(owed['interest_a_month'])} a month",
+                    "see": "payoff", "title": f"Interest is costing about {_usd(owed['interest_a_month'])} a month",
                     "text": f"{', '.join(owed['carrying'][:3])} carr{'ies' if len(owed['carrying']) == 1 else 'y'} a "
                             "balance. Paying it down beats any card's rewards."
                             + (f" {best['why']}" if best else "")})

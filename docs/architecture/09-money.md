@@ -123,6 +123,7 @@ flowchart LR
     cardintel_py --> cardbest_py
     cardintel_py --> cardbook_py
     cardintel_py --> debt_py
+    cardintel_py --> payoff_py
     cardintel_py --> rewards_py
     credit_py --> benefits_py
     credit_py --> finance_py
@@ -135,6 +136,7 @@ flowchart LR
     card_optimizer_py --> benefits_py
     benefits_py --> cardapi_py
     benefits_py --> cardapp_py
+    benefits_py --> cardbook_py
     benefits_py --> finance_py
     cancelling_py --> finance_py
     subcancel_py --> cancelling_py
@@ -200,7 +202,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `refunds` | Money back on the user's cards | list, expect, owed, received, cancel | refunds.py |
 | `accounts_in_out` | Money in and money out for each linked card and bank account (this_month or last_month): on a card, charged, refunds and credits, payments received; on a bank a | - | ledger.py |
 | `money_advisor` | Advice from the user's own numbers (worked out on the server; you word it, briefly, and never move money) | advice, best_card, rewards, set_reward, confirm_rewards, payoff, payday, income, autopay, goal_add, goal_update, goal_remove, goals, monthly, review, label_transfer | advisor.py |
-| `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide, payoff_plan | debt.py |
+| `debt` | Buddy's Debt & Interest engine: all the arithmetic is Buddy's tested code, never yours; say its numbers as they are, with their assumptions | overview, plan, set_budget, set_apr, add_loan, remove_loan, offers, add_offer, transfer, loan, purchase, negotiate, record_negotiation, record_transfer, savings, opportunities, decide, payoff_plan, carries | debt.py |
 | `card_catalog` | The owner's CardAPI catalog of US credit cards (published rates, fees, intro offers, earn rates, credits, point values), kept on Buddy's server and matched ther | status, matches, confirm, reject, card, best_new, refresh | cardapi.py |
 | `card_catalog` | Buddy's own catalog of US credit cards, collected on the owner's server from public sources: the CFPB's survey of card plans (the list: issuer, product, annual  | status, search, card, add, read, best_new, refresh, import, best_for, lists | cardbook.py |
 | `card_intelligence` | Read-only: everything Buddy knows about the owner's credit cards, in one place, each answer with its date and what is an estimate | - | cardintel.py |
@@ -598,7 +600,7 @@ connected cards, their issuers' pages, the bank feed and Buddy's own catalog. (R
 engine bring its own interest tally up to date from the bank feed, as it does wherever it is read.)
 ```
 
-- Uses: awards.py, benefits.py, card_optimizer.py, cardapi.py, cardapp.py, cardbest.py, cardbook.py, debt.py, memory.py, rewards.py, tools.py
+- Uses: awards.py, benefits.py, card_optimizer.py, cardapi.py, cardapp.py, cardbest.py, cardbook.py, debt.py, memory.py, payoff.py, rewards.py, tools.py
 
 ### credit.py
 
@@ -821,7 +823,7 @@ list keeps what the app showed (keep_app).
 
 - Tables: `fin_benefit_uses`, `fin_benefits`, `fin_card_catalog`, `fin_credit_deals`, `fin_wishes`
 - Settings: `BUDDY_CARD_REFRESH_DAYS`, `BUDDY_SERPER_KEY`
-- Uses: agent.py, cardapi.py, cardapp.py, config.py, finance.py, free_models.py, jobs.py, memory.py, social.py, taste.py, tools.py, usage.py, webread.py
+- Uses: agent.py, cardapi.py, cardapp.py, cardbook.py, config.py, finance.py, free_models.py, jobs.py, memory.py, social.py, taste.py, tools.py, usage.py, webread.py
 
 ### cancelling.py
 

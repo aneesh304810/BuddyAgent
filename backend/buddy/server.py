@@ -1736,7 +1736,7 @@ async def api_debt_act(body: dict) -> dict:
     from . import debt  # noqa: PLC0415
     action = str(body.get("action") or "")
     if action not in ("set_budget", "set_apr", "add_loan", "add_offer", "transfer", "loan", "purchase",
-                      "record_negotiation", "record_transfer", "decide", "plan"):
+                      "record_negotiation", "record_transfer", "decide", "plan", "carries"):
         raise HTTPException(status_code=400, detail="unknown action")
     allowed = set(debt.TOOL["input_schema"]["properties"])
     args = {k: v for k, v in body.items() if k in allowed}

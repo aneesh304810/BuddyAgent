@@ -178,6 +178,16 @@ BUDGET_KEY = "debt:budget"
 ORDER_KEY = "debt:order"
 FED_KEY = "debt:fed_rates"
 CFPB_KEY = "debt:cfpb"
+CARRIES_KEY = "debt:carries"       # what the owner said: {debt key: "yes" | "no"}
+PAYMENTS_KEY = "debt:payments"     # each card's last statement and last payment, from the bank feed
+PAID_FAR_LESS = 0.25               # a last payment under a quarter of the statement: the card carries a balance
+MIN_STATEMENT = 500.0              # ...on a statement of at least this much
+# an interest charge in the transactions: the cleaned name, the bank's own text, or the feed's label
+INTEREST_SQL = ("((lower(merchant) LIKE '%interest%' OR lower(merchant) LIKE '%finance charge%' OR "
+                "lower(COALESCE(merchant_raw, '')) LIKE '%interest%' OR lower(COALESCE(merchant_raw, '')) LIKE '%finance charge%' "
+                "OR lower(COALESCE(detail, '')) = 'interest charge') AND lower(merchant) NOT LIKE '%interest earned%' AND "
+                "lower(merchant) NOT LIKE '%interest paid%' AND lower(COALESCE(merchant_raw, '')) NOT LIKE '%interest earned%' "
+                "AND lower(COALESCE(merchant_raw, '')) NOT LIKE '%interest paid%')")
 CFPB_READER = 2  # raised when the way the survey is read changes (2: transfer fees stated in words; none assumed free)
 PROMO_ALERT_DAYS = (60, 30, 7)
 NEGOTIATE_FROM = 20.0     # an APR at or above this (or above the national average) is worth asking about
@@ -593,12 +603,59 @@ def from_statement(memory: Memory, card_id: int, found: dict) -> None:
 
 def _interest_from_transactions(memory: Memory, card: dict, months: int = 13) -> None:
     since = add_months(local_now().date().replace(day=1), -months).isoformat()
+    # The bank feed often names the bank as the merchant of an interest charge ("Chase"): the bank's own text
+    # (merchant_raw: "INTEREST CHARGE ON PURCHASES") and the feed's label (detail: "Interest charge") say what it is.
     for r in memory.db.execute(
             "SELECT substr(day, 1, 7) AS month, SUM(amount) AS amount FROM transactions WHERE day >= ? AND card IN (?, ?) "
-            "AND amount > 0 AND (lower(merchant) LIKE '%interest%' OR lower(merchant) LIKE '%finance charge%') AND "
-            "lower(merchant) NOT LIKE '%interest earned%' AND lower(merchant) NOT LIKE '%interest paid%' GROUP BY month",
+            f"AND amount > 0 AND {INTEREST_SQL} GROUP BY month",
             (since, card["last4"] or "-", card["name"])).fetchall():
         record_interest(memory, f"card:{card['id']}", r["month"], r["amount"], "transactions")
+
+
+def said_carrying(memory: Memory) -> dict:
+    """What the owner said about a debt carrying a balance: {key: "yes" | "no"}."""
+    try:
+        return json.loads(memory.get(CARRIES_KEY) or "{}")
+    except ValueError:
+        return {}
+
+
+def set_carrying(memory: Memory, card, carrying: bool | None) -> str:
+    """The owner says a card does (or doesn't) carry a balance that is charged interest; None forgets what they said.
+    For a card whose interest the bank feed doesn't show."""
+    c = _card_id(memory, card)
+    said = said_carrying(memory)
+    if carrying is None:
+        said.pop(f"card:{c['id']}", None)
+    else:
+        said[f"card:{c['id']}"] = "yes" if carrying else "no"
+    memory.set(CARRIES_KEY, json.dumps(said))
+    return (f"Noted: {c['name']} carries a balance that is charged interest." if carrying else
+            f"Noted: {c['name']} is paid in full, so it isn't charged interest." if carrying is False else
+            f"Forgotten: I'll go by {c['name']}'s statements and bank feed again.")
+
+
+def note_payment(memory: Memory, card_id: int, statement, paid, paid_on: str = "", statement_date: str = "") -> None:
+    """The last statement's balance and the last payment, from the bank feed: a payment far below the statement
+    means the card carries a balance, even when the feed shows no interest line."""
+    statement, paid = _num(statement), _num(paid)
+    seen = json.loads(memory.get(PAYMENTS_KEY) or "{}")
+    if statement is None or paid is None:
+        seen.pop(str(card_id), None)
+    else:
+        seen[str(card_id)] = {"statement": statement, "paid": paid, "paid_on": str(paid_on or "")[:10],
+                              "statement_date": str(statement_date or "")[:10]}
+    memory.set(PAYMENTS_KEY, json.dumps(seen))
+
+
+def _paid_far_less(memory: Memory, card_id: int, balance: float) -> str:
+    """Why this card is taken as carrying a balance from its payments, or ''."""
+    p = json.loads(memory.get(PAYMENTS_KEY) or "{}").get(str(card_id))
+    if not p or p["statement"] < MIN_STATEMENT or p["paid"] >= p["statement"] * PAID_FAR_LESS or \
+            balance < p["statement"] * 0.5:
+        return ""
+    return (f"its last payment ({_money(p['paid'])}) was far less than its last statement ({_money(p['statement'])}), "
+            "so it is taken as carrying a balance")
 
 
 def _aprs(memory: Memory, card_id: int) -> dict:
@@ -613,6 +670,7 @@ def accounts(memory: Memory, today: date | None = None) -> list[dict]:
     today = today or local_now().date()
     fin = Finance(memory)
     out = []
+    told = said_carrying(memory)
     for c in fin.cards():
         balance = fin.balance_now(c)
         if not balance or balance <= 0.005:
@@ -629,6 +687,10 @@ def accounts(memory: Memory, today: date | None = None) -> list[dict]:
         year = memory.db.execute("SELECT COALESCE(SUM(amount), 0) FROM fin_debt_interest WHERE debt = ? AND month >= ?",
                                  (f"card:{c['id']}", add_months(today, -12).isoformat()[:7])).fetchone()[0]
         recent = last is not None and last["month"] >= add_months(today, -2).isoformat()[:7] and last["amount"] > 0
+        said = told.get(f"card:{c['id']}")
+        charged = recent or bool(aprs.get("purchase", {}).get("interest"))
+        assumed = "" if charged or said else _paid_far_less(memory, c["id"], balance)
+        why = ("an interest charge in the last two months" if charged else "you said so" if said == "yes" else assumed)
         try:  # the card's published rates (CardAPI, a confirmed match, while it is on): shown beside, never the owner's
             from .cardapi import published  # noqa: PLC0415
             pub = published(memory, c["id"])
@@ -642,7 +704,8 @@ def accounts(memory: Memory, today: date | None = None) -> list[dict]:
                                  "promo_ends": v["promo_ends"], "source": v["source"]} for k, v in aprs.items()},
                     "promo": {"rate": promo["rate"], "ends": promo["promo_ends"], "balance": promo["balance"],
                               "rate_after": promo["rate_after"] or purchase} if promo_live else None,
-                    "carrying_balance": recent or bool(aprs.get("purchase", {}).get("interest")),
+                    "carrying_balance": said != "no" and (charged or said == "yes" or bool(assumed)),
+                    "carrying_because": "" if said == "no" else why, "carrying_assumed": bool(assumed and said != "no"),
                     "interest_last_month": round(last["amount"], 2) if recent else 0.0,
                     "interest_12_months": round(year, 2), "published": pub})
     for r in memory.db.execute("SELECT * FROM fin_debt_loans ORDER BY name"):
@@ -1124,7 +1187,8 @@ def negotiation_candidates(memory: Memory, today: date | None = None) -> list[di
         if (a["apr"] or 0) < min(NEGOTIATE_FROM, avg or NEGOTIATE_FROM):
             continue
         late = memory.db.execute(
-            "SELECT COUNT(*) FROM transactions WHERE card IN (?, ?) AND day >= ? AND lower(merchant) LIKE '%late fee%'",
+            "SELECT COUNT(*) FROM transactions WHERE card IN (?, ?) AND day >= ? AND (lower(merchant) LIKE '%late fee%' "
+            "OR lower(COALESCE(merchant_raw, '')) LIKE '%late fee%')",
             (a["last4"] or "-", a["name"], add_months(today, -12).isoformat())).fetchone()[0]
         debt = _as_debt(a, today)
         base = simulate([debt], None, today=today)["interest_12_months"]
@@ -1549,7 +1613,9 @@ TOOL = {
     "months). record_transfer (to_card, from_card, amount, fee, promo_rate, promo_ends, rate_after): after the owner "
     "did it. savings: interest paid, avoided (verified vs reported), possible. opportunities: one ranked list of "
     "savings across debt, subscriptions, fees and rewards. decide (what = an opportunity's key, answer yes|not_now|no|"
-    "done). payoff_plan (monthly: optional): USE THIS when the owner asks how to pay their cards off, get out of debt, "
+    "done). carries (card, carrying yes|no|forget): the owner says a card does or doesn't carry a balance that is "
+    "charged interest, when the bank feed doesn't show it; then payoff_plan works for that card. "
+    "payoff_plan (monthly: optional): USE THIS when the owner asks how to pay their cards off, get out of debt, "
     "stop paying interest, or whether to do a balance transfer. One plan from their own numbers: the 0% transfer cards "
     "anyone can apply for (months, fee, the payment that clears it in time, what it saves, and what the issuer's "
     "own page said), everyday changes in dollars (new purchases off the card charging interest, paying earlier, a "
@@ -1561,7 +1627,8 @@ TOOL = {
         "action": {"type": "string", "enum": ["overview", "plan", "set_budget", "set_apr", "add_loan", "remove_loan", "offers",
                                               "add_offer", "transfer", "loan", "purchase", "negotiate",
                                               "record_negotiation", "record_transfer", "savings", "opportunities",
-                                              "decide", "payoff_plan"]},
+                                              "decide", "payoff_plan", "carries"]},
+        "carrying": {"type": "string", "enum": ["yes", "no", "forget"]},
         "card": {"type": "string"}, "cards": {"type": "array", "items": {"type": "string"}},
         "monthly": {"type": "number"}, "method": {"type": "string", "enum": ["avalanche", "snowball", "custom"]},
         "order": {"type": "array", "items": {"type": "string"}},
@@ -1669,4 +1736,7 @@ def run_tool(memory: Memory, args: dict) -> str:
     if a == "payoff_plan":
         from . import payoff  # noqa: PLC0415
         return dump(payoff.plan(memory, monthly=args.get("monthly")))
+    if a == "carries":
+        said = str(args.get("carrying") or "yes").lower()
+        return set_carrying(memory, args.get("card"), None if said == "forget" else said != "no")
     raise ToolError("Unknown action.")

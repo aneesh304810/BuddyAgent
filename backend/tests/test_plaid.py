@@ -116,6 +116,9 @@ def test_sync_brings_transactions_balances_and_the_card_calendar(mem):
     assert card["name"] == "Amex Gold Card" and card["last4"] == "1004" and card["apr"] == 27.49
     assert card["minimum_due"] == 40 and card["credit_limit"] == 10000 and card["next_due"] == fake.due
     assert finance.Finance(mem).credit_use()[0]["balance_now"] == 2450.5  # from the bank balance
+    from buddy import debt  # the last statement and payment are kept: a payment far below the statement is a carried balance
+    assert json.loads(mem.get(debt.PAYMENTS_KEY))[str(card["id"])]["statement"] == 1980.25
+    assert json.loads(mem.get(debt.PAYMENTS_KEY))[str(card["id"])]["paid"] == 500
     assert Money(mem).open_bills(30)[0]["amount"] == 1980.25
     assert any(s["merchant"] == "Netflix" for s in finance.Finance(mem).subscriptions()["subscriptions"])
     from buddy.advisor import Advisor

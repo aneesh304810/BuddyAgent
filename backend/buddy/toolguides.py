@@ -389,7 +389,10 @@ debt offers also carries for_your_cards: the transfers worked out for their bala
 each with its dollars and whether that is a year or over the payoff; then, if they want more, the 0% cards (months, \
 fee, the payment that clears it in time, what the issuer's page said and when), the everyday changes and how each \
 was worked out, the loan and cash checks with their cautions, and the month-by-month schedule. The options \
-overlap, so never add their savings together. If it says a rate isn't known, ask for the statement or the APR.""",
+overlap, so never add their savings together. If it says a rate isn't known, ask for the statement or the APR. \
+If it says no card is charging interest but {user} says one is ("I carry a balance on my Freedom", "I'm paying \
+interest on the Amex") -> debt carries (card, carrying yes) first, then payoff_plan again; "I pay it in full" -> \
+carrying no. If the plan says it took a card as carrying a balance from its payments, say so in a few words.""",
     "fill_form": """\
 Forms: "help me fill this form" -> fill_form read (the form open in the phone's browser). Draft honest answers \
 from what you know about {user} and their setup; anything you don't know, or a claim only they can make, ask. \

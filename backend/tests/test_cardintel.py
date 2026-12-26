@@ -284,17 +284,23 @@ def test_new_cards_come_from_what_the_owner_pays_and_owes(mem):
         "'2026-12-20')").lastrowid
     debt.record_interest(mem, f"card:{card_id}", "2026-11", 80, "statement")
     debt.record_interest(mem, f"card:{card_id}", "2026-12", 82, "statement")
-    mem.db.execute("INSERT INTO fin_debt_offers (kind, issuer, product, intro_apr, intro_months, fee_pct, apr_low, apr_high, "
-                   "source, url, as_of, created_at) VALUES ('balance_transfer', 'Discover Bank', 'Discover it', 0, 18, 3, 18, "
-                   "27, 'cfpb', 'https://www.discover.com/x', '2026-06-30', '2026-12-01')")
+    for issuer, product in (("Discover Bank", "Discover it"), ("Capital One, National Association", "Union Plus Direct Mail")):
+        mem.db.execute(
+            "INSERT INTO fin_debt_offers (kind, issuer, product, intro_apr, intro_months, fee_pct, apr_low, apr_high, "
+            "conditions, source, url, as_of, created_at) VALUES ('balance_transfer', ?, ?, 0, 18, 3, 18, 27, "
+            "'Available: National', 'cfpb', 'https://www.discover.com/x', '2026-06-30', '2026-12-01')", (issuer, product))
     got = ask(mem, "new_cards", TODAY)
     assert any(line.startswith("You carry a balance on 1 card at about 24.99%: about $") for line in got["data"]["because"])
     first = got["data"]["cards"][0]
-    assert first["kind"] == "transfer" and first["saves"] > 0 and "Moving Double Cash's $4,000 from 24.99% saves about" in first["why"]
+    assert first["kind"] == "transfer" and first["saves"] > 0 and first["why"].startswith(
+        "Moving Double Cash's $4,000 from 24.99%: 0% for 18 months, a $120 transfer fee. Paying $")
+    assert "clears it in time and saves about $" in first["why"]
+    moves = [c["card"] for c in got["data"]["cards"] if c["kind"] == "transfer"]   # the payoff plan's picks:
+    assert len(moves) == 1 and "Discover" in moves[0]                              # never a union or mail-only card
     over = ask(mem, "overview", TODAY)["data"]
     assert over["suggestions"][0]["kind"] in ("credits_ending", "interest", "bonus_short")
     interest = next(x for x in over["suggestions"] if x["kind"] == "interest")
-    assert interest["urgent"] and "Paying it down beats any card's rewards." in interest["text"] and interest["see"] == "new_cards"
+    assert interest["urgent"] and "Paying it down beats any card's rewards." in interest["text"] and interest["see"] == "payoff"
     assert not any(x["kind"] == "new_card" for x in over["suggestions"]) and over["totals"]["owed"] == 4000
 
 

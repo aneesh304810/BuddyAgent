@@ -504,6 +504,8 @@ class Plaid:
             try:  # every rate (purchase, transfer, cash, promotional), its balance and interest: debt.py
                 from . import debt  # noqa: PLC0415
                 debt.from_plaid(self.memory, card["id"], c, bal.get("current"))
+                debt.note_payment(self.memory, card["id"], c.get("last_statement_balance"), c.get("last_payment_amount"),
+                                  c.get("last_payment_date") or "", stmt or "")
             except Exception:  # noqa: BLE001 - the card calendar still updates
                 log.exception("plaid: debt rates for a card failed")
             if due and c.get("last_statement_balance"):

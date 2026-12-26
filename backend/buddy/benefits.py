@@ -331,6 +331,16 @@ def _last_json(text: str) -> dict | None:
 WELCOME_UNITS = ("points", "miles", "dollars")
 
 
+def _catalog_fee(memory: Memory, card: str) -> float | None:
+    """A card's annual fee from Buddy's own catalog (its issuer's page, else the federal survey), when the card's
+    own saved facts don't state one."""
+    try:
+        from . import cardbook  # noqa: PLC0415
+        return cardbook.fee_of(memory, card)
+    except Exception:  # noqa: BLE001 - no catalog yet
+        return None
+
+
 def clean_catalog(raw: dict, domains: list[str] | None = None) -> dict:
     """Keep only what an issuer page backs, in the shapes Buddy tracks. `domains`: the sites that count as the
     issuer's own (the large issuers' by default)."""
@@ -1445,6 +1455,8 @@ class Benefits:
                                                       "starts")}})
                 seen_tracked.add(b["id"])
             fee = saved.get("annual_fee")
+            if fee is None:  # the card's own lookup didn't state it: Buddy's catalog of US cards may
+                fee = _catalog_fee(self.memory, c["card"])
             used_year = round(sum(x.get("used_this_year", 0) for x in credits), 2)
             cards.append({"card": c["card"], "last4": c["last4"], "connected": c["connected"],
                           "needs_name": c["needs_name"], "annual_fee": fee, "checked": saved.get("checked", ""),

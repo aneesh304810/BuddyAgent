@@ -103,9 +103,26 @@ a bank: it calculates, recommends and asks; you act, and it then checks your ban
 
 ### The payoff plan (`payoff.py`)
 
-When a card charges you interest, the **Debt & interest** card opens with **Your payoff plan**, and "how do I pay my
-cards off" or "should I do a balance transfer" gets the same plan in conversation (`debt payoff_plan`). Buddy's code
-works all of it out from your own balances, rates, transactions and linked accounts; no model does the arithmetic.
+When a card charges you interest, the plan is the first thing on **Money → Cards** ("You're paying interest: this
+comes first", the three steps that save the most, and a **Payoff plan** tab with all of it), and the **Debt &
+interest** card on Money → Overview opens with it too. "How do I pay my cards off" or "should I do a balance
+transfer" gets the same plan in conversation (`debt payoff_plan`). Buddy's code works all of it out from your own
+balances, rates, transactions and linked accounts; no model does the arithmetic. One file draws it on both pages
+(`web/payoff.js`).
+
+- **How Buddy knows a card charges interest**, in this order:
+  1. an interest charge in the last two months: on a statement you shared, stated by the bank feed on the card's
+     rate, or a line in the card's transactions. The bank feed often names the bank as the merchant ("Chase"), so
+     Buddy reads the bank's own text for the line ("INTEREST CHARGE ON PURCHASES") and the feed's label
+     ("Interest charge") as well as the cleaned name. Interest the bank paid you is never counted;
+  2. you said so: "my Freedom carries a balance" in chat (`debt carries`), or one tap on the card where the plan
+     would be ("It charges me interest"). "I pay it in full" and Undo are one tap too. There is no form;
+  3. its last payment was under a quarter of its last statement (of $500 or more) and at least half is still owed.
+     The plan then says it took the card as carrying a balance and why, with "I pay it in full" beside it.
+  What you say always wins over 1 and 3. A card's rate is never assumed: with no rate, the plan asks for it
+  ("my Freedom's rate is 27.49%", or share a statement) and says so where the plan would be.
+- **When there is no plan it says why**, and lists each card that owes money with its balance and rate so you can
+  tap the one that charges interest.
 
 - **Steps, biggest saving first**, each with its dollars and whether that is a year or over the payoff. They
   overlap (doing one changes what the others save), so they are never added up.
@@ -209,6 +226,11 @@ service is used.
   cards for your spending). While a card charges you interest it leads with the 0% cards from your payoff plan, and
   the rewards cards fold away under them. A new card anyone can apply for comes before a members-only one, which is
   tagged. There is no form: to look at a card or add one, ask Buddy.
+- On Money → Cards: the **New cards** tab has "New cards worth a look" (while a card charges interest, the payoff
+  plan's own 0% picks first, so never a union, mail-only or one-state card) and the same **Best cards for…** chips.
+  A linked card whose saved facts have no annual fee takes it from the catalog, only when the name says clearly
+  which card it is (the bank's name plus exactly that card's words); two cards that fit with different fees give
+  no figure.
   API: `GET /api/cardbook?view=status|best|card|search|lists|best_for&what=`, `POST /api/cardbook` (add, read,
   refresh, import).
 

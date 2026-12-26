@@ -718,3 +718,19 @@ def test_a_first_pass_file_is_imported_and_every_fact_is_checked_again(mem, tmp_
     library.Library(mem).add("buddy-card-catalog-broken.json", b"not json at all")
     with pytest.raises(ToolError, match="isn't a readable catalog file"):
         cardbook.import_file(mem, "broken")
+
+
+def test_an_annual_fee_comes_from_the_catalog_only_when_it_is_clear_which_card_is_meant(mem):
+    put(mem, "American Express National Bank", "The Platinum Card®", "https://www.americanexpress.com/p", {"annual_fee": 895})
+    put(mem, "American Express National Bank", "Delta SkyMiles® Platinum American Express Card",
+        "https://www.americanexpress.com/d", {"annual_fee": 350})
+    put(mem, "Jonah Bank Of Wyoming", "Platinum", "https://jonah.example/p", {"annual_fee": 0})
+    put(mem, "JPMorgan Chase Bank, N.A.", "Sapphire Preferred", "https://chase.example/sp", {"annual_fee": 95})
+    put(mem, "Capital One, N.A.", "Venture X Rewards", "https://capitalone.example/vx", {}, listed={"annual_fee": 395})
+    fee = lambda name: cardbook.fee_of(mem, name)  # noqa: E731
+    assert fee("American Express Platinum Card") == 895          # not the Delta card, not another bank's Platinum
+    assert fee("Delta SkyMiles Platinum American Express Card") == 350
+    assert fee("Chase Sapphire Preferred") == 95
+    assert fee("Capital One Venture X") == 395                   # the survey's figure when its page gave none
+    assert fee("Platinum Card") is None                          # whose? two banks' cards fit and they differ
+    assert fee("Chase Card") is None and fee("Visa") is None and fee("Chase Sapphire Reserve") is None

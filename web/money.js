@@ -249,63 +249,8 @@ async function showPlan() {
 // Buddy's code from your own balances, rates and spending. The detail sits folded under the steps.
 const link = (url, text) => /^https:\/\//.test(url || "") ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
 async function loadPayoff() {
-  const out = $("debtPayoff");
-  if (!out) return;
-  let p;
-  try { p = await api("/api/debt?view=payoff"); } catch { out.innerHTML = ""; return; }
-  if (!p.paying_interest) {   // say why there is no plan, never just leave it out
-    out.innerHTML = (p.need && p.need.length) || (p.owing && p.owing.length)
-      ? `<p style="margin:4px 0 2px"><b>Your payoff plan</b></p><p class="muted" style="margin:2px 0 10px">${esc((p.need && p.need.length ? p.need.join(" ") + " " : "") + p.note)}</p>` : "";
-    return;
-  }
-  const per = (s) => s.per === "a year" ? "a year" : "over the payoff";
-  const steps = p.steps.map((s) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${esc(s.what)}</b>
-      <small class="muted" style="display:block">${esc(s.do)}</small></span>
-      <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">${money(s.saves)}<small class="muted" style="display:block">${per(s)}</small></span></div>`).join("");
-  const moves = p.transfers.map((t) => `<p style="margin:8px 0 2px"><b>${esc(t.from_card)}</b> <span class="muted">${money(t.balance)} at ${pct(t.apr)}</span></p>`
-    + t.best.map((b) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">${esc(b.card)}
-        <small class="muted" style="display:block">${pct(b.rate_during)} for ${b.months_at} months · fee ${money(b.fee)} · ${money(b.pay_a_month_to_clear_in_time)} a month clears it in time · ${esc(b.why)}</small>
-        ${b.issuer_page && b.issuer_page.said ? `<small class="muted" style="display:block">Its page said, ${esc(shortDay(b.issuer_page.read_on))}: ${esc(b.issuer_page.said)}</small>` : ""}
-        <small class="muted" style="display:block">${esc(b.source)}${b.as_of ? ", " + esc(shortDay(b.as_of)) : ""} ${link((b.issuer_page || {}).page || b.terms, "the card's page")}${b.conditions && /assumed|No balance transfer fee/.test(b.conditions) ? " · " + esc(b.conditions.split(". ")[0]) + "." : ""}</small></span>
-        <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">${money(b.saves)}<small class="muted" style="display:block">saved</small></span></div>`).join("")).join("");
-  const how = p.tricks.map((t) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${esc(t.what)}</b>
-      <small class="muted" style="display:block">${esc(t.how)}</small><small class="muted" style="display:block">Assumes ${esc(t.assumes)}.</small></span>
-      <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">${money(t.saves_a_year)}<small class="muted" style="display:block">a year</small></span></div>`).join("");
-  const loan = p.loan || {}, cash = p.cash || {};
-  const loanLine = loan.rate ? `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>A personal loan at ${pct(loan.rate)} for ${loan.months} months</b>
-      <small class="muted" style="display:block">${money(loan.payment_a_month)} a month. The loan costs ${money(loan.loan_costs)}; the cards paid the same way cost ${money(loan.cards_cost_the_same_way)}. From ${esc(loan.basis)}.</small>
-      <small class="muted" style="display:block">${esc(loan.caution)}</small></span>
-      <span class="amt" style="white-space:nowrap;text-align:right;color:${loan.worth_it ? "var(--good)" : "var(--bad)"}">${money(Math.abs(loan.saves || 0))}<small class="muted" style="display:block">${loan.worth_it ? "saved" : "more"}</small></span></div>`
-    : (loan.note ? `<p class="muted" style="margin:6px 0">${esc(loan.note)}</p>` : "");
-  const cashLine = cash.cash_in_linked_accounts != null ? `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>Cash in your linked accounts: ${money(cash.cash_in_linked_accounts)}</b>
-      <small class="muted" style="display:block">${money(cash.cushion_left_alone)} is left alone (${cash.cushion_months} months of your ${money(cash.your_spending_a_month)} a month). ${cash.above_the_cushion > 0 ? `${money(cash.above_the_cushion)} sits above that.` : "Nothing sits above that."} Each $1,000 paid onto the highest rate saves ${money(cash.each_1000_saves_a_year)} a year.</small>
-      <small class="muted" style="display:block">${esc(cash.caution)}</small></span>
-      <span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">${cash.saves_a_year ? money(cash.saves_a_year) : ""}<small class="muted" style="display:block">${cash.saves_a_year ? "a year" : ""}</small></span></div>`
-    : (cash.note ? `<p class="muted" style="margin:6px 0">${esc(cash.note)}</p>` : "");
-  const m = p.months || {};
-  const rows = (m.first_months || []).slice(0, 6).map((r) => `<div class="row" style="cursor:default"><span class="name" style="white-space:normal">${esc(monthName(r.month))}
-      <small class="muted" style="display:block">${r.pay.map((x) => `${money(x.amount)} to ${esc(x.to)}`).join(" · ")}</small></span>
-      <span class="amt" style="white-space:nowrap;text-align:right">${money(r.left)}<small class="muted" style="display:block">left</small></span></div>`).join("");
-  const w = m.with_the_best_transfer;
-  const monthsBlock = m.as_things_are ? `<p class="muted" style="margin:6px 0">${esc(m.said)}.</p>
-      <div class="row" style="cursor:default"><span class="name">As things are</span><span class="amt" style="white-space:nowrap;text-align:right">${m.as_things_are.never_at_this_payment ? "never" : esc(monthName(m.as_things_are.debt_free))}<small class="muted" style="display:block">${money(m.as_things_are.interest)} interest</small></span></div>
-      ${w ? `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal">With the best transfer<small class="muted" style="display:block">Move ${esc(w.move)}</small></span><span class="amt" style="white-space:nowrap;text-align:right;color:var(--good)">${esc(monthName(w.debt_free))}<small class="muted" style="display:block">${money(w.interest_and_fees)} interest and fee</small></span></div>` : ""}
-      <div class="row" style="cursor:default"><span class="name">Minimums only</span><span class="amt" style="white-space:nowrap;text-align:right;color:var(--bad)">${m.minimums_only.never ? "never" : esc(monthName(m.minimums_only.debt_free))}<small class="muted" style="display:block">${money(m.minimums_only.interest)} interest</small></span></div>
-      <p style="margin:8px 0 2px"><b>The next six months</b></p>${rows}` : (m.note ? `<p class="muted">${esc(m.note)}</p>` : "");
-  const t = p.on_track || {};
-  const track = t.state ? `<p style="margin:6px 0;color:${t.state === "behind" ? "var(--bad)" : "var(--good)"}">${t.state === "behind" ? `Behind your plan by ${money(t.by)}` : t.state === "ahead" ? `Ahead of your plan by ${money(t.by)}` : "On track with your plan"}: you owe ${money(t.owed_now)}; the plan said ${money(t.the_plan_said)} by now.</p>`
-    : (t.note ? `<p class="muted" style="margin:6px 0">${esc(t.note)}</p>` : "");
-  const fold = (title, inner) => inner ? `<details style="margin:6px 0"><summary style="cursor:pointer;min-height:36px;display:flex;align-items:center"><b>${title}</b></summary>${inner}</details>` : "";
-  const noOffers = !p.transfers.length ? `<p class="muted" style="margin:6px 0">${p.offers_on_file.status === "loaded" || p.offers_on_file.status === "up to date"
-      ? "No 0% card on file beats your cards' own rates after its fee." : "The federal survey's 0% offers aren't loaded yet on your server (they load within a day)."}</p>` : "";
-  out.innerHTML = `<p style="margin:4px 0 2px"><b>Your payoff plan</b> <span class="muted">· ${money(p.picture.interest_this_month)} a month in interest now</span></p>`
-    + track + steps + `<p class="muted" style="margin:4px 0 6px">Biggest saving first. They overlap: doing one changes what the others save, so don't add them up.</p>`
-    + noOffers
-    + fold("0% cards to move a balance to", moves ? moves + `<p class="muted" style="margin:4px 0">Cards anyone can apply for, one per bank. Savings are net of the fee and of interest after the 0%, at the same monthly payment. The new card's limit decides how much moves.</p>` : "")
-    + fold("Month by month", monthsBlock)
-    + fold("A loan, and your cash, against the card's rate", loanLine + cashLine)
-    + fold("How each saving was worked out", how)
-    + `<p class="muted" style="margin:4px 0 10px">${esc(p.note)}</p>`;
+  // the plan itself is drawn by payoff.js, shared with the Cards page
+  await BuddyPayoff.plan($("debtPayoff"), api, { onChange: () => { loadDebt(); loadCardCatalog(); } });
 }
 
 async function loadAsk(cardName) {
@@ -407,9 +352,7 @@ async function loadCardCatalog(body) {
     : `The list isn't loaded yet (${esc(st.list)}). <button class="btn" id="cc-refresh">Load it now</button>`;
   let lists = [];
   if (st.read) { try { lists = (await api("/api/cardbook?view=lists")).lists; } catch {} }
-  const chips = lists.length ? `<p style="margin:12px 0 4px"><b>Best cards for…</b></p>` + lists.map((g) =>
-      `<p class="muted" style="margin:8px 0 4px">${esc(g.group)}</p><div class="chips" style="flex-wrap:wrap;overflow:visible">${g.lists.map((l) =>
-        `<button class="chip" data-best="${esc(l.key)}">${esc(l.title)}</button>`).join("")}</div>`).join("") + `<div id="cc-best"></div>` : "";
+  const chips = BuddyPayoff.chips(lists, "cc-best");
   box.innerHTML = card("Card catalog", `<p style="margin:0 0 8px">${counts}</p>`
       + (zeroRows ? `<p style="margin:10px 0 4px"><b>You're paying interest: a 0% card comes first</b></p>` + zeroRows
           + `<p class="muted" style="margin:4px 0">Moving a balance to one of these saves more than any rewards card earns. The whole plan is under Debt &amp; interest above.</p>` : "")
@@ -421,25 +364,8 @@ async function loadCardCatalog(body) {
   box.querySelectorAll("[data-best]").forEach((b) => b.onclick = () => showBestFor(b.dataset.best, box));
 }
 
-// One "best cards for…" list, under the chips: each card with its reason, fee, page and the day it was read.
-async function showBestFor(key, box) {
-  const out = $("cc-best");
-  if (!out) return;
-  const was = box.querySelector(".chip.on");
-  box.querySelectorAll("[data-best]").forEach((b) => b.classList.toggle("on", b.dataset.best === key && b !== was));
-  if (was && was.dataset.best === key) { out.innerHTML = ""; return; }                // a second tap closes it
-  out.innerHTML = `<p class="muted" style="margin:8px 0">Working it out…</p>`;
-  let got;
-  try { got = await api("/api/cardbook?view=best_for&what=" + encodeURIComponent(key)); }
-  catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  const rows = got.cards.map((c, i) => `<div class="row" style="cursor:default;align-items:flex-start"><span class="name" style="white-space:normal"><b>${i + 1}. ${esc(c.card)}</b>${c.you_have ? ' <span class="tag">you have this</span>' : ""}${c.who ? ` <span class="tag">${esc(c.who)}</span>` : ""}
-      <small class="muted" style="display:block">${esc(c.why)}</small>
-      ${c.the_issuers_page_said ? `<small class="muted" style="display:block">Its page said: ${esc(c.the_issuers_page_said)}</small>` : ""}
-      <small style="display:block">${/^https:\/\//.test(c.page || "") ? `<a href="${esc(c.page)}" target="_blank" rel="noopener">Issuer's page</a> ` : ""}<span class="muted">${c.from ? esc(c.from) : (c.read_on ? "· read " + esc(shortDay(c.read_on)) : "")}</span></small></span></div>`).join("");
-  out.innerHTML = `<p style="margin:10px 0 2px"><b>${esc(got.title)}</b></p><p class="muted" style="margin:0 0 4px">${esc(got.how_ranked)}</p>`
-    + (rows || "") + `<p class="muted" style="margin:6px 0">${esc(got.note)}</p>`;
-  out.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
+// One "best cards for…" list, under the chips (drawn by payoff.js, shared with the Cards page).
+async function showBestFor(key, box) { await BuddyPayoff.bestFor(api, key, box, $("cc-best")); }
 
 // Ideas from research: once a month, Claude fits the strongest papers in your research library (money, investing,
 // travel) to your own records and suggests up to three changes, each with the papers it rests on. Never health.

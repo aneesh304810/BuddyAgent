@@ -20,6 +20,8 @@ const PERIOD = { monthly: "every month", quarterly: "every quarter", semiannual:
 let data = null;
 let intel = null;            // card intelligence: the overview across all cards (suggestions, plan, new cards, totals)
 let showAllSuggest = false;
+let payoff;                   // the payoff plan (payoff.js draws it): undefined while loading, null when it couldn't load
+let bestLists = null;         // the "best cards for…" lists Buddy's catalog can answer
 
 async function api(path, body) {
   const res = await fetch(path, body ? { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -33,6 +35,50 @@ async function load() {
   try { data = await api("/api/cards/dashboard"); render(); }
   catch (e) { $("main").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   loadIntel();
+  loadPayoff();
+  loadLists();
+}
+
+// The payoff plan: when a card is charging interest it comes before everything else on this page.
+async function loadPayoff(again) {
+  payoff = await BuddyPayoff.load(api);
+  if (again) { intel = null; loadIntel(); }   // the suggestions and new cards depend on it
+  render();
+}
+
+async function loadLists() {
+  try { bestLists = (await api("/api/cardbook?view=lists")).lists; } catch { bestLists = []; }
+  if (tab === "new") render();
+}
+
+// Top of the overview: the short plan when a card charges interest; when one may be but Buddy can't tell, a way to say so.
+function payoffTop() {
+  if (!payoff) return "";
+  if (payoff.paying_interest) return card("You're paying interest: this comes first", '<div id="pf-top"></div>');
+  if (payoff.need && payoff.need.length) return card("Your payoff plan", '<div id="pf-top"></div>');
+  return payoff.owing && payoff.owing.length
+    ? `<p class="muted" style="margin:0 0 10px">No card looks like it is charging you interest. <a href="#" data-go="payoff">If one is, tell Buddy which</a>.</p>` : "";
+}
+
+function payoffTab() {
+  return card("Your payoff plan", payoff === undefined ? '<p class="muted">Working out your plan…</p>'
+    : payoff === null ? '<p class="muted">The plan could not be loaded. Pull down to try again.</p>' : '<div id="pf-full"></div>');
+}
+
+// New cards: what would help most given what you owe and how you spend, then the best cards for one thing.
+function newTab() {
+  const lists = bestLists === null ? '<p class="muted">Loading the lists…</p>'
+    : bestLists.length ? BuddyPayoff.chips(bestLists, "bf-out")
+    : '<p class="muted">The card catalog has no cards read yet. Import the catalog file, or wait for the nightly read.</p>';
+  return newCards() + card("Best cards for…", `<p class="muted" style="margin:-6px 0 6px">From Buddy's own catalog of US cards. Tap one.</p>` + lists.replace('<p style="margin:12px 0 4px"><b>Best cards for…</b></p>', ""));
+}
+
+function wirePayoff() {
+  const go = (to) => { tab = to; storageSet(TAB_KEY, tab); render(); scrollTo(0, 0); };
+  BuddyPayoff.draw($("pf-top"), payoff, api, { compact: true, onOpen: () => go("payoff"), onChange: () => loadPayoff(true) });
+  BuddyPayoff.draw($("pf-full"), payoff, api, { always: true, onChange: () => loadPayoff(true) });
+  document.querySelectorAll("[data-go]").forEach((el) => el.onclick = (e) => { e.preventDefault(); go(el.dataset.go); });
+  document.querySelectorAll("[data-best]").forEach((el) => el.onclick = () => BuddyPayoff.bestFor(api, el.dataset.best, $("main"), $("bf-out")));
 }
 
 async function loadIntel() {
@@ -115,7 +161,7 @@ function evidence(x) {  // what the card's own statement (Plaid) says about this
 }
 
 function tabs() {
-  const all = [["overview", "Overview"], ["category", "By category"], ["best", "Best card"], ["missed", "Missed rewards"], ["rewards", "Points & bonuses"], ["cards", "My cards"]];
+  const all = [["overview", "Overview"], ["payoff", "Payoff plan"], ["category", "By category"], ["best", "Best card"], ["missed", "Missed rewards"], ["rewards", "Points & bonuses"], ["new", "New cards"], ["cards", "My cards"]];
   return `<div class="chips" style="margin:2px 0 12px">${all.map(([k, l]) => `<button class="chip${k === tab ? " on" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`;
 }
 
@@ -192,6 +238,13 @@ function render() {
     wireSummary();
     return;
   }
+  if (tab === "payoff" || tab === "new") {  // these don't need a card's benefits to be set up
+    $("main").innerHTML = tabs() + (tab === "payoff" ? payoffTab() : newTab());
+    const on = document.querySelector(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
+    document.querySelectorAll("[data-tab]").forEach((el) => el.onclick = () => { tab = el.dataset.tab; storageSet(TAB_KEY, tab); render(); scrollTo(0, 0); });
+    wirePayoff();
+    return;
+  }
   if (!d.cards.length) {
     $("main").innerHTML = tabs() + card("No cards yet", `<p class="muted">Connect your bank in Buddy, or tell Buddy which cards you have. Then say "set up my card benefits".</p>`);
     document.querySelectorAll("[data-tab]").forEach((el) => el.onclick = () => { tab = el.dataset.tab; storageSet(TAB_KEY, tab); render(); scrollTo(0, 0); });
@@ -205,7 +258,7 @@ function render() {
     <div class="kpi"><span>Missed (30 days)</span><b style="color:${s.missed_30d ? "var(--warn)" : "var(--good)"}">${money(s.missed_30d || 0)}</b></div></div>`, tabs()];
   if (d.questions && d.questions.length) parts.push(card("Which card is this?", d.questions.map((q) => `<p class="muted">${esc(q)}</p>`).join("") +
     `<p class="muted">Tell Buddy, e.g. "0457 is my Sapphire Preferred".</p>`));
-  if (tab === "overview") parts.push(suggestCard(null, 5), comingUp(d, 5), planCard() || bestCard(d), categoryTiles(d), newCards());
+  if (tab === "overview") parts.push(payoffTop(), suggestCard(null, 5), comingUp(d, 5), planCard() || bestCard(d), categoryTiles(d), newCards());
   else if (tab === "category") parts.push(byCategory(d));
   else if (tab === "best") parts.push(planCard(), bestCard(d));
   else if (tab === "missed") parts.push(missed(d));
@@ -239,11 +292,12 @@ function render() {
     track(c, c.credits.filter((x) => !x.tracked));
   });
   wireSummary();
+  wirePayoff();
 }
 
 // A tap on a suggestion goes to where its detail is.
 const SEE = { coming_up: ["overview", "coming"], category: ["category"], missed: ["missed"], rewards: ["rewards"], cards: ["cards"],
-  new_cards: ["overview", "newcards"] };
+  new_cards: ["new", "newcards"], payoff: ["payoff"] };
 function wireSummary() {
   document.querySelectorAll("[data-see]").forEach((el) => el.onclick = () => {
     const [to, id] = SEE[el.dataset.see] || [];

@@ -211,5 +211,76 @@ def test_offers_are_loaded_the_moment_they_are_asked_for_not_left_for_the_next_d
 def test_with_no_plan_it_says_why(mem):
     card(mem, "Quiet Card", "Citibank", "5555", 1200.0, 22.0, 35)        # owes money, no interest charge seen
     got = payoff.plan(mem, TODAY)
-    assert got["paying_interest"] is False and got["owing"] == [{"name": "Quiet Card", "balance": 1200.0, "rate": 22.0}]
-    assert "I look for an interest charge" in got["note"]
+    assert got["paying_interest"] is False and got["owing"] == [
+        {"name": "Quiet Card", "balance": 1200.0, "rate": 22.0, "you_said": ""}]
+    assert "I look for an interest charge" in got["note"] and "tap it here" in got["note"]
+
+
+def feed(mem, last4, merchant, raw, detail="", category="fees", amount=455.12, days=6):
+    """A line as the bank feed stores it: the cleaned name, the bank's own text, and the feed's label."""
+    Money(mem).add_transaction(amount, "USD", merchant, category, ago(days), last4, f"plaid:{merchant}:{raw}:{days}",
+                               detail=detail, raw=raw)
+
+
+@pytest.mark.parametrize("merchant, raw, detail, category", [
+    ("Chase", "INTEREST CHARGE ON PURCHASES", "Interest charge", "fees"),          # the bank named as the merchant
+    ("American Express", "Interest Charge on Pay Over Time Purchases", "", "other"),  # no label from the feed
+    ("Chase", "PURCHASE FINANCE CHARGE", "", "other"),
+    ("Chase", "", "Interest charge", "fees"),                                      # only the feed's label says so
+])
+def test_interest_is_recognised_from_the_banks_own_text(mem, merchant, raw, detail, category):
+    card(mem, "Freedom Unlimited", "JPMorgan Chase Bank", "4242", 20670.0, 27.49, 520)
+    feed(mem, "4242", merchant, raw, detail, category)
+    got = payoff.plan(mem, TODAY)
+    assert got["paying_interest"] is True
+    on = got["picture"]["on"][0]
+    assert on["name"] == "Freedom Unlimited" and on["because"] == "an interest charge in the last two months" and not on["assumed"]
+    assert debt.accounts(mem, TODAY)[0]["interest_last_month"] == 455.12
+    # the interest line is not counted as something bought on the card
+    assert payoff._monthly_purchases(mem, debt.accounts(mem, TODAY)[0], TODAY) == 0.0
+
+
+def test_interest_the_bank_paid_is_not_a_charge(mem):
+    card(mem, "Freedom Unlimited", "JPMorgan Chase Bank", "4242", 900.0, 27.49, 35)
+    feed(mem, "4242", "Chase", "INTEREST EARNED", "", "other", 3.10)
+    assert payoff.plan(mem, TODAY)["paying_interest"] is False
+
+
+def test_the_owner_can_say_a_card_carries_a_balance(mem):
+    card(mem, "Quiet Card", "Citibank", "5555", 1200.0, 22.0, 35)
+    assert payoff.plan(mem, TODAY)["paying_interest"] is False
+    assert debt.run_tool(mem, {"action": "carries", "card": "Quiet Card"}) == \
+        "Noted: Quiet Card carries a balance that is charged interest."
+    got = payoff.plan(mem, TODAY)
+    assert got["paying_interest"] is True and got["picture"]["on"] == [
+        {"name": "Quiet Card", "balance": 1200.0, "rate": 22.0, "because": "you said so", "assumed": False}]
+    assert "paid in full" in debt.run_tool(mem, {"action": "carries", "card": "Quiet Card", "carrying": "no"})
+    after = payoff.plan(mem, TODAY)
+    assert after["paying_interest"] is False and after["owing"][0]["you_said"] == "you pay it in full"
+    assert "go by Quiet Card's statements" in debt.run_tool(mem, {"action": "carries", "card": "Quiet Card", "carrying": "forget"})
+    assert payoff.plan(mem, TODAY)["owing"][0]["you_said"] == ""
+    with pytest.raises(Exception):
+        debt.run_tool(mem, {"action": "carries", "card": "No Such Card"})
+
+
+def test_a_payment_far_below_the_statement_means_a_balance_is_carried(mem):
+    c = card(mem, "Freedom Unlimited", "JPMorgan Chase Bank", "4242", 20670.0, 27.49, 520)
+    cid = finance.Finance(mem).cards()[0]["id"]
+    debt.note_payment(mem, cid, 20310.0, 700.0, ago(20), ago(35))
+    got = payoff.plan(mem, TODAY)
+    on = got["picture"]["on"][0]
+    assert got["paying_interest"] is True and on["assumed"] is True
+    assert on["because"] == ("its last payment ($700) was far less than its last statement ($20,310), so it is taken as "
+                             "carrying a balance")
+    debt.set_carrying(mem, "Freedom Unlimited", False)                    # the owner knows better
+    assert payoff.plan(mem, TODAY)["paying_interest"] is False
+    debt.set_carrying(mem, "Freedom Unlimited", None)
+    debt.note_payment(mem, cid, 20310.0, 20310.0, ago(20), ago(35))       # paid in full
+    assert payoff.plan(mem, TODAY)["paying_interest"] is False
+    debt.note_payment(mem, cid, 20310.0, 6000.0, ago(20), ago(35))        # a big part paid: not taken as carrying
+    assert payoff.plan(mem, TODAY)["paying_interest"] is False
+    debt.note_payment(mem, cid, 300.0, 20.0, ago(20), ago(35))            # a small statement says nothing
+    assert payoff.plan(mem, TODAY)["paying_interest"] is False
+    debt.note_payment(mem, cid, 20310.0, None)                            # the feed stopped saying
+    assert json.loads(mem.get(debt.PAYMENTS_KEY)) == {}
+    assert c
