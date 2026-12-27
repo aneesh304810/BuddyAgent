@@ -61,15 +61,15 @@ flowchart LR
     packages_py --> db
     o_0["Claude"]
     mailbrain_py -. uses .-> o_0
-    o_1["Memory"]
+    o_1["Making and doing things"]
     mailbrain_py -. uses .-> o_1
-    o_2["Money"]
+    o_2["Memory"]
     mailbrain_py -. uses .-> o_2
-    o_3["Phone calls"]
+    o_3["Money"]
     mailbrain_py -. uses .-> o_3
-    o_4["Shopping and deals"]
+    o_4["Phone calls"]
     mailbrain_py -. uses .-> o_4
-    o_5["Travel and getting around"]
+    o_5["Shopping and deals"]
     mailbrain_py -. uses .-> o_5
 ```
 
@@ -291,7 +291,7 @@ people, read by Claude's quick model, never a free model.
 ```
 
 - Tables: `msg_autoreply`, `msg_autoreply_log`
-- Uses: contacts.py, memory.py, tools.py
+- Uses: contacts.py, donefor.py, memory.py, tools.py
 
 ### packages.py
 
@@ -315,6 +315,6 @@ delayed or a problem. Only tracking numbers go to 17TRACK. Delivered packages ar
 
 ## How it connects
 
-- Relies on: Claude: the brain; Memory; Money; Phone calls; Shopping and deals; Travel and getting around
+- Relies on: Claude: the brain; Making and doing things; Memory; Money; Phone calls; Shopping and deals; Travel and getting around
 - Relied on by: Buddy Connect; Claude: the brain; Memory; Money; MyDay: your personal assistant; Shopping and deals; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

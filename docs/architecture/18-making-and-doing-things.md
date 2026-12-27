@@ -27,6 +27,7 @@ flowchart LR
         formfill_py["formfill.py<br/>Buddy reads a form open in the phone's browser and fills in the…"]
         cards_py["cards.py<br/>places, stays, flights, news, money, with photos, maps and links"]
         jobs_py["jobs.py<br/>work Buddy does while you get on with your day"]
+        donefor_py["donefor.py<br/>one record of every task Buddy finished on the owner's behalf, with…"]
     end
     you --> t_make_diagram
     t_make_diagram --> makers_py
@@ -54,9 +55,10 @@ flowchart LR
     datatools_py --> makers_py
     browse_py --> jobs_py
     browse_py --> makers_py
-    db[("Your database<br/>files, jobs")]
+    db[("Your database<br/>done_for_you, files, jobs")]
     makers_py --> db
     jobs_py --> db
+    donefor_py --> db
     o_0["Agents and skills"]
     makers_py -. uses .-> o_0
     o_1["Claude"]
@@ -106,6 +108,7 @@ The diagram reads left to right: what you ask, the tools Buddy uses, the modules
 | `list_jobs` | List recent background jobs (research, code, browser and others) with status and short summary | - | jobs.py |
 | `job_report` | Read a finished job's report, key findings and sources, to answer the user's follow-up questions about it. | - | jobs.py |
 | `cancel_job` | Cancel a queued or running background job. | - | jobs.py |
+| `done_for_you` | What Buddy has done on the user's behalf lately, with the proof: calls it made to companies and what was agreed, forms and bookings it sent and what the site co | - | donefor.py |
 
 ## Technical design, module by module
 
@@ -179,6 +182,11 @@ open sites, search, click, type, choose, scroll, read what's there, and fill web
         decides the next step, with the user's own details when a form needs them (personal data stays on Claude)
      -> before anything is submitted (Submit, Send, Book, Register, Confirm...), it stops: a screenshot of the filled
         form and the answers go to the user, and only their yes presses the button
+     -> one yes per task (the owner's choice, 27 December 2026): after that yes Buddy presses the button and carries
+        the task through whatever pages follow (Next, Continue, Confirm) to the end, then reports what the site
+        confirmed, with any reference number and a screenshot. The yes covers what they saw: if a later page needs
+        anything about them that wasn't in the form they approved (checked in code against the values they saw, not
+        left to the model), or a box to tick, Buddy stops and asks again with that page's screenshot
      -> paying, buying, checkout and transfers are never pressed; passwords are never typed; nothing is uploaded;
         logging in is left to the user (Buddy's browser has none of their accounts)
 The browser runs in the sandbox's hardened container, on a network that can't reach Buddy's server or the private
@@ -236,8 +244,30 @@ Buddy tells you; if your phone is offline, it tells you when you reconnect.
 - Settings: `BUDDY_RESEARCH_DAILY_LIMIT`
 - Uses: config.py, memory.py, privacy.py, shopper.py, thrift.py, tools.py, usage.py
 
+### donefor.py
+
+```text
+Done for you: one record of every task Buddy finished on the owner's behalf, with the proof.
+
+The owner chose (27 December 2026) that Buddy finishes tasks for them after one yes each: calls to companies,
+web forms and bookings, messages and email. Nothing that costs money. This is where they see what was done:
+
+  what      a call, a form sent, an email or a message sent
+  outcome   what was agreed or what the site said, in Buddy's words from the call or the page
+  proof     a confirmation, booking, case or reference number when there is one (found in the outcome by code),
+            the page it was sent on, and the screenshot taken after sending
+  next      what the owner still has to do, when the outcome says so
+
+Written once per task (the same source is never recorded twice), kept KEEP_DAYS days, and shown in MyDay
+("Done for you") and in chat ("what have you done for me?"). Only things that went out are recorded: a task
+the owner said no to, or one that never got through, isn't here.
+```
+
+- Tables: `done_for_you`
+- Uses: memory.py
+
 ## How it connects
 
 - Relies on: Agents and skills; Claude: the brain; Fixing and explaining itself; Free AI models (Groq, Gemini, Mistral, Cerebras, GitHub Models, OpenRouter); Memory; News, trends and research; Security and privacy; Shopping and deals
-- Relied on by: Agents and skills; Claude: the brain; Fixing and explaining itself; Going out: restaurants and events; Insights and costs; Investing: signals, research and practice; Learning: the English and investing tutors; Memory; Money; News, trends and research; Security and privacy; Shopping and deals; The server and the app; Travel and getting around; Voice: Talk mode and Listen-in
+- Relied on by: Agents and skills; Claude: the brain; Email, messages and apps; Fixing and explaining itself; Going out: restaurants and events; Insights and costs; Investing: signals, research and practice; Learning: the English and investing tutors; Memory; Money; MyDay: your personal assistant; News, trends and research; Phone calls; Security and privacy; Shopping and deals; The server and the app; Travel and getting around; Voice: Talk mode and Listen-in
 

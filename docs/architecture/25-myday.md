@@ -58,9 +58,9 @@ flowchart LR
     myday_py -. uses .-> o_2
     o_3["Home and health"]
     myday_py -. uses .-> o_3
-    o_4["Memory"]
+    o_4["Making and doing things"]
     myday_py -. uses .-> o_4
-    o_5["Money"]
+    o_5["Memory"]
     myday_py -. uses .-> o_5
 ```
 
@@ -111,7 +111,7 @@ The assistant  priorities for the day (overdue first, then what has a time, then
 ```
 
 - Tables: `myday_done`, `trip_advice`, `trip_items`, `trip_reads`
-- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, dietplan.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, placereviews.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
+- Uses: agent.py, benefits.py, cardapi.py, config.py, connect.py, daymeals.py, debt.py, dietplan.py, donefor.py, email_accounts.py, finance.py, lifemail.py, mailfiles.py, mailmap.py, maps.py, memory.py, money.py, msgplans.py, mydaylearn.py, placereviews.py, privacy.py, researchlib.py, tools.py, usage.py, weather.py
 
 ### mydaylearn.py
 
@@ -282,6 +282,6 @@ Each source has a daily cap.
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Home and health; Memory; Money; Security and privacy; Travel and getting around
+- Relies on: Buddy Connect; Claude: the brain; Email, messages and apps; Home and health; Making and doing things; Memory; Money; Security and privacy; Travel and getting around
 - Relied on by: Claude: the brain; Home and health; Memory; Speaking up on its own: briefing, reminders and alerts; The server and the app
 

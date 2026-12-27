@@ -228,6 +228,12 @@ async def run_tool(memory: Memory, args: dict, phone_request, thrift) -> str:
     async def send() -> str:
         got = await phone_request({"type": "reply", "app": chat["app"], "chat": chat["chat"], "text": text})
         if got.get("ok"):
+            try:  # the record of what Buddy did for the owner
+                from . import donefor  # noqa: PLC0415
+                donefor.record(memory, "message", f"{chat['chat']} on {chat['app_name']}", f"Said: \"{text}\"",
+                               f"msg:{chat['app']}:{chat['chat']}:{datetime.now(timezone.utc).isoformat()}")
+            except Exception:  # noqa: BLE001 - the message went; the note is extra
+                pass
             return f"Sent to {chat['chat']} on {chat['app_name']}."
         return f"Couldn't send: {got.get('error') or 'the phone did not confirm'}."
     return thrift.ask_action(f"Send to {chat['chat']} on {chat['app_name']}: \"{text}\"?", send)

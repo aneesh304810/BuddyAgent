@@ -339,15 +339,16 @@ async def job_finished(job: dict) -> bool:
         shots = [c for c in (makers.card_for(memory, fid) for fid in found) if c]
         text = job.get("summary") or "Done."
         pending = browse.pending_of(job)
+        sent = browse.sent_of(job)
+        if sent and not pending:  # it went out: the record of what Buddy did for the owner, with the proof
+            with contextlib.suppress(Exception):
+                from . import donefor  # noqa: PLC0415
+                donefor.record(memory, "form", job.get("title") or "Web form", text, f"job:{job['id']}",
+                               url=sent.get("url", ""), file=found[-1] if found else "")
         if pending:
-            async def send_form() -> str:
-                said, more = await browse.submit(memory, pending)
-                for card in (makers.card_for(memory, fid) for fid in more):
-                    if card:
-                        await deliver("job_done", f"After sending ({pending.get('url', '')[:80]}):", job_id=job["id"],
-                                      cards=[card])
-                return said
-            question = "Shall I send it? (The screenshot shows the filled form; this stays open for 15 minutes.)"
+            async def send_form() -> str:  # one yes per task: the same task carries on to the end
+                return browse.go_on(jobs, job, pending)
+            question = browse.ask(pending)
             thrift.ask_action(question, send_form)
             text = f"{text} {question}"
         return await deliver("job_done", text, job_id=job["id"], cards=shots)

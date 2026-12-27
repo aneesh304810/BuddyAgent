@@ -13,7 +13,10 @@ def test_the_instructions_sent_on_every_turn_are_short_and_keep_the_rules_that_a
     assert len(prompt) < 20500, "the core grew: does the new text belong with a tool (toolguides.GUIDES)?"
     for rule in ("best friend with superpowers", "Enjoy small talk", "find it with tool search first",
                  "Never say you can't call", "phone_call away", "customize_buddy", "note_price",
-                 "You never pay, book, buy, transfer, trade, apply, submit a form or phone a bank",
+                 "start to finish, after ONE yes each",          # the owner's choice, 27 December 2026
+                 "Nothing that costs money: you never pay, buy, transfer or trade",
+                 "never give a card or account number, an SSN, a password, a security answer or a one-time code",
+                 "never speak for them there",                   # banks and card companies
                  "Only Claude may see anything about", "give the set.sh command instead",
                  "Never say the server is safe or secure", "never guess what it is",
                  "say exactly what you will do and wait for a yes", "Honesty about sources",

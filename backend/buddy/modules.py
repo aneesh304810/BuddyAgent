@@ -119,6 +119,7 @@ TOOLS = {
              "security_report",
              "security_watch", "show_cards", "add_task", "list_tasks", "complete_task", "delete_task", "web_search",
              "web_fetch", "read_pages", "google_search", "list_jobs", "job_report", "cancel_job", "health_report",
+             "done_for_you",
              "modules", "tool_search_tool_bm25"),
     "voice": ("room_conversation", "room_transcripts", "voice_match", "learn_word"),
     "calls": ("phone_call",),

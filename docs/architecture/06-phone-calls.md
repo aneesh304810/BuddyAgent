@@ -39,11 +39,11 @@ flowchart LR
     calls_py -. uses .-> o_1
     o_2["Insights and costs"]
     calls_py -. uses .-> o_2
-    o_3["Memory"]
+    o_3["Making and doing things"]
     calls_py -. uses .-> o_3
-    o_4["Speaking up on its own"]
+    o_4["Memory"]
     calls_py -. uses .-> o_4
-    o_5["Travel and getting around"]
+    o_5["Speaking up on its own"]
     calls_py -. uses .-> o_5
 ```
 
@@ -79,6 +79,13 @@ Kinds of call:
   question      ask something simple (hours, whether they take an insurance) and report back.
   hold_connect  get through the phone menu, wait on hold, and when a real person answers, ring the owner and join
                 them in (banks and card companies: only the account holder can be verified, never Buddy).
+  service       sort out a problem with a company for the owner, start to finish (the owner's choice, 27 December
+                2026: one yes per task): a refund, a late or missing delivery, a wrong bill, a return, a booking to
+                change. Buddy gets through the menu, waits on hold and speaks to the person itself. The one yes
+                names every detail it may give (an order or booking number, the email on the account...); card and
+                account numbers, SSN, passwords and security answers are refused in code before the call is even
+                planned. It accepts only what the goal asks for (any other offer waits for the owner), never pays or
+                agrees to a fee, and comes back with a reference number, what will happen and by when.
 
 The owner phoning Buddy's own number: recognised by their mobile number (the server's setting). When the carrier
 confirms the caller ID (STIR/SHAKEN), Buddy greets them by name and its whole brain answers, as on a "call me"
@@ -100,7 +107,7 @@ every request there carries the call's random token in its path, and Plivo's own
 - Tables: `phone_calls`
 - Outside services: ElevenLabs (Buddy's call voice), Plivo (phone calls)
 - Settings: `BUDDY_CALLS_PER_DAY`, `BUDDY_CALLS_PUBLIC_URL`, `BUDDY_CALL_BRAIN`, `BUDDY_CALL_DEBUG`, `BUDDY_CALL_EAGER`, `BUDDY_CALL_ENERGY`, `BUDDY_CALL_LANGUAGES`, `BUDDY_CALL_LANGUAGE_HINTS`, `BUDDY_CALL_PRICE_LINE_MIN`, `BUDDY_CALL_PRICE_LISTEN_MIN`, `BUDDY_CALL_PRICE_VOICE_1K`, `BUDDY_CALL_PRICE_VOICE_1K_FULL` and 15 more
-- Uses: config.py, contacts.py, gateway.py, memory.py, modules.py, receptionist.py, scheduling.py, tools.py, travel.py, usage.py
+- Uses: config.py, contacts.py, donefor.py, gateway.py, memory.py, modules.py, receptionist.py, scheduling.py, tools.py, travel.py, usage.py
 
 ### contacts.py
 
@@ -179,6 +186,6 @@ urgent, else tomorrow) and the caller's profile updated. Transfer: only urgent c
 
 ## How it connects
 
-- Relies on: Buddy Connect; Claude: the brain; Insights and costs; Memory; Speaking up on its own: briefing, reminders and alerts; Travel and getting around
+- Relies on: Buddy Connect; Claude: the brain; Insights and costs; Making and doing things; Memory; Speaking up on its own: briefing, reminders and alerts; Travel and getting around
 - Relied on by: Claude: the brain; Email, messages and apps; Insights and costs; Money; Speaking up on its own: briefing, reminders and alerts; The server and the app; Voice: Talk mode and Listen-in
 

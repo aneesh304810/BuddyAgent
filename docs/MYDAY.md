@@ -21,6 +21,9 @@ a whole plan. Buddy never books, pays or replies for you: it organises, plans, a
   show Suvro's email", "1800WHK Updates"). Tick one off and it goes. The last three days.
 - **Heads-up:** the trip that starts tomorrow (pack tonight), when to leave for the airport, overdue things,
   what tomorrow starts with. **Buddy is handling:** the flights it tracks, the bills it watches, the trips it plans.
+- **Done for you:** what Buddy finished on your behalf in the last 7 days (calls it made and what was agreed,
+  forms and bookings it sent, emails and messages), each after your yes, with any reference number and the page
+  it was sent on. See [TASKS.md](TASKS.md).
 - **Everything due today** with a short piece of advice for each, worked out by code (pay the full statement
   balance; overdue: pay today and ask them to waive the fee; a medical appointment: bring your ID, insurance card
   and a list of your medicines).

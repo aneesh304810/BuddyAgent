@@ -16,6 +16,13 @@ Kinds of call:
   question      ask something simple (hours, whether they take an insurance) and report back.
   hold_connect  get through the phone menu, wait on hold, and when a real person answers, ring the owner and join
                 them in (banks and card companies: only the account holder can be verified, never Buddy).
+  service       sort out a problem with a company for the owner, start to finish (the owner's choice, 27 December
+                2026: one yes per task): a refund, a late or missing delivery, a wrong bill, a return, a booking to
+                change. Buddy gets through the menu, waits on hold and speaks to the person itself. The one yes
+                names every detail it may give (an order or booking number, the email on the account...); card and
+                account numbers, SSN, passwords and security answers are refused in code before the call is even
+                planned. It accepts only what the goal asks for (any other offer waits for the owner), never pays or
+                agrees to a fee, and comes back with a reference number, what will happen and by when.
 
 The owner phoning Buddy's own number: recognised by their mobile number (the server's setting). When the carrier
 confirms the caller ID (STIR/SHAKEN), Buddy greets them by name and its whole brain answers, as on a "call me"
@@ -55,7 +62,38 @@ from .tools import ToolError, local_now
 log = logging.getLogger("buddy.calls")
 CALLS_PER_DAY = 5
 LIMIT_S = {"appointment": 15 * 60, "question": 15 * 60, "hold_connect": 90 * 60, "screen": 5 * 60, "tell_me": 20 * 60, "reservation": 10 * 60,
-           "cancellation": 30 * 60}
+           "cancellation": 30 * 60, "service": 45 * 60}
+# What Buddy never gives on a call, whoever asks: checked in code on the details the owner lists for a service call.
+NEVER_SHARE = re.compile(
+    r"(?i)\b\d{3}-\d{2}-\d{4}\b|\bssn\b|social security|\bpassword\b|\bpasscode\b|\bpin\b(?!\s*code)|"
+    r"security (?:answer|question|code)|\bcvv\b|\bcvc\b|card number|bank account|account number|routing number|"
+    r"\biban\b|one[- ]time (?:code|password)|verification code|\botp\b")
+CARD_SHAPED = re.compile(r"(?<![\d-])(?:\d{13,19}|\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{1,7}|\d{4}[ -]\d{6}[ -]\d{5})(?![\d-])")
+NAMED_NUMBER = re.compile(r"(?i)\b(order|tracking|booking|reference|confirmation|ticket|case|claim|invoice|"
+                          r"reservation|membership|policy|flight|record locator)\b")
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for i, d in enumerate(reversed(digits)):
+        n = int(d) * (2 if i % 2 else 1)
+        total += n - 9 if n > 9 else n
+    return total % 10 == 0
+
+
+def never_share(text: str) -> bool:
+    """A card or account number, SSN, password, security answer or one-time code. A long number counts as a card
+    when it is shaped like one and passes the card check digit, unless the text names it (an order, tracking or
+    booking number): the owner sees every detail in the question they say yes to."""
+    text = str(text or "")
+    if NEVER_SHARE.search(text):
+        return True
+    named = bool(NAMED_NUMBER.search(text))
+    for m in CARD_SHAPED.finditer(text):
+        digits = re.sub(r"\D", "", m.group(0))
+        if _luhn(digits) and (not named or (len(digits) in (15, 16) and digits[0] in "3456")):
+            return True  # a payment card's shape and check digit: never, whatever it is called
+    return False
 SCREEN = "screen"                 # a call to the owner that they didn't pick up, answered by Buddy
 SCREENS_PER_DAY = 30              # a flood of robocalls can't run up the bill
 OWNER_IN, OWNER_BACK = "inbound", "callback"  # a tell_me call's `windows`: the owner phoned Buddy / Buddy rang back
@@ -340,7 +378,7 @@ FLUX_EOT = 0.7                     # how sure Flux must be that they've finished
 FLUX_EOT_TIMEOUT_MS = 900          # and at most this much quiet before the turn ends anyway: a bare "Hello?" or
                                    # "OK" leaves Flux unsure, and with its 3 s default the caller sat in silence
 FLUX_TAIL_S = 1.2                  # audio still sent after Silero hears silence, so Flux can hear the pause
-KINDS = ("appointment", "question", "hold_connect", "tell_me", "reservation", "cancellation")  # tell_me: Buddy phones the owner to tell them something
+KINDS = ("appointment", "question", "hold_connect", "tell_me", "reservation", "cancellation", "service")  # tell_me: Buddy phones the owner to tell them something
 QUIET_START_S = 4.0  # nobody speaks this long after the pick-up: Buddy speaks first
 OWNER_OPEN_S = 1.0   # a call to the owner: if they haven't said hello this long after picking up, Buddy greets first
 VAD_STOP_S = 0.3     # silence that ends their first "Hello?" (Flux decides the end of real turns; 0.5 without it)
@@ -670,13 +708,31 @@ def per_day(env=None) -> int:
         return CALLS_PER_DAY
 
 
+def service_details(may_share) -> list[str]:
+    """The details the owner listed for a service call, one a line; never a card or account number, an SSN, a
+    password, a security answer or a one-time code: those are refused here, before anyone is called."""
+    items = may_share if isinstance(may_share, list) else re.split(r"[\n;]+", str(may_share or ""))
+    out = []
+    for item in items:
+        item = re.sub(r"\s+", " ", str(item)).strip(" .,-")[:120]
+        if not item:
+            continue
+        if never_share(item):
+            raise ToolError("I never give a card or account number, a Social Security number, a password, a security "
+                            "answer or a one-time code on a call, so I can't take that along. Leave it out; if they "
+                            "insist on it, use hold_connect and I'll get a person on the line for you instead.")
+        out.append(item)
+    return out[:8]
+
+
 def plan(memory: Memory, who: str, number: str, kind: str, goal: str, windows: str = "") -> dict:
     _ready(memory)
     off = [gateway.CATALOG[n]["title"] for n in ("plivo", "deepgram", "elevenlabs") if gateway.is_off(memory, n)]
     if off:
         raise ToolError(f"Calls are off: {', '.join(off)} is disconnected on the Security page.")
     if kind not in KINDS:
-        raise ToolError("The kind of call is appointment, question, reservation, hold_connect, cancellation or tell_me.")
+        raise ToolError("The kind of call is appointment, question, reservation, service, hold_connect, cancellation "
+                        "or tell_me.")
     if not (goal or "").strip():
         raise ToolError("What is the call for?")
     today = local_now().date().isoformat()
@@ -695,7 +751,7 @@ def plan(memory: Memory, who: str, number: str, kind: str, goal: str, windows: s
         "INSERT INTO phone_calls (created_at, who, number, kind, goal, windows, token) VALUES (?, ?, ?, ?, ?, ?, ?)",
         (datetime.now(timezone.utc).isoformat(), who.strip()[:80], normalise(number), kind,
          goal.strip()[:2000 if kind == "tell_me" else 500],
-         (windows or "").strip()[:200], secrets.token_urlsafe(24)))
+         (windows or "").strip()[:900 if kind == "service" else 200], secrets.token_urlsafe(24)))
     memory.db.commit()
     return get(memory, cur.lastrowid)
 
@@ -1240,6 +1296,8 @@ def _kind_prompt(memory: Memory, call: dict, env=None) -> str:
             may.append(f"insurance: {o['insurance']}")
     if call["kind"] == "cancellation":
         may.append("the account's email address, if the goal states one")
+    if call["kind"] == "service":  # what the owner's yes listed for this call (kept in the call's windows field)
+        may += [d for d in (call.get("windows") or "").split("; ") if d]
     never = ("Never pay, agree to a fee or a new plan, or do anything outside the goal."
              if call["kind"] == "cancellation" else "Never pay, cancel, or agree to fees or anything outside the goal.")
     today = local_now().strftime("%A %d %B %Y, %I:%M %p")
@@ -1266,6 +1324,23 @@ def _kind_prompt(memory: Memory, call: dict, env=None) -> str:
                         f"you may not give, don't argue: ask what {first} should do (the number to call, the "
                         "hours, a page), thank them and end, and say so plainly in the outcome. Never say it "
                         "was cancelled unless they confirmed it. If you reach voicemail, end without a message.",
+        "service": f"Sort out the problem in the goal with this company, for {first}. If a phone menu answers, "
+                   "choose the option that fits, or 'representative' (press the key or say it); if it asks for an "
+                   "account or card number, press 0 or say 'representative'. Wait patiently on hold. When a person "
+                   "answers, say who you are and, in one or two sentences, what you are calling about, with the "
+                   "details you may give. Ask plainly for what the goal asks for. Be polite and persistent: if "
+                   "they can't help, ask who can (a supervisor, another team, a number or a web page). Accept "
+                   "only what the goal asks for. Any other offer (store credit instead of a refund, part of the "
+                   "amount, a fee, a new plan, any change to the account): don't agree to it; note it exactly and "
+                   f"say {first} will decide. If they will only speak to the account holder, or need a card or "
+                   "account number, a password, a security answer, a date of birth or a code sent to "
+                   f"{first}'s phone or email, don't argue and don't guess: ask what {first} should do (the "
+                   "number to call, the hours, a page), thank them and end. Before ending, ask for three things "
+                   "and repeat them back: a case or reference number, exactly what will happen, and by when; ask "
+                   "them to email a confirmation if they can. In the outcome say what they agreed, the reference "
+                   "number, by when, any offer you didn't accept, and what "
+                   f"{first} still has to do, if anything. Never say it is sorted unless they confirmed it. If "
+                   "you reach voicemail, end without a message.",
         "question": "Ask the question, note the answer exactly, then thank them and say goodbye. If you reach "
                     "voicemail, end "
                     "without a message.",
@@ -1275,7 +1350,8 @@ def _kind_prompt(memory: Memory, call: dict, env=None) -> str:
                         "if the menu asks for an account or card number, press 0 or say 'representative'.",
     }[call["kind"]]
     return f"""You are on a live phone call as {o['name']}'s assistant, calling {call['who']}. \
-Today is {today}. Goal: {call['goal']}. {('Allowed times: ' + call['windows'] + '.') if call['windows'] else ''}
+Today is {today}. Goal: {call['goal']}. \
+{('Allowed times: ' + call['windows'] + '.') if call['windows'] and call['kind'] != 'service' else ''}
 Calendar (busy): {_busy(memory)}.
 {kind}
 
@@ -2439,6 +2515,11 @@ async def run_stream(memory: Memory, websocket, call: dict, deliver=None, env=No
             (move["action"] == "transfer" and can_transfer(memory, call, env))
         update(memory, call["id"], status="connected" if connect else "done",
                outcome=move.get("outcome") or ("A person answered; you were rung in." if connect else ""))
+        if call["kind"] not in (SCREEN, "tell_me") and (move.get("outcome") or connect):
+            with contextlib.suppress(Exception):  # the record of what Buddy did for the owner, with the proof
+                from . import donefor  # noqa: PLC0415
+                donefor.record(memory, "call", f"{call['who']}: {call['goal'][:110]}",
+                               move.get("outcome") or "A person answered; you were rung in.", f"call:{call['id']}")
         if call["kind"] == SCREEN:
             screened(memory, call, move)
         if deliver and (call["kind"] != SCREEN or screen_message(call, move)):
@@ -2986,7 +3067,16 @@ TOOL = {
     "Plivo, with a natural voice). kind: appointment (book or move one, e.g. with their doctor, inside `windows`, "
     "checking their calendar; may give their name, callback number, date of birth and insurance), question (ask "
     "and report back), hold_connect (banks, card companies: get through the menu, wait on hold, and ring the user "
-    "when a person answers; only the user verifies), reservation (book a restaurant table: goal 'a table for 4 on "
+    "when a person answers; only the user verifies), service (SORT OUT A PROBLEM WITH A COMPANY for them, start to "
+    "finish: a refund that hasn't come, a late or missing delivery, a wrong bill, a return, a booking to change. "
+    "Buddy gets through the menu, holds and talks to the person itself, accepts only what the goal asks for and "
+    "comes back with a reference number, what will happen and by when. goal: what happened and exactly what they "
+    "want ('a full refund of $84.20 for order 114-22 delivered damaged on 3 December'); may_share: each detail "
+    "Buddy may give on the call, one a line, from what the user said or Buddy knows (order or booking number, the "
+    "email on the account, the delivery address): the user sees the list in the one question and nothing else is "
+    "given. Never a card or account number, SSN, password, security answer or one-time code: the tool refuses "
+    "those. Not for banks or card companies, which only verify the account holder: use hold_connect for them), "
+    "reservation (book a restaurant table: goal 'a table for 4 on "
     "Friday 14 November at 7:30 pm, under Aneesh'; shares only their name and callback number), tell_me (phone the user themself on their own mobile and tell them something: 'call me', 'call me with my briefing'; goal = everything to tell them, written out in full, e.g. the morning briefing, or just 'to talk' for 'call me so we can chat'; no number needed; on that call Buddy's whole brain answers: memory, mail, calendar, money and every tool, with a spoken yes for approvals). Find the number first (memory, library, contacts, places "
     "search) and confirm it. The user approves every call before it's made. status: the latest calls and their "
     "outcomes, including calls Buddy answered for the user when they didn't pick up (kind screen: who called, the "
@@ -3043,7 +3133,10 @@ TOOL = {
                    "mobile (e.g. a test call)"},
         "kind": {"type": "string", "enum": list(KINDS)},
         "goal": {"type": "string", "description": "what to get done, with the facts they'll need"},
-        "windows": {"type": "string", "description": "appointment: allowed days and times, e.g. 'mornings next week'"}},
+        "windows": {"type": "string", "description": "appointment: allowed days and times, e.g. 'mornings next week'"},
+        "may_share": {"type": "string", "description": "service: the details Buddy may give on the call, one a line "
+                      "(order number, booking reference, the account's email, the delivery address). Never card or "
+                      "account numbers, SSN, passwords, security answers or codes"}},
         "required": ["action"], "additionalProperties": False},
 }
 
@@ -3154,8 +3247,11 @@ async def run_tool(memory: Memory, thrift, args: dict) -> str:
     if kind == "cancellation":
         return ("Cancelling a subscription by phone goes through the cancel_subscription tool (start, route phone): "
                 "it asks for the yes, makes the call and then checks the charges stop.")
+    details = service_details(args.get("may_share")) if kind == "service" else []
+    if kind == "service" and never_share(str(args.get("goal") or "")):
+        service_details([str(args.get("goal"))[:120], "account number"])  # says why: the goal is read out on the call
     call = plan(memory, "you" if kind == "tell_me" else (args.get("who") or "the business"), number, kind,
-                args.get("goal") or "", args.get("windows") or "")
+                args.get("goal") or "", "; ".join(details) if kind == "service" else (args.get("windows") or ""))
     first = (owner()["name"].split() or ["your"])[0]
     if call["kind"] == "tell_me":
         async def ring() -> str:
@@ -3164,8 +3260,9 @@ async def run_tool(memory: Memory, thrift, args: dict) -> str:
         return thrift.ask_action(f"Call you at {call['number']} and tell you: {call['goal'][:300]}"
                                  f"{'...' if len(call['goal']) > 300 else ''}? (Not recorded.)", ring)
     shares = ["your name", "callback number"] + (["date of birth", "insurance"] if call["kind"] == "appointment"
-                                                 else [])
+                                                 else details if call["kind"] == "service" else [])
     what = {"appointment": f"book: {call['goal']}" + (f" ({call['windows']})" if call["windows"] else ""),
+            "service": f"sort this out for you: {call['goal']}",
             "question": f"ask: {call['goal']}",
             "reservation": f"book {call['goal']}",
             "hold_connect": f"get through the menu and hold for {call['goal']}, then ring you when a person answers"}
@@ -3173,9 +3270,12 @@ async def run_tool(memory: Memory, thrift, args: dict) -> str:
     async def go() -> str:
         await asyncio.to_thread(dial, memory, call)
         return (f"Calling {call['who']} now. I'll tell you how it goes"
-                + (", and ring you when a person answers." if call["kind"] == "hold_connect" else "."))
+                + (", and ring you when a person answers." if call["kind"] == "hold_connect" else
+                   ": what they agreed, the reference number and by when." if call["kind"] == "service" else "."))
     mine = caller_id() != _env("BUDDY_PLIVO_NUMBER")
     return thrift.ask_action(
         f"Call {call['who']} at {call['number']}{' from your number' if mine else ''} as {first}'s assistant to "
         f"{what[call['kind']]}? "
-        f"I may share {', '.join(shares)}; nothing else, no payments, and the call isn't recorded.", go)
+        f"I may share {', '.join(shares)}; nothing else, no payments, and the call isn't recorded."
+        + (" I'll accept only what you asked for; any other offer waits for you." if call["kind"] == "service" else ""),
+        go)

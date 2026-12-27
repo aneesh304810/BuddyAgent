@@ -126,6 +126,13 @@ Ask in plain words. Buddy always says what it will share and **waits for your ye
   week." It checks your calendar, may share your name, callback number, date of birth and insurance, and
   confirms the date and time back to them.
 - **Question:** "Call Trader Joe's in Hoboken and ask if they're open on Thanksgiving."
+- **Sort it out (a customer-service call):** "My refund from Northwind never came, order 114-1234567-7654321.
+  Call them and sort it out." Buddy asks one question that lists what it will ask for and every detail it may
+  give (your name, callback number, the order number, the email on the account). After your yes it gets through
+  the menu, waits on hold and speaks to the person itself. It accepts only what you asked for: another offer
+  (store credit, part of the amount, a fee) is noted and waits for you. It comes back with what they agreed, the
+  case or reference number and by when. Not for banks or card companies, which only verify you: use hold and
+  connect. See [TASKS.md](TASKS.md).
 - **Hold and connect:** "Call Chase card services and get me a person about a disputed charge." It goes through
   the menu and waits on hold. When a person answers, it says "one moment, connecting you," notifies the app
   and rings your mobile. You take over and do the account verification.
@@ -142,9 +149,10 @@ Ask in plain words. Buddy always says what it will share and **waits for your ye
 
 Built-in rules:
 - at most 5 calls a day;
-- 15 minutes a call (90 for hold calls, 20 for calls to you);
+- 15 minutes a call (90 for hold calls, 45 for customer-service calls, 20 for calls to you);
 - it says it's an AI assistant if asked;
-- it never gives card or account numbers, SSN or passwords;
+- it never gives card or account numbers, SSN, passwords, security answers or one-time codes (for a
+  customer-service call the details you list are checked in code before anyone is called);
 - it never pays or agrees to fees, and it cancels nothing, except a subscription you asked it to cancel
   (the cancel service: one yes per cancellation, see MONEY.md);
 - no recording.

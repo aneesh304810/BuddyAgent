@@ -7,6 +7,11 @@ open sites, search, click, type, choose, scroll, read what's there, and fill web
         decides the next step, with the user's own details when a form needs them (personal data stays on Claude)
      -> before anything is submitted (Submit, Send, Book, Register, Confirm...), it stops: a screenshot of the filled
         form and the answers go to the user, and only their yes presses the button
+     -> one yes per task (the owner's choice, 27 December 2026): after that yes Buddy presses the button and carries
+        the task through whatever pages follow (Next, Continue, Confirm) to the end, then reports what the site
+        confirmed, with any reference number and a screenshot. The yes covers what they saw: if a later page needs
+        anything about them that wasn't in the form they approved (checked in code against the values they saw, not
+        left to the model), or a box to tick, Buddy stops and asks again with that page's screenshot
      -> paying, buying, checkout and transfers are never pressed; passwords are never typed; nothing is uploaded;
         logging in is left to the user (Buddy's browser has none of their accounts)
 The browser runs in the sandbox's hardened container, on a network that can't reach Buddy's server or the private
@@ -30,6 +35,12 @@ log = logging.getLogger(__name__)
 client = claude_client()
 
 MAX_STEPS = int(os.getenv("BUDDY_BROWSE_MAX_STEPS", "30"))
+MAX_PRESSES = 8          # buttons one yes may press after the first, before Buddy stops and says where it is
+VALUE = re.compile(r' = "(.*?)"(?: options: |$)')
+# Buttons that send a form: the browser's own list (driver.py SUBMIT), kept here too so Enter can't stand in for one.
+SENDS = re.compile(r"(?i)\b(submit|send|book|reserve|confirm|sign up|register|apply|finish|complete|post|"
+                   r"request|continue to|save and|agree)\b")
+BUTTON = re.compile(r"^\[\d+ (?:button|input submit|input button|input image)\b")
 CAP_USD = float(os.getenv("BUDDY_BROWSE_CAP_USD", "0.50"))
 PAGE_FOR_MODEL = 9000
 
@@ -88,6 +99,38 @@ TOOLS = [
 ]
 
 
+def _norm(value) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip().lower()
+
+
+def _values(r: dict) -> list[str]:
+    """What the page's boxes hold right now: what the owner sees in the screenshot they say yes to."""
+    return [m.group(1) for m in (VALUE.search(str(i)) for i in r.get("items") or []) if m and m.group(1).strip()]
+
+
+def _label(r: dict, ref) -> str:
+    for i in r.get("items") or []:
+        m = re.match(r"\[(\d+) [^\]]*\] ?(.*?)(?: = \".*)?$", str(i))
+        if m and int(m.group(1)) == int(ref or 0):
+            return m.group(2).strip()[:80]
+    return ""
+
+
+def _sends(page: dict) -> bool:
+    """Whether this page has a button that sends a form: Enter in one of its boxes would press it."""
+    return any(BUTTON.match(str(i)) and SENDS.search(str(i)) for i in page.get("items") or [])
+
+
+def _fresh(typed: list[str], approved: set[str]) -> list[str]:
+    """What was put into the page since the owner's yes that they haven't seen and approved."""
+    seen = {_norm(v) for v in approved}
+    out = []
+    for t in typed:
+        if _norm(t) and _norm(t) not in seen and t not in out:
+            out.append(t)
+    return out
+
+
 def page_text(r: dict) -> str:
     if r.get("error"):
         return f"Couldn't do that: {r['error']}"
@@ -120,6 +163,20 @@ async def run_browse(job: dict, ctx: JobContext) -> JobResult:
     from .agent import fallback_kwargs  # noqa: PLC0415
     params = job["params"]
     model = settings.fast_model or settings.chat_model
+    resume = params.get("resume")
+    if resume:  # the owner said yes: press what they approved, then carry the task through
+        session = resume["session"]
+        first = await step(session, {"op": "click", "ref": resume["ref"], "approved": True})
+        if first.get("error"):
+            await _close(session)
+            return JobResult(summary=f"It didn't go through: {first['error']} Nothing more was sent.",
+                             report=f"# {job['title']}\n\nIt didn't go through: {first['error']}", findings=[])
+        try:
+            return await _drive(job, ctx, session, first, model, fallback_kwargs,
+                                approved=set(resume.get("approved") or []), pressed=resume.get("label") or "the button")
+        except BaseException:
+            await _close(session)
+            raise
     first = await step("", {"op": "open", "url": params["url"]} if params.get("url") else {"op": "read"})
     session = first.get("session", "")
     if not session:
@@ -142,12 +199,51 @@ async def _close(session: str) -> None:
         pass
 
 
-async def _drive(job: dict, ctx: JobContext, session: str, first: dict, model: str, fallback_kwargs) -> JobResult:
+async def _drive(job: dict, ctx: JobContext, session: str, first: dict, model: str, fallback_kwargs,
+                 approved: set[str] | None = None, pressed: str = "") -> JobResult:
+    """approved: None on the first run (every sending button waits for the owner). After their yes it is the set of
+    values they saw in the form: Buddy then presses what follows by itself, unless something new went into a page."""
     params = job["params"]
-    messages = [{"role": "user", "content": f"The task: {params['task']}\n\n" + (
-        page_text(first) if params.get("url") else "The browser is open on an empty page.")}]
+    going_on = approved is not None
+    if going_on:
+        opening = (f"The task: {params['task']}\n\n{settings.user_name} saw the filled form and said yes, and "
+                   f"\"{pressed}\" has just been pressed. Carry the task through to the end: press Next, Continue "
+                   "or Confirm as the site asks, and check the page after each. If a page asks for anything about "
+                   "them that wasn't in the form they approved, or has a box to tick, fill it and call submit: they "
+                   "will be asked again. When it is done, call finish: say what the site confirmed and quote any "
+                   "confirmation, booking or reference number exactly as the page shows it. If it didn't go "
+                   "through, say what the page says.\n\n" + page_text(first))
+    else:
+        opening = f"The task: {params['task']}\n\n" + (
+            page_text(first) if params.get("url") else "The browser is open on an empty page.")
+    messages = [{"role": "user", "content": opening}]
     system = SYSTEM.format(user=settings.user_name)
     log_lines, finished, pending, question = [], None, None, ""
+    typed: list[str] = []           # what this run put into the page
+    last, presses = first, 0
+    if going_on:
+        log_lines.append(f"pressed \"{pressed}\" after your yes -> {first.get('title', '')[:80]}")
+
+    async def stop_or_press(ref: int, label: str, summary: str, page: dict):
+        """A button that sends the form. Before the owner's yes it always waits. After it, Buddy presses it unless
+        something they haven't seen went into the page since."""
+        nonlocal pending, presses, last
+        fresh = _fresh(typed, approved or set()) if going_on else []
+        if going_on and not fresh and presses < MAX_PRESSES:
+            r = await step(session, {"op": "click", "ref": ref, "approved": True})
+            presses += 1
+            log_lines.append(f"pressed \"{label}\" (covered by your yes) -> {r.get('title', r.get('error', ''))[:80]}")
+            if not r.get("error"):
+                last = r
+            return page_text(r)
+        seen = sorted({*(approved or set()), *typed, *_values(page)})[:120]
+        if going_on:
+            summary = ((f"The next page asks for more that you haven't seen: {'; '.join(fresh[:8])}. " if fresh else
+                        "That is a lot of pages for one yes, so I stopped to check. ") + summary).strip()
+        pending = {"ref": ref, "summary": summary, "url": page.get("url", ""), "label": label, "task": params["task"],
+                   "approved": [v[:200] for v in seen], "again": going_on}
+        return "Waiting for the user's yes."
+
     for _ in range(MAX_STEPS):
         response = await client.beta.messages.create(
             model=model, max_tokens=2000, system=system, tools=TOOLS, messages=messages, **fallback_kwargs(model))
@@ -166,22 +262,38 @@ async def _drive(job: dict, ctx: JobContext, session: str, first: dict, model: s
                 question, out = str(a.get("question", "")), "Asked."
             elif b.name == "submit":
                 r = await step(session, {"op": "read"})
-                pending = {"ref": int(a.get("ref", 0)), "summary": str(a.get("summary", "")), "url": r.get("url", "")}
-                out = "Waiting for the user's yes."
+                ref = int(a.get("ref", 0))
+                out = await stop_or_press(ref, _label(r, ref) or "the button", str(a.get("summary", "")), r)
             elif b.name == "my_details":
                 out = "\n".join(ctx.memory.recall(str(a.get("question", "")))[:15]) or "Nothing known: ask_user."
             elif b.name == "search":
                 q = urllib.parse.quote_plus(str(a.get("query", "")))
                 out = page_text(await step(session, {"op": "open", "url": f"https://html.duckduckgo.com/html/?q={q}"}))
                 log_lines.append(f"searched: {a.get('query', '')}")
+            elif going_on and b.name == "click" and _fresh(typed, approved or set()):
+                # something they haven't seen is in the page: no button leaves it without their yes, whatever it says
+                out = await stop_or_press(int(a.get("ref", 0)), _label(last, a.get("ref")) or "the button",
+                                          f"Press \"{_label(last, a.get('ref')) or 'the button'}\"", last)
             else:
+                note = ""
+                if b.name == "type" and a.get("enter") and _sends(last):
+                    a = {**a, "enter": False}  # Enter would send this form: only the button does, after their yes
+                    note = ("\n(Typed, but Enter wasn't pressed: on this page it would send the form. Call submit "
+                            "with the button's number.)")
                 r = await step(session, {"op": b.name, **a})
-                if r.get("needs_approval"):  # a submit-like button: never without the user
-                    pending = {"ref": int(a.get("ref", 0)), "summary": f"Press \"{r.get('label', '')}\"",
-                               "url": r.get("url", "")}
-                    out = "That button sends the form: waiting for the user's yes."
+                if r.get("needs_approval"):  # a submit-like button: never without the user's yes for this task
+                    out = await stop_or_press(int(a.get("ref", 0)), r.get("label", ""),
+                                              f"Press \"{r.get('label', '')}\"", r)
                 else:
-                    out = page_text(r)
+                    if not r.get("error"):
+                        if b.name == "type":
+                            typed.append(str(a.get("text", "")))
+                        elif b.name == "select":
+                            typed.append(str(a.get("value", "")))
+                        elif b.name == "check" and a.get("on", True):
+                            typed.append(f"ticked: {_label(last, a.get('ref')) or 'a box'}")
+                        last = r if r.get("items") is not None else last
+                    out = page_text(r) + note
                 log_lines.append(f"{b.name} {json.dumps(a)[:120]} -> {r.get('title', r.get('error', ''))[:80]}")
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
         messages.append({"role": "user", "content": results})
@@ -196,13 +308,16 @@ async def _drive(job: dict, ctx: JobContext, session: str, first: dict, model: s
         outputs.append(shot)
     if pending:
         findings.append("awaiting_submit:" + json.dumps({"session": session, **pending}))
-        summary = f"The form is filled and ready to send ({pending['url']}). {pending['summary']}"
+        summary = (f"I stopped before going on ({pending['url']}). {pending['summary']}" if going_on else
+                   f"The form is filled and ready to send ({pending['url']}). {pending['summary']}")
     else:
         await sandbox.call("browser_close", session=session) if session else None
         if question:
             summary = f"I need something from you to go on: {question}"
         else:
             summary = (finished or {}).get("answer") or "I couldn't finish that in the browser."
+        if going_on:  # something was sent for the owner: the record of it, with where and what the site said
+            findings.append("sent:" + json.dumps({"url": last.get("url") or first.get("url", ""), "presses": presses + 1}))
     report = [f"# {job['title']}", "", summary, ""]
     if (finished or {}).get("sources"):
         report += ["## Pages used", *[f"- {s}" for s in finished["sources"]], ""]
@@ -219,15 +334,29 @@ def pending_of(job: dict) -> dict | None:
     return None
 
 
-async def submit(memory, pending: dict) -> tuple[str, list[str]]:
-    """After the user's yes: press the button, and report what the page says now."""
-    r = await step(pending["session"], {"op": "click", "ref": pending["ref"], "approved": True})
-    shot = await screenshot(memory, pending["session"], "After sending") if not r.get("error") else ""
-    await sandbox.call("browser_close", session=pending["session"])
-    if r.get("error"):
-        return f"It didn't go through: {r['error']}", []
-    said = re.sub(r"\s+", " ", r.get("text", ""))[:300]
-    return f"Sent. The page now says: {said}", [shot] if shot else []
+def ask(pending: dict) -> str:
+    """The one question for a browser task: what the owner's yes covers, in plain words."""
+    if pending.get("again"):
+        return "Shall I go on with that? (The screenshot shows the page as it is now; this stays open for 15 minutes.)"
+    return ("Shall I send it? After your yes I press it and any Next or Confirm that follows, and I only stop to ask "
+            "again if the site wants something new about you, a login, or money. (The screenshot shows the filled "
+            "form; this stays open for 15 minutes.)")
+
+
+def go_on(jobs, job: dict, pending: dict) -> str:
+    """After the owner's yes: the same task carries on in the background, in the browser that is still open."""
+    jobs.submit("browse", job.get("title") or "Browser task",
+                {"task": pending.get("task") or (job.get("params") or {}).get("task", ""), "url": "",
+                 "resume": {k: pending[k] for k in ("session", "ref", "label", "approved") if k in pending}})
+    return "Sending it now. I'll finish the rest and tell you what the site confirms."
+
+
+def sent_of(job: dict) -> dict | None:
+    """Set when this run sent something for the owner (it ran after their yes)."""
+    for f in job.get("findings") or []:
+        if str(f).startswith("sent:"):
+            return json.loads(str(f).split(":", 1)[1])
+    return None
 
 
 BROWSE_TOOL = {
@@ -236,7 +365,10 @@ BROWSE_TOOL = {
     "FORMS for the user, in the background: sites that need clicking, typing, menus "
     "or JavaScript, finding something across several pages, comparing on live sites, and filling web forms (contact, "
     "booking, applications, sign-ups that need no password). It fills the form and then shows the user a screenshot; "
-    "only their yes submits it. It never pays or buys, never types passwords, never logs in, never uploads. NOT for "
+    "only their yes submits it, and that one yes lets it finish the task: it presses the button and any Next or "
+    "Confirm that follows, then reports what the site confirmed with any reference number. It asks again only if a "
+    "later page wants something new about the user. It never pays or buys, never types passwords, never logs in, "
+    "never uploads. NOT for "
     "flight or hotel prices (travel sites block automated browsers): use the travel search tools for those. Put every "
     "detail in the task (what to find or fill, the user's answers if they gave them). For a quick fact, google_search "
     "and read_pages are faster and cheaper.",

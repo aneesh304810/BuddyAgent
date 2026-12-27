@@ -1824,8 +1824,18 @@ def today_view(memory: Memory, now: datetime | None = None) -> dict:
             "priorities": [{"title": i["title"], "why": i["advice"] or i["detail"], "kind": i["kind"], "key": i["key"],
                             "area": i["area"]} for i in ranked[:3]],
             "plan": plan, "items": items, "nudges": nudges[:5], "handling": handling, "needs_you": needs[:8],
+            "done_for_you": _done_for_you(memory),
             "email": mail,
             "tomorrow": tomorrow["days"][0]["items"][:5] if tomorrow["days"] else []}
+
+
+def _done_for_you(memory: Memory) -> list[dict]:
+    """What Buddy finished on the owner's behalf in the last week (calls, forms, emails, messages), with the proof."""
+    try:
+        from . import donefor  # noqa: PLC0415
+        return donefor.recent(memory, days=7, limit=12)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 PLAN_PROMPT = """You are {user}'s personal assistant and manager. Write {scope} plan from the list below: what \

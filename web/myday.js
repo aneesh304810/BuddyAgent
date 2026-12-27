@@ -180,6 +180,7 @@ async function showToday() {
   if (t.items.length) parts.push(card("Everything due today", t.items.map(itemRow).join("")));
   if (t.tomorrow.length) parts.push(card("Tomorrow", t.tomorrow.map(itemRow).join("")));
   if (t.handling.length) parts.push(card("Buddy is handling", `<ul class="plain">${t.handling.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`));
+  if (t.done_for_you && t.done_for_you.length) parts.push(doneCard(t.done_for_you));
   if (!t.items.length && !t.trip_today) parts.push(card("A clear day", '<p class="muted">Nothing is due today. Ask Buddy to plan the week, or look at the month.</p>'));
   parts.push(learnedCard(learn));
   $("main").innerHTML = parts.join("");
@@ -193,6 +194,16 @@ async function showToday() {
   };
   $("planDay").onclick = plan("day");
   $("planTomorrow").onclick = plan("tomorrow");
+}
+
+// Done for you: what Buddy finished on your behalf this week (calls, forms, emails, messages), with the proof.
+function doneCard(list) {
+  const when = (iso) => new Date(iso + ":00Z").toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return card("Done for you", list.map((d) => `<div class="slot"><span class="t" style="min-width:74px">${esc(when(d.when))}</span><span class="what"><b>${esc(d.what)}</b> · ${esc(d.title)}
+      ${d.outcome ? `<small>${esc(d.outcome)}</small>` : ""}
+      ${d.reference ? `<small>Reference: <b>${esc(d.reference)}</b></small>` : ""}
+      ${/^https:\/\//.test(d.page || "") ? `<small><a href="${esc(d.page)}" target="_blank" rel="noopener">The page it was sent on</a></small>` : ""}</span></div>`).join(""),
+    "The last 7 days. Each was done after your yes. Ask Buddy \"what have you done for me?\" for more.");
 }
 
 // --- Email that needs you, by group -----------------------------------------------------------------------------

@@ -272,6 +272,50 @@ def test_tool_asks_first_and_dials_only_after_yes(tmp_path, env, monkeypatch):
     assert "Calling Dr. Mehta" in asyncio.run(run()) and len(p.calls) == 1
 
 
+def test_a_service_call_shares_only_what_the_one_yes_listed(tmp_path, env, monkeypatch):
+    m, t, p = Memory(tmp_path / "b.db"), Thrift(), Plivo()
+    monkeypatch.setattr(calls, "dial", lambda mem, c, env=None, fetch=None: p.calls.append(c) or "req")
+    ask = {"action": "call", "who": "Northwind Outfitters", "number": "8005550142", "kind": "service",
+           "goal": "a full refund of $84.20 for order 114-1234567-7654321, delivered damaged on 3 December",
+           "may_share": "order number 114-1234567-7654321\nthe email on the account: sam@example.com"}
+    assert asyncio.run(calls.run_tool(m, t, ask)) == "APPROVAL NEEDED" and not p.calls
+    question, run = t.asked[0]
+    assert "to sort this out for you: a full refund of $84.20" in question
+    assert ("I may share your name, callback number, order number 114-1234567-7654321, the email on the account: "
+            "sam@example.com; nothing else, no payments") in question
+    assert question.endswith("I'll accept only what you asked for; any other offer waits for you.")
+    said = asyncio.run(run())
+    assert said == "Calling Northwind Outfitters now. I'll tell you how it goes: what they agreed, the reference number and by when."
+    prompt = calls.system_prompt(m, p.calls[0])
+    assert "order number 114-1234567-7654321; the email on the account: sam@example.com" in prompt
+    assert "Accept only what the goal asks for." in prompt and "a case or reference number" in prompt
+    assert "Allowed times" not in prompt and "date of birth: 1990-01-02" not in prompt     # not an appointment
+    assert "Never pay, cancel, or agree to fees or anything outside the goal." in prompt
+    assert calls.LIMIT_S["service"] == 45 * 60
+
+
+@pytest.mark.parametrize("detail", ["card 4111 1111 1111 1111", "order 4111111111111111", "my SSN 123-45-6789",
+                                    "the account password", "the one-time code they text me", "account number 0001234",
+                                    "pin 4821"])
+def test_a_service_call_never_takes_a_card_number_or_a_secret_along(tmp_path, env, detail):
+    m, t = Memory(tmp_path / "b.db"), Thrift()
+    with pytest.raises(ToolError, match="I never give a card or account number"):
+        asyncio.run(calls.run_tool(m, t, {"action": "call", "who": "Shop", "number": "8005550142", "kind": "service",
+                                          "goal": "a refund", "may_share": f"order 55\n{detail}"}))
+    with pytest.raises(ToolError, match="I never give a card or account number"):   # nor in the goal, which is read out
+        asyncio.run(calls.run_tool(m, t, {"action": "call", "who": "Shop", "number": "8005550142", "kind": "service",
+                                          "goal": f"a refund; {detail}"}))
+    calls._ready(m)                                         # refused before any call was planned
+    assert not t.asked and m.db.execute("SELECT COUNT(*) FROM phone_calls").fetchone()[0] == 0
+
+
+def test_ordinary_details_pass_the_never_share_check():
+    for ok in ("order number 114-1234567-7654321", "booking reference ABC123", "PIN code 682001, Kochi",
+               "tracking 9400111899223345678901", "card ending 4242", "delivery address: 12 Main St, Edison NJ 08817"):
+        assert not calls.never_share(ok), ok
+    assert calls.service_details("order 55; the email on the account\n\n") == ["order 55", "the email on the account"]
+
+
 def test_tool_says_how_to_set_up_and_shows_status(tmp_path):
     m = Memory(tmp_path / "b.db")
     assert "calls.sh" in asyncio.run(calls.run_tool(m, Thrift(), {"action": "call"}))

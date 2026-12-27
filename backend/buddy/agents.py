@@ -324,6 +324,14 @@ class AgentRegistry:
             text = json.dumps(result.structured_content)
         status = "error" if result.is_error else "ok"
         self.audit(spec.name, tool, args, status)
+        if spec.name == "gmail" and tool == "send_mail" and status == "ok":  # what Buddy did for the owner
+            try:
+                from . import donefor  # noqa: PLC0415
+                donefor.record(self.memory, "email", f"To {args.get('to', '')}: {args.get('subject', '')}",
+                               "Sent from your Gmail" + (" as a reply." if args.get("reply_to_id") else "."),
+                               f"mail:{_now()}:{args.get('to', '')}")
+            except Exception:  # noqa: BLE001 - the email went; the note is extra
+                pass
         if spec.name == "gmail":  # each email found can be opened in Gmail: a card, made before the masking
             text = cards.mail_cards(text)
         return mask(text) or "(no output)"
